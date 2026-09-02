@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
@@ -71,6 +71,30 @@ describe('应用关键组件流程', () => {
     await user.click(screen.getByRole('button', { name: '增大字号' }))
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ fontSize: 22 }))
     expect(screen.getByText('22')).toBeInTheDocument()
+  })
+
+  it('滚动时更新顶部进度，并在底部正好显示 100%', async () => {
+    window.congRead = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '打开《测试书》' }))
+    const progress = await screen.findByRole('progressbar', { name: '阅读进度' })
+    const reader = screen.getByTestId('reader-scroll')
+    Object.defineProperties(reader, {
+      scrollHeight: { configurable: true, value: 1_000 },
+      clientHeight: { configurable: true, value: 200 },
+      scrollTop: { configurable: true, writable: true, value: 400 },
+    })
+
+    fireEvent.scroll(reader)
+    await waitFor(() => expect(progress).toHaveAttribute('aria-valuenow', '50'))
+    expect(screen.getByText('50%')).toBeInTheDocument()
+
+    reader.scrollTop = 800
+    fireEvent.scroll(reader)
+    await waitFor(() => expect(progress).toHaveAttribute('aria-valuenow', '100'))
+    expect(screen.getByText('100%')).toBeInTheDocument()
   })
 
   it('确认删除后刷新书架且不再显示该书', async () => {

@@ -21,6 +21,7 @@ export function ReaderPage() {
   } = useAppStore()
   const [content, setContent] = useState<BookContent | null>(null)
   const [loading, setLoading] = useState(true)
+  const [readingPercentage, setReadingPercentage] = useState(0)
   const scrollElementRef = useRef<HTMLDivElement>(null)
   const pendingAnchorRef = useRef(0)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -65,6 +66,7 @@ export function ReaderPage() {
         return
       }
       pendingAnchorRef.current = result.value.book.progress.anchorOffset
+      setReadingPercentage(result.value.book.progress.percentage)
       setContent(result.value)
       setLoading(false)
     })
@@ -94,9 +96,21 @@ export function ReaderPage() {
   useEffect(() => setCloseFlush(saveProgress), [saveProgress])
 
   const handleScroll = () => {
-    const scrollTop = scrollElementRef.current?.scrollTop ?? 0
+    const scrollElement = scrollElementRef.current
+    if (!scrollElement) return
+    const scrollTop = scrollElement.scrollTop
+    const scrollableDistance = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight)
+    const isAtBottom = scrollableDistance > 0 && scrollTop >= scrollableDistance - 1
+    const visiblePercentage = scrollableDistance === 0
+      ? 100
+      : Math.min(100, Math.max(0, Math.round((scrollTop / scrollableDistance) * 1_000) / 10))
+    setReadingPercentage(isAtBottom ? 100 : visiblePercentage)
+
     const visible = virtualizer.getVirtualItems().find((item) => item.end >= scrollTop)
-    if (visible && blocks[visible.index]) {
+    if (isAtBottom && content) {
+      pendingAnchorRef.current = content.text.length
+      scheduleSave()
+    } else if (visible && blocks[visible.index]) {
       pendingAnchorRef.current = blocks[visible.index].startOffset
       scheduleSave()
     }
@@ -132,26 +146,40 @@ export function ReaderPage() {
   return (
     <main className="reader-page">
       <header className="reader-toolbar">
+        <div
+          className="reading-progress-track"
+          role="progressbar"
+          aria-label="阅读进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={readingPercentage}
+          aria-valuetext={`${Math.round(readingPercentage)}%`}
+        >
+          <span style={{ width: `${readingPercentage}%` }} />
+        </div>
         <button className="toolbar-button back-button" type="button" onClick={() => void leaveReader()}>
           <span aria-hidden="true">←</span> 书架
         </button>
         <h1 title={content.book.title}>{content.book.title}</h1>
-        <div className="font-controls" aria-label="字号设置">
-          <button
-            className="toolbar-button font-small"
-            type="button"
-            aria-label="减小字号"
-            disabled={fontSize <= MIN_FONT_SIZE}
-            onClick={() => void changeFontSize(fontSize - 2)}
-          >A</button>
-          <span aria-live="polite">{fontSize}</span>
-          <button
-            className="toolbar-button font-large"
-            type="button"
-            aria-label="增大字号"
-            disabled={fontSize >= MAX_FONT_SIZE}
-            onClick={() => void changeFontSize(fontSize + 2)}
-          >A</button>
+        <div className="reader-tools">
+          <div className="font-controls" aria-label="字号设置">
+            <button
+              className="toolbar-button font-small"
+              type="button"
+              aria-label="减小字号"
+              disabled={fontSize <= MIN_FONT_SIZE}
+              onClick={() => void changeFontSize(fontSize - 2)}
+            >A</button>
+            <span aria-live="polite">{fontSize}</span>
+            <button
+              className="toolbar-button font-large"
+              type="button"
+              aria-label="增大字号"
+              disabled={fontSize >= MAX_FONT_SIZE}
+              onClick={() => void changeFontSize(fontSize + 2)}
+            >A</button>
+          </div>
+          <span className="reading-progress-label">{Math.round(readingPercentage)}%</span>
         </div>
       </header>
       <ErrorBanner message={error} onDismiss={() => setError(null)} />

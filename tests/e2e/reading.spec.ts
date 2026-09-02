@@ -34,10 +34,19 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await page.getByRole('button', { name: '增大字号' }).click()
   await expect(page.getByText('22')).toBeVisible()
   const reader = page.getByTestId('reader-scroll')
+  const readingProgress = page.getByRole('progressbar', { name: '阅读进度' })
   await reader.evaluate((element) => {
     element.scrollTop = 900
     element.dispatchEvent(new Event('scroll'))
   })
+  await expect.poll(async () => Number(await readingProgress.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
+
+  await reader.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+    element.dispatchEvent(new Event('scroll'))
+  })
+  await expect(readingProgress).toHaveAttribute('aria-valuenow', '100')
+  await expect(page.getByText('100%')).toBeVisible()
   await page.waitForTimeout(1_700)
   const savedScrollTop = await reader.evaluate((element) => element.scrollTop)
   expect(savedScrollTop).toBeGreaterThan(0)

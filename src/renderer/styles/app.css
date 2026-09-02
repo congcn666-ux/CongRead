@@ -220,14 +220,33 @@ button:focus-visible {
 .reader-page { display: grid; grid-template-rows: 64px auto 1fr; height: 100%; background: #f8f5ee; }
 
 .reader-toolbar {
+  position: relative;
   z-index: 10;
   display: grid;
   grid-template-columns: 1fr minmax(0, 2fr) 1fr;
   align-items: center;
-  padding: 0 24px;
+  padding: 4px 24px 0;
   border-bottom: 1px solid #e6ded2;
   background: rgba(250, 247, 240, .95);
   backdrop-filter: blur(12px);
+}
+
+.reading-progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  background: #e7ded2;
+}
+
+.reading-progress-track span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #b36b43, #8c4f30);
+  box-shadow: 0 0 8px rgba(140, 79, 48, .28);
+  transition: width 140ms ease-out;
 }
 
 .reader-toolbar h1 { overflow: hidden; margin: 0; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
@@ -236,11 +255,21 @@ button:focus-visible {
 .toolbar-button:disabled { opacity: .35; cursor: default; }
 .back-button { justify-self: start; padding: 8px 10px; }
 
-.font-controls { display: flex; justify-self: end; align-items: center; gap: 4px; color: #807970; font-size: 11px; }
+.reader-tools { display: flex; justify-self: end; align-items: center; gap: 12px; }
+.font-controls { display: flex; align-items: center; gap: 4px; color: #807970; font-size: 11px; }
 .font-controls button { width: 34px; height: 34px; }
 .font-controls span { min-width: 26px; text-align: center; }
 .font-small { font-size: 12px; }
 .font-large { font-size: 18px; }
+
+.reading-progress-label {
+  min-width: 38px;
+  color: #8c4f30;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
 
 .reader-page > .error-banner { position: fixed; z-index: 20; top: 82px; left: 50%; width: min(680px, calc(100% - 48px)); margin: 0; transform: translateX(-50%); }
 
