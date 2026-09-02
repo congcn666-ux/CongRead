@@ -1,0 +1,41 @@
+# CongRead
+
+CongRead 是一款离线优先的本地 TXT 电子书阅读器。当前 MVP 支持 UTF-8、GB18030 中文文本导入，提供本地书架、纵向阅读、字号设置与自动续读。
+
+## 开发运行
+
+环境要求：Node.js 20 或更高版本。
+
+```bash
+npm install
+npm start
+```
+
+## 验证
+
+```bash
+npm run verify
+```
+
+该命令会依次执行严格类型检查、单元/组件/集成测试、文档测试，以及真实 Electron 窗口中的导入、滚动、字号和重启续读端到端测试。
+
+## 构建与分发
+
+```bash
+npm run build
+npm run package
+npm run make
+```
+
+- `build` 生成可直接由 Electron 加载的生产资源；
+- `package` 生成未安装的 Windows x64 应用目录；
+- `make` 通过 Electron Forge 生成 Windows 安装包。
+
+应用不会读取远程资源。导入时会在 Electron `userData` 目录保存标准化的 UTF-8 副本；从书架删除只会删除该副本和书架记录，不会修改或删除用户原始 TXT 文件。
+
+## MVP 决策
+
+- 单本 TXT 上限为 20 MB；
+- 重复内容不会重复导入；
+- 书架始终读取导入时的内部副本；
+- 当前发布和端到端验收目标为 Windows x64。

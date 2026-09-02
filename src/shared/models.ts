@@ -1,0 +1,164 @@
+export const LIBRARY_SCHEMA_VERSION = 1 as const
+export const SETTINGS_SCHEMA_VERSION = 1 as const
+export const DEFAULT_FONT_SIZE = 20
+export const MIN_FONT_SIZE = 14
+export const MAX_FONT_SIZE = 34
+export const MAX_BOOK_BYTES = 20 * 1024 * 1024
+
+export type SourceEncoding = 'utf-8' | 'gb18030'
+
+export interface ReadingProgress {
+  anchorOffset: number
+  percentage: number
+  updatedAt: string | null
+}
+
+export interface Book {
+  id: string
+  title: string
+  originalFileName: string
+  originalPath: string
+  sourceEncoding: SourceEncoding
+  contentHash: string
+  contentLength: number
+  importedAt: string
+  lastReadAt: string | null
+  progress: ReadingProgress
+}
+
+export interface LibraryData {
+  schemaVersion: typeof LIBRARY_SCHEMA_VERSION
+  books: Book[]
+}
+
+export interface ReaderSettings {
+  fontSize: number
+}
+
+export interface SettingsData {
+  schemaVersion: typeof SETTINGS_SCHEMA_VERSION
+  reader: ReaderSettings
+}
+
+export interface BookContent {
+  book: Book
+  text: string
+}
+
+export interface TextBlock {
+  id: string
+  text: string
+  startOffset: number
+  endOffset: number
+}
+
+export type ProductErrorCode =
+  | 'CANCELLED'
+  | 'UNSUPPORTED_FILE'
+  | 'FILE_NOT_FOUND'
+  | 'FILE_NOT_READABLE'
+  | 'EMPTY_FILE'
+  | 'FILE_TOO_LARGE'
+  | 'DECODE_FAILED'
+  | 'DUPLICATE_BOOK'
+  | 'BOOK_NOT_FOUND'
+  | 'STORAGE_FAILED'
+  | 'INVALID_REQUEST'
+
+export interface ProductError {
+  code: ProductErrorCode
+  message: string
+}
+
+export type Result<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: ProductError }
+
+export function clampFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FONT_SIZE
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)))
+}
+
+export function calculatePercentage(anchorOffset: number, contentLength: number): number {
+  if (!Number.isFinite(contentLength) || contentLength <= 0) return 0
+  const safeOffset = Math.min(contentLength, Math.max(0, anchorOffset))
+  return Math.round((safeOffset / contentLength) * 10_000) / 100
+}
+
+export function normalizeProgress(progress: ReadingProgress, contentLength: number): ReadingProgress {
+  const anchorOffset = Math.min(
+    Math.max(0, contentLength),
+    Math.max(0, Number.isFinite(progress.anchorOffset) ? Math.round(progress.anchorOffset) : 0),
+  )
+  return {
+    anchorOffset,
+    percentage: calculatePercentage(anchorOffset, contentLength),
+    updatedAt: progress.updatedAt,
+  }
+}
+
+export function sortBooksByRecent(books: Book[]): Book[] {
+  return [...books].sort((left, right) => {
+    const leftDate = left.lastReadAt ?? left.importedAt
+    const rightDate = right.lastReadAt ?? right.importedAt
+    return rightDate.localeCompare(leftDate)
+  })
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string'
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || isString(value)
+}
+
+function isProgress(value: unknown): value is ReadingProgress {
+  if (!value || typeof value !== 'object') return false
+  const progress = value as Record<string, unknown>
+  return (
+    typeof progress.anchorOffset === 'number' &&
+    typeof progress.percentage === 'number' &&
+    isNullableString(progress.updatedAt)
+  )
+}
+
+export function isBook(value: unknown): value is Book {
+  if (!value || typeof value !== 'object') return false
+  const book = value as Record<string, unknown>
+  return (
+    isString(book.id) &&
+    isString(book.title) &&
+    isString(book.originalFileName) &&
+    isString(book.originalPath) &&
+    (book.sourceEncoding === 'utf-8' || book.sourceEncoding === 'gb18030') &&
+    isString(book.contentHash) &&
+    typeof book.contentLength === 'number' &&
+    isString(book.importedAt) &&
+    isNullableString(book.lastReadAt) &&
+    isProgress(book.progress)
+  )
+}
+
+export function parseLibraryData(value: unknown): LibraryData | null {
+  if (!value || typeof value !== 'object') return null
+  const data = value as Record<string, unknown>
+  if (data.schemaVersion !== LIBRARY_SCHEMA_VERSION || !Array.isArray(data.books)) return null
+  if (!data.books.every(isBook)) return null
+  return { schemaVersion: LIBRARY_SCHEMA_VERSION, books: data.books }
+}
+
+export function parseSettingsData(value: unknown): SettingsData | null {
+  if (!value || typeof value !== 'object') return null
+  const data = value as Record<string, unknown>
+  if (data.schemaVersion !== SETTINGS_SCHEMA_VERSION || !data.reader || typeof data.reader !== 'object') {
+    return null
+  }
+  const reader = data.reader as Record<string, unknown>
+  if (typeof reader.fontSize !== 'number') return null
+  return {
+    schemaVersion: SETTINGS_SCHEMA_VERSION,
+    reader: { fontSize: clampFontSize(reader.fontSize) },
+  }
+}
+

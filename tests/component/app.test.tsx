@@ -1,0 +1,101 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../../src/renderer/App'
+import { useAppStore } from '../../src/renderer/stores/app-store'
+import type { CongReadApi } from '../../src/shared/ipc-contract'
+import type { Book } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE } from '../../src/shared/models'
+
+const book: Book = {
+  id: '11111111-1111-4111-8111-111111111111',
+  title: '测试书',
+  originalFileName: '测试书.txt',
+  originalPath: 'C:\\测试书.txt',
+  sourceEncoding: 'utf-8',
+  contentHash: 'a'.repeat(64),
+  contentLength: 12,
+  importedAt: '2026-01-01T00:00:00.000Z',
+  lastReadAt: null,
+  progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+}
+
+function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
+  return {
+    listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
+    chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
+    readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
+    deleteBook: vi.fn().mockResolvedValue({ ok: true, value: true }),
+    updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
+    getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE } }),
+    updateSettings: vi.fn().mockImplementation(async (settings) => ({ ok: true, value: settings })),
+    onBeforeClose: vi.fn(() => () => undefined),
+    confirmClose: vi.fn(),
+    ...overrides,
+  }
+}
+
+describe('应用关键组件流程', () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      page: 'library',
+      books: [],
+      selectedBookId: null,
+      fontSize: DEFAULT_FONT_SIZE,
+      loading: true,
+      error: null,
+    })
+    vi.stubGlobal('confirm', vi.fn(() => true))
+  })
+
+  it('展示空书架并导入书籍', async () => {
+    const api = mockApi()
+    window.congRead = api
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByText('书架还是空的')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '选择 TXT 文件' }))
+    expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
+    expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
+  })
+
+  it('打开阅读器并保存字号设置', async () => {
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+    window.congRead = api
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '打开《测试书》' }))
+    expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '增大字号' }))
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ fontSize: 22 }))
+    expect(screen.getByText('22')).toBeInTheDocument()
+  })
+
+  it('确认删除后刷新书架且不再显示该书', async () => {
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+    window.congRead = api
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByRole('heading', { name: '测试书' })
+    await user.click(screen.getByRole('button', { name: '删除《测试书》' }))
+    await waitFor(() => expect(api.deleteBook).toHaveBeenCalledWith(book.id))
+    expect(screen.queryByRole('heading', { name: '测试书' })).not.toBeInTheDocument()
+  })
+
+  it('以用户可理解的方式显示导入错误', async () => {
+    window.congRead = mockApi({
+      chooseAndImportBook: vi.fn().mockResolvedValue({
+        ok: false,
+        error: { code: 'DUPLICATE_BOOK', message: '这本书已经在书架中了。' },
+      }),
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('这本书已经在书架中了。')
+  })
+})

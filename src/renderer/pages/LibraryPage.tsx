@@ -1,0 +1,97 @@
+import type { Book } from '../../shared/models'
+import { useAppStore } from '../stores/app-store'
+import { ErrorBanner } from '../components/ErrorBanner'
+
+function formatRecentTime(book: Book): string {
+  const date = new Date(book.lastReadAt ?? book.importedAt)
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return `今天 ${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+  }
+  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+export function LibraryPage() {
+  const { books, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
+
+  const confirmDelete = async (book: Book) => {
+    if (window.confirm(`从书架删除《${book.title}》？\n\n原始 TXT 文件不会被删除。`)) {
+      await deleteBook(book.id)
+    }
+  }
+
+  return (
+    <main className="library-page">
+      <header className="library-header">
+        <div>
+          <p className="eyebrow">YOUR QUIET SHELF</p>
+          <h1>CongRead</h1>
+          <p className="subtitle">回到文字里，接着上次的地方读。</p>
+        </div>
+        <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
+          <span aria-hidden="true">＋</span>
+          {loading ? '处理中…' : '导入 TXT'}
+        </button>
+      </header>
+
+      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+
+      {loading && books.length === 0 ? (
+        <section className="empty-state" aria-busy="true">
+          <div className="book-mark" aria-hidden="true">读</div>
+          <h2>正在整理书架…</h2>
+        </section>
+      ) : books.length === 0 ? (
+        <section className="empty-state">
+          <div className="book-mark" aria-hidden="true">读</div>
+          <h2>书架还是空的</h2>
+          <p>导入一本本地 TXT，安静地开始阅读。</p>
+          <button className="secondary-button" type="button" onClick={() => void importBook()}>
+            选择 TXT 文件
+          </button>
+        </section>
+      ) : (
+        <section aria-label="我的书架">
+          <div className="section-heading">
+            <h2>我的书架</h2>
+            <span>{books.length} 本</span>
+          </div>
+          <div className="book-grid">
+            {books.map((book, index) => (
+              <article className="book-card" key={book.id}>
+                <button
+                  className="book-open"
+                  type="button"
+                  aria-label={`打开《${book.title}》`}
+                  onClick={() => openBook(book.id)}
+                >
+                  <div className={`book-cover cover-${index % 4}`} aria-hidden="true">
+                    <span>{book.title.slice(0, 1)}</span>
+                  </div>
+                  <div className="book-details">
+                    <h3>{book.title}</h3>
+                    <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%` : '尚未开始'}</p>
+                    <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
+                      <span style={{ width: `${book.progress.percentage}%` }} />
+                    </div>
+                    <time dateTime={book.lastReadAt ?? book.importedAt}>{formatRecentTime(book)}</time>
+                  </div>
+                </button>
+                <button
+                  className="delete-button"
+                  type="button"
+                  onClick={() => void confirmDelete(book)}
+                  aria-label={`删除《${book.title}》`}
+                  title="从书架删除"
+                >
+                  ⋯
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      <footer className="privacy-note">书籍与阅读记录只保存在这台设备上</footer>
+    </main>
+  )
+}
