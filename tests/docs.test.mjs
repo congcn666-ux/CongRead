@@ -7,7 +7,7 @@ const technicalDesignPath = path.join(repositoryRoot, 'docs', 'TECHNICAL_DESIGN.
 const productDesignPath = path.join(repositoryRoot, 'PRODUCT_DESIGN.md')
 const enhancedProductDesignPath = path.join(repositoryRoot, 'docs', 'V1_PRODUCT_REQUIREMENTS.md')
 const enhancedTechnicalDesignPath = path.join(repositoryRoot, 'docs', 'V1_TECHNICAL_DESIGN.md')
-const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'v1-tasks')
+const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'tasks')
 const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
 
 const v1TaskModules = [
@@ -44,7 +44,7 @@ if (!existsSync(technicalDesignPath)) throw new Error('缺少 docs/TECHNICAL_DES
 if (!existsSync(productDesignPath)) throw new Error('缺少 PRODUCT_DESIGN.md')
 if (!existsSync(enhancedProductDesignPath)) throw new Error('缺少 docs/V1_PRODUCT_REQUIREMENTS.md')
 if (!existsSync(enhancedTechnicalDesignPath)) throw new Error('缺少 docs/V1_TECHNICAL_DESIGN.md')
-if (!existsSync(v1TaskProgressPath)) throw new Error('缺少 docs/v1-tasks/progress.md')
+if (!existsSync(v1TaskProgressPath)) throw new Error('缺少 docs/tasks/progress.md')
 
 const content = readFileSync(technicalDesignPath, 'utf8')
 const requiredSections = [
