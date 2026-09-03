@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import { LOCATOR_SCHEMA_VERSION } from '../../src/shared/locator'
+import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
+import {
+  MAX_IMAGE_METADATA_BYTES,
+  MAX_PAGE_SIZE,
+  MAX_TEXT_SNIPPET_LENGTH,
+  isImageMetadata,
+  validateV1IpcRequest,
+  validateV1IpcResponse,
+} from '../../src/shared/validation'
+
+const book = {
+  id: 'book-1', format: 'txt', title: '长夜', author: null, description: null,
+  contentHash: 'hash', sourceEncoding: 'utf-8', coverAssetId: null, status: 'reading',
+  importedAt: '2026-09-03T00:00:00.000Z', lastReadAt: null, deletedAt: null,
+}
+const locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: 3 }
+
+describe('V1 IPC 运行时校验', () => {
+  it('接受合法请求并拒绝超限分页及递归未知字段', () => {
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.library.list, {
+      cursor: null, pageSize: MAX_PAGE_SIZE, includeDeleted: false,
+    })).toBe(true)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.library.list, {
+      cursor: null, pageSize: MAX_PAGE_SIZE + 1, includeDeleted: false,
+    })).toBe(false)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.reader.updateProgress, {
+      bookId: 'book-1', locator: { ...locator, quote: { exact: '正文', path: 'C:\\secret.txt' } },
+    })).toBe(false)
+  })
+
+  it('限制请求与响应中的文本片段长度', () => {
+    const tooLong = '字'.repeat(MAX_TEXT_SNIPPET_LENGTH + 1)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, {
+      bookId: 'book-1', kind: 'note', start: locator, end: null, quote: '正文', note: tooLong,
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.updates.check, {
+      ok: true,
+      value: { status: 'available', version: '1.0.0', summary: tooLong, downloadBytes: 1 },
+    })).toBe(false)
+  })
+
+  it('限制图片元数据编码大小并严格校验书架响应', () => {
+    expect(isImageMetadata({
+      mimeType: 'image/png', width: 100, height: 100, byteLength: 123, altText: '封面',
+    })).toBe(true)
+    expect(isImageMetadata({
+      mimeType: 'image/png', width: 100, height: 100, byteLength: 123,
+      altText: '封'.repeat(MAX_IMAGE_METADATA_BYTES),
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.library.list, {
+      ok: true,
+      value: { items: [{ book, cover: null }], nextCursor: null },
+    })).toBe(true)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.library.list, {
+      ok: true,
+      value: { items: [{ book: { ...book, sourcePath: 'C:\\secret.txt' }, cover: null }], nextCursor: null },
+    })).toBe(false)
+  })
+
+  it('拒绝未知错误码和响应额外字段', () => {
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.backup.create, {
+      ok: false, error: { code: 'UNKNOWN', message: '失败' },
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.backup.create, {
+      ok: true, value: { backupId: 'backup-1', path: 'C:\\backup' },
+    })).toBe(false)
+  })
+})

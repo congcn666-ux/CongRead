@@ -16,7 +16,20 @@ export interface LibraryListRequest extends PageRequest {
   includeDeleted: boolean
 }
 
-export type LibraryListResponse = IpcResult<PageResponse<BookRecord>>
+export interface ImageMetadata {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  width: number
+  height: number
+  byteLength: number
+  altText: string | null
+}
+
+export interface LibraryBookSummary {
+  book: BookRecord
+  cover: ImageMetadata | null
+}
+
+export type LibraryListResponse = IpcResult<PageResponse<LibraryBookSummary>>
 
 export interface LibraryImportRequest {
   source: 'file-dialog' | 'drop'
