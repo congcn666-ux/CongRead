@@ -25,4 +25,12 @@ describe('引用文本重定位', () => {
       confidence: 0,
     })
   })
+
+  it('唯一 exact 与提供的上下文矛盾时不返回满置信度', () => {
+    expect(relocateTextQuote('序章：山川入梦', {
+      exact: '山川',
+      prefix: '尾声：',
+      suffix: '归海',
+    })).toEqual({ status: 'found', offset: 3, confidence: 0.5 })
+  })
 })

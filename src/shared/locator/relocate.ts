@@ -11,8 +11,7 @@ interface ScoredOffset {
   confidence: number
 }
 
-function scoreOffset(text: string, quote: TextQuote, offset: number, occurrenceCount: number): number {
-  if (occurrenceCount === 1) return 1
+function scoreOffset(text: string, quote: TextQuote, offset: number): number {
   let confidence = 0.5
   if (quote.prefix && text.slice(0, offset).endsWith(quote.prefix)) confidence += 0.25
   const suffixOffset = offset + quote.exact.length
@@ -36,7 +35,7 @@ export function relocateTextQuote(text: string, quote: TextQuote): TextRelocatio
 
   const scored: ScoredOffset[] = offsets.map((offset) => ({
     offset,
-    confidence: scoreOffset(text, quote, offset, offsets.length),
+    confidence: scoreOffset(text, quote, offset),
   }))
   const bestConfidence = Math.max(...scored.map((candidate) => candidate.confidence))
   const best = scored.filter((candidate) => candidate.confidence === bestConfidence)
