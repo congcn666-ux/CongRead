@@ -1,5 +1,6 @@
 import { isBookRecord } from '../domain'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
+import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import type {
   AnnotationCreateRequest,
@@ -21,10 +22,18 @@ import type { IpcError, IpcErrorCode } from '../ipc/result'
 export const MAX_PAGE_SIZE = 100
 export const MAX_TEXT_SNIPPET_LENGTH = 1_000
 export const MAX_IMAGE_METADATA_BYTES = 16 * 1024
+export const MAX_READER_CONTENT_LENGTH = MAX_BOOK_BYTES
+export const MAX_LOCATOR_CFI_LENGTH = 4_096
+export const MAX_IMAGE_DIMENSION = 16_384
+export const MAX_IMAGE_PIXELS = 64 * 1024 * 1024
+export const MAX_IMAGE_BYTE_LENGTH = MAX_BOOK_BYTES
 const MAX_CURSOR_LENGTH = 512
 const MAX_PATH_LENGTH = 32_768
 const MAX_IMPORT_PATHS = 1_000
 const MAX_ERROR_MESSAGE_LENGTH = 1_000
+const MAX_IDENTIFIER_LENGTH = 256
+const MAX_ENCODING_LENGTH = 64
+const MAX_TIMESTAMP_LENGTH = 64
 
 export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.list
@@ -70,8 +79,39 @@ function isNullableBoundedString(value: unknown, maxLength = MAX_TEXT_SNIPPET_LE
   return value === null || isBoundedString(value, maxLength)
 }
 
+function isNonEmptyBoundedString(value: unknown, maxLength: number): value is string {
+  return isBoundedString(value, maxLength) && value.trim().length > 0
+}
+
+function isBoundedLocatorQuote(locator: Locator): boolean {
+  if (locator.quote === undefined) return true
+  return (
+    isNonEmptyBoundedString(locator.quote.exact, MAX_TEXT_SNIPPET_LENGTH) &&
+    (locator.quote.prefix === undefined || isBoundedString(locator.quote.prefix)) &&
+    (locator.quote.suffix === undefined || isBoundedString(locator.quote.suffix))
+  )
+}
+
 function isLocator(value: unknown): value is Locator {
-  return isTxtLocator(value) || isEpubLocator(value) || isPdfLocator(value)
+  if (!isTxtLocator(value) && !isEpubLocator(value) && !isPdfLocator(value)) return false
+  if (!isBoundedLocatorQuote(value)) return false
+  return value.format !== 'epub' || isNonEmptyBoundedString(value.cfi, MAX_LOCATOR_CFI_LENGTH)
+}
+
+function isBoundedBookRecord(value: unknown): boolean {
+  if (!isBookRecord(value)) return false
+  return (
+    isNonEmptyBoundedString(value.id, MAX_IDENTIFIER_LENGTH) &&
+    isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) &&
+    isNullableBoundedString(value.author) &&
+    isNullableBoundedString(value.description) &&
+    isNonEmptyBoundedString(value.contentHash, MAX_IDENTIFIER_LENGTH) &&
+    isNullableBoundedString(value.sourceEncoding, MAX_ENCODING_LENGTH) &&
+    isNullableBoundedString(value.coverAssetId, MAX_IDENTIFIER_LENGTH) &&
+    isNonEmptyBoundedString(value.importedAt, MAX_TIMESTAMP_LENGTH) &&
+    isNullableBoundedString(value.lastReadAt, MAX_TIMESTAMP_LENGTH) &&
+    isNullableBoundedString(value.deletedAt, MAX_TIMESTAMP_LENGTH)
+  )
 }
 
 function isPageRequest(value: unknown): boolean {
@@ -87,18 +127,25 @@ function isPageRequest(value: unknown): boolean {
 
 export function isImageMetadata(value: unknown): value is ImageMetadata {
   if (!isRecord(value) || !hasExactKeys(value, ['mimeType', 'width', 'height', 'byteLength', 'altText'])) return false
-  if (new TextEncoder().encode(JSON.stringify(value)).byteLength > MAX_IMAGE_METADATA_BYTES) return false
-  return (
+  const isValid = (
     (value.mimeType === 'image/jpeg' || value.mimeType === 'image/png' || value.mimeType === 'image/webp') &&
-    typeof value.width === 'number' && Number.isSafeInteger(value.width) && value.width > 0 &&
-    typeof value.height === 'number' && Number.isSafeInteger(value.height) && value.height > 0 &&
+    typeof value.width === 'number' && Number.isSafeInteger(value.width) && value.width > 0 && value.width <= MAX_IMAGE_DIMENSION &&
+    typeof value.height === 'number' && Number.isSafeInteger(value.height) && value.height > 0 && value.height <= MAX_IMAGE_DIMENSION &&
+    value.width * value.height <= MAX_IMAGE_PIXELS &&
     typeof value.byteLength === 'number' && Number.isSafeInteger(value.byteLength) && value.byteLength >= 0 &&
-    isNullableBoundedString(value.altText, MAX_IMAGE_METADATA_BYTES)
+    value.byteLength <= MAX_IMAGE_BYTE_LENGTH &&
+    isNullableBoundedString(value.altText)
   )
+  if (!isValid) return false
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_IMAGE_METADATA_BYTES
+  } catch {
+    return false
+  }
 }
 
 function isLibraryBookSummary(value: unknown): value is LibraryBookSummary {
-  return isRecord(value) && hasExactKeys(value, ['book', 'cover']) && isBookRecord(value.book) &&
+  return isRecord(value) && hasExactKeys(value, ['book', 'cover']) && isBoundedBookRecord(value.book) &&
     (value.cover === null || isImageMetadata(value.cover))
 }
 
@@ -111,7 +158,8 @@ function isAnnotationRecord(value: unknown): value is AnnotationRecord {
     'id', 'bookId', 'kind', 'start', 'end', 'quote', 'note', 'createdAt', 'updatedAt',
   ])) return false
   return (
-    isBoundedString(value.id) && isBoundedString(value.bookId) && isAnnotationKind(value.kind) &&
+    isNonEmptyBoundedString(value.id, MAX_IDENTIFIER_LENGTH) &&
+    isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) &&
     isLocator(value.start) && (value.end === null || isLocator(value.end)) &&
     isNullableBoundedString(value.quote) && isNullableBoundedString(value.note) &&
     isBoundedString(value.createdAt) && isBoundedString(value.updatedAt)
@@ -145,16 +193,19 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.library.importFiles:
       return hasExactKeys(value, ['source', 'filePaths']) &&
         (value.source === 'file-dialog' || value.source === 'drop') && Array.isArray(value.filePaths) &&
-        value.filePaths.length <= MAX_IMPORT_PATHS && value.filePaths.every((path) => isBoundedString(path, MAX_PATH_LENGTH))
+        value.filePaths.length >= 1 && value.filePaths.length <= MAX_IMPORT_PATHS &&
+        value.filePaths.every((path) => isNonEmptyBoundedString(path, MAX_PATH_LENGTH))
     case V1_IPC_CHANNELS.reader.open:
-      return hasExactKeys(value, ['bookId']) && isBoundedString(value.bookId)
+      return hasExactKeys(value, ['bookId']) && isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.reader.updateProgress:
-      return hasExactKeys(value, ['bookId', 'locator']) && isBoundedString(value.bookId) && isLocator(value.locator)
+      return hasExactKeys(value, ['bookId', 'locator']) &&
+        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isLocator(value.locator)
     case V1_IPC_CHANNELS.annotations.list:
-      return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) && isBoundedString(value.bookId)
+      return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
+        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.annotations.create:
       return hasExactKeys(value, ['bookId', 'kind', 'start', 'end', 'quote', 'note']) &&
-        isBoundedString(value.bookId) && isAnnotationKind(value.kind) && isLocator(value.start) &&
+        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) && isLocator(value.start) &&
         (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) &&
         isNullableBoundedString(value.note)
     case V1_IPC_CHANNELS.backup.create:
@@ -172,10 +223,11 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown): bo
       return isResult(value, (candidate) => isPageResponse(candidate, isLibraryBookSummary))
     case V1_IPC_CHANNELS.library.importFiles:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['acceptedTaskId']) &&
-        (candidate.acceptedTaskId === null || isBoundedString(candidate.acceptedTaskId)))
+        (candidate.acceptedTaskId === null ||
+          isNonEmptyBoundedString(candidate.acceptedTaskId, MAX_IDENTIFIER_LENGTH)))
     case V1_IPC_CHANNELS.reader.open:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['book', 'content', 'locator']) &&
-        isBookRecord(candidate.book) && typeof candidate.content === 'string' &&
+        isBoundedBookRecord(candidate.book) && isBoundedString(candidate.content, MAX_READER_CONTENT_LENGTH) &&
         (candidate.locator === null || isLocator(candidate.locator)))
     case V1_IPC_CHANNELS.reader.updateProgress:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['locator', 'updatedAt']) &&
@@ -186,7 +238,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown): bo
       return isResult(value, isAnnotationRecord)
     case V1_IPC_CHANNELS.backup.create:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
-        isBoundedString(candidate.backupId))
+        isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))
     case V1_IPC_CHANNELS.backup.restore:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['restoredBookCount']) &&
         typeof candidate.restoredBookCount === 'number' && Number.isSafeInteger(candidate.restoredBookCount) &&

@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { LOCATOR_SCHEMA_VERSION } from '../../src/shared/locator'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import {
+  MAX_IMAGE_BYTE_LENGTH,
+  MAX_IMAGE_DIMENSION,
   MAX_IMAGE_METADATA_BYTES,
+  MAX_LOCATOR_CFI_LENGTH,
   MAX_PAGE_SIZE,
+  MAX_READER_CONTENT_LENGTH,
   MAX_TEXT_SNIPPET_LENGTH,
   isImageMetadata,
   validateV1IpcRequest,
@@ -39,6 +43,26 @@ describe('V1 IPC 运行时校验', () => {
       ok: true,
       value: { status: 'available', version: '1.0.0', summary: tooLong, downloadBytes: 1 },
     })).toBe(false)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.reader.updateProgress, {
+      bookId: 'book-1', locator: { ...locator, quote: { exact: tooLong } },
+    })).toBe(false)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.reader.updateProgress, {
+      bookId: 'book-1',
+      locator: {
+        schemaVersion: LOCATOR_SCHEMA_VERSION,
+        format: 'epub',
+        cfi: 'c'.repeat(MAX_LOCATOR_CFI_LENGTH + 1),
+        spineIndex: 0,
+      },
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.library.list, {
+      ok: true,
+      value: { items: [{ book: { ...book, title: tooLong }, cover: null }], nextCursor: null },
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.reader.open, {
+      ok: true,
+      value: { book, content: '字'.repeat(MAX_READER_CONTENT_LENGTH + 1), locator: null },
+    })).toBe(false)
   })
 
   it('限制图片元数据编码大小并严格校验书架响应', () => {
@@ -48,6 +72,18 @@ describe('V1 IPC 运行时校验', () => {
     expect(isImageMetadata({
       mimeType: 'image/png', width: 100, height: 100, byteLength: 123,
       altText: '封'.repeat(MAX_IMAGE_METADATA_BYTES),
+    })).toBe(false)
+    expect(() => isImageMetadata({
+      mimeType: 'image/png', width: 1n, height: 100, byteLength: 123, altText: null,
+    })).not.toThrow()
+    expect(isImageMetadata({
+      mimeType: 'image/png', width: 1n, height: 100, byteLength: 123, altText: null,
+    })).toBe(false)
+    expect(isImageMetadata({
+      mimeType: 'image/png', width: MAX_IMAGE_DIMENSION + 1, height: 1, byteLength: 123, altText: null,
+    })).toBe(false)
+    expect(isImageMetadata({
+      mimeType: 'image/png', width: 100, height: 100, byteLength: MAX_IMAGE_BYTE_LENGTH + 1, altText: null,
     })).toBe(false)
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.library.list, {
       ok: true,
@@ -65,6 +101,22 @@ describe('V1 IPC 运行时校验', () => {
     })).toBe(false)
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.backup.create, {
       ok: true, value: { backupId: 'backup-1', path: 'C:\\backup' },
+    })).toBe(false)
+  })
+
+  it('拒绝空标识符与空导入列表或路径', () => {
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.reader.open, { bookId: '   ' })).toBe(false)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.library.importFiles, {
+      source: 'drop', filePaths: [],
+    })).toBe(false)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.library.importFiles, {
+      source: 'drop', filePaths: ['   '],
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.library.importFiles, {
+      ok: true, value: { acceptedTaskId: '   ' },
+    })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.backup.create, {
+      ok: true, value: { backupId: '' },
     })).toBe(false)
   })
 })
