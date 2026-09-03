@@ -1,13 +1,7 @@
 import { LOCATOR_SCHEMA_VERSION, isTextQuote, type TextQuote, type TxtLocator } from './types'
+import { LocatorValidationError } from './errors'
 
 const TXT_LOCATOR_KEYS = new Set(['schemaVersion', 'format', 'offset', 'quote'])
-
-export class LocatorValidationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'LocatorValidationError'
-  }
-}
 
 function hasOnlyKeys(record: Record<string, unknown>, allowedKeys: ReadonlySet<string>): boolean {
   return Object.keys(record).every((key) => allowedKeys.has(key))
