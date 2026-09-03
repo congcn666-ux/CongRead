@@ -8,7 +8,7 @@
 ## 最小任务清单
 
 - [x] `CORE-LOC-01` 定义 `BookFormat`、`BookStatus`、`BookRecord`、`TextQuote` 与带 schema 版本的 `Locator` 联合类型；为合法与非法样例编写单元测试。（实现：`763cafa`）
-- [ ] `CORE-LOC-02` 实现 TXT Locator 的创建、边界校验、序列化和反序列化；测试负偏移、越界和未知版本。
+- [x] `CORE-LOC-02` 实现 TXT Locator 的创建、边界校验、序列化和反序列化；测试负偏移、越界和未知版本。（实现：`6b4fd67`）
 - [ ] `CORE-LOC-03` 实现 EPUB Locator 的 CFI、spineIndex 校验与序列化；测试空 CFI、负 spineIndex 和未知字段。
 - [ ] `CORE-LOC-04` 实现 PDF Locator 的页码、归一化坐标校验与序列化；测试页码和坐标边界。
 - [ ] `CORE-LOC-05` 实现基于 `exact/prefix/suffix` 的引用文本重定位纯函数，并用准确、歧义、缺失三组样例测试置信度。
