@@ -13,7 +13,7 @@
 - [x] `CORE-LOC-04` 实现 PDF Locator 的页码、归一化坐标校验与序列化；测试页码和坐标边界。（实现：`c44b316`）
 - [x] `CORE-LOC-05` 实现基于 `exact/prefix/suffix` 的引用文本重定位纯函数，并用准确、歧义、缺失三组样例测试置信度。（实现：`2b7acca`）
 - [x] `CORE-IPC-01` 按 library、reader、annotations、backup、updates 领域定义请求、响应和稳定错误码，不接入具体实现。（实现：`763e3d8`）
-- [ ] `CORE-IPC-02` 为 IPC 请求与响应增加运行时校验，限制分页大小、文本片段长度和图片元数据大小。
+- [x] `CORE-IPC-02` 为 IPC 请求与响应增加运行时校验，限制分页大小、文本片段长度和图片元数据大小。（实现：`cda2136`）
 - [ ] `CORE-IPC-03` 将 preload 白名单 API 切换为新契约的兼容外观，并用契约测试证明 Renderer 无任意文件访问入口。
 
 ## 模块完成标准
