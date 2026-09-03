@@ -39,3 +39,8 @@ npm run make
 - 重复内容不会重复导入；
 - 书架始终读取导入时的内部副本；
 - 当前发布和端到端验收目标为 Windows x64。
+
+## 后续版本设计
+
+- [增强版产品设计需求](docs/V1_PRODUCT_REQUIREMENTS.md)
+- [增强版技术方案](docs/V1_TECHNICAL_DESIGN.md)
