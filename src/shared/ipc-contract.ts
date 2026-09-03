@@ -1,4 +1,5 @@
 import type { Book, BookContent, ReaderSettings, Result } from './models'
+import type { CongReadV1Api } from './ipc'
 
 export const IPC_CHANNELS = {
   listBooks: 'library:list',
@@ -17,7 +18,7 @@ export interface UpdateProgressInput {
   anchorOffset: number
 }
 
-export interface CongReadApi {
+export interface CongReadApi extends CongReadV1Api {
   listBooks(): Promise<Result<Book[]>>
   chooseAndImportBook(): Promise<Result<Book | null>>
   readBook(bookId: string): Promise<Result<BookContent>>

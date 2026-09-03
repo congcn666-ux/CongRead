@@ -21,7 +21,27 @@ const book: Book = {
 }
 
 function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
+  const unavailable = { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '未接入测试。' } }
   return {
+    library: {
+      list: vi.fn().mockResolvedValue(unavailable),
+      importFiles: vi.fn().mockResolvedValue(unavailable),
+    },
+    reader: {
+      open: vi.fn().mockResolvedValue(unavailable),
+      updateProgress: vi.fn().mockResolvedValue(unavailable),
+    },
+    annotations: {
+      list: vi.fn().mockResolvedValue(unavailable),
+      create: vi.fn().mockResolvedValue(unavailable),
+    },
+    backup: {
+      create: vi.fn().mockResolvedValue(unavailable),
+      restore: vi.fn().mockResolvedValue(unavailable),
+    },
+    updates: {
+      check: vi.fn().mockResolvedValue(unavailable),
+    },
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
     chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),

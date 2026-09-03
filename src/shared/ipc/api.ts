@@ -1,0 +1,42 @@
+import type {
+  AnnotationCreateRequest,
+  AnnotationCreateResponse,
+  AnnotationsListRequest,
+  AnnotationsListResponse,
+  BackupCreateRequest,
+  BackupCreateResponse,
+  BackupRestoreRequest,
+  BackupRestoreResponse,
+  LibraryImportRequest,
+  LibraryImportResponse,
+  LibraryListRequest,
+  LibraryListResponse,
+  ReaderOpenRequest,
+  ReaderOpenResponse,
+  ReaderUpdateProgressRequest,
+  ReaderUpdateProgressResponse,
+  UpdatesCheckRequest,
+  UpdatesCheckResponse,
+} from './contracts'
+
+export interface CongReadV1Api {
+  readonly library: {
+    list(request: LibraryListRequest): Promise<LibraryListResponse>
+    importFiles(request: LibraryImportRequest): Promise<LibraryImportResponse>
+  }
+  readonly reader: {
+    open(request: ReaderOpenRequest): Promise<ReaderOpenResponse>
+    updateProgress(request: ReaderUpdateProgressRequest): Promise<ReaderUpdateProgressResponse>
+  }
+  readonly annotations: {
+    list(request: AnnotationsListRequest): Promise<AnnotationsListResponse>
+    create(request: AnnotationCreateRequest): Promise<AnnotationCreateResponse>
+  }
+  readonly backup: {
+    create(request: BackupCreateRequest): Promise<BackupCreateResponse>
+    restore(request: BackupRestoreRequest): Promise<BackupRestoreResponse>
+  }
+  readonly updates: {
+    check(request: UpdatesCheckRequest): Promise<UpdatesCheckResponse>
+  }
+}
