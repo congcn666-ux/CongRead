@@ -9,6 +9,7 @@ const enhancedProductDesignPath = path.join(repositoryRoot, 'docs', 'V1_PRODUCT_
 const enhancedTechnicalDesignPath = path.join(repositoryRoot, 'docs', 'V1_TECHNICAL_DESIGN.md')
 const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'tasks')
 const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
+const vibeCodingPromptPath = path.join(repositoryRoot, 'docs', 'prompt.md')
 
 const v1TaskModules = [
   '00-domain-locator-ipc.md',
@@ -45,6 +46,21 @@ if (!existsSync(productDesignPath)) throw new Error('缺少 PRODUCT_DESIGN.md')
 if (!existsSync(enhancedProductDesignPath)) throw new Error('缺少 docs/V1_PRODUCT_REQUIREMENTS.md')
 if (!existsSync(enhancedTechnicalDesignPath)) throw new Error('缺少 docs/V1_TECHNICAL_DESIGN.md')
 if (!existsSync(v1TaskProgressPath)) throw new Error('缺少 docs/tasks/progress.md')
+if (!existsSync(vibeCodingPromptPath)) throw new Error('缺少 docs/prompt.md')
+
+const vibeCodingPromptContent = readFileSync(vibeCodingPromptPath, 'utf8')
+for (const requiredText of [
+  '# CongRead V1 无人值守 Vibe Coding 起始 Prompt',
+  'docs/tasks/progress.md',
+  '每个模块生成一个专属子 Agent',
+  'npm run verify',
+  '不要暂停并向用户提问',
+  '## 十一、退出条件',
+]) {
+  if (!vibeCodingPromptContent.includes(requiredText)) {
+    throw new Error(`docs/prompt.md 缺少必要内容：${requiredText}`)
+  }
+}
 
 const content = readFileSync(technicalDesignPath, 'utf8')
 const requiredSections = [
@@ -130,6 +146,7 @@ const documentsWithLinks = [
   enhancedTechnicalDesignPath,
   path.join(v1TasksDirectory, 'README.md'),
   v1TaskProgressPath,
+  vibeCodingPromptPath,
   ...v1TaskModules.map((moduleFile) => path.join(v1TasksDirectory, moduleFile)),
 ]
 for (const documentPath of documentsWithLinks) {
