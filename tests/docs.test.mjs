@@ -127,8 +127,29 @@ for (const moduleFile of v1TaskModules) {
       throw new Error(`${moduleFile} 缺少必要内容：${requiredText}`)
     }
   }
-  if (!/^- \[ \] `[^`]+`/m.test(moduleContent)) {
-    throw new Error(`${moduleFile} 缺少带任务编号的未完成 checklist`)
+  const taskItems = [...moduleContent.matchAll(/^- \[([ x])\] `([^`]+)`([^\r\n]*)/gm)]
+  if (taskItems.length === 0) {
+    throw new Error(`${moduleFile} 缺少带任务编号的 checklist`)
+  }
+  for (const taskItem of taskItems) {
+    if (taskItem[1] === 'x' && !/（实现：`[0-9a-f]{7,40}`）/.test(taskItem[3])) {
+      throw new Error(`${moduleFile} 的已完成任务 ${taskItem[2]} 缺少实现 commit SHA`)
+    }
+  }
+
+  const progressLine = progressContent
+    .split(/\r?\n/)
+    .find((line) => line.includes(`](./${moduleFile})`))
+  const moduleMarkedComplete = progressLine?.startsWith('- [x]') ?? false
+  if (moduleMarkedComplete) {
+    if (taskItems.some((taskItem) => taskItem[1] !== 'x')) {
+      throw new Error(`${moduleFile} 仍有未完成任务，progress.md 不得标记完成`)
+    }
+    const completionSection = moduleContent.split('## 模块完成标准')[1] ?? ''
+    const completionItems = [...completionSection.matchAll(/^- \[([ x])\] /gm)]
+    if (completionItems.length === 0 || completionItems.some((item) => item[1] !== 'x')) {
+      throw new Error(`${moduleFile} 的模块完成标准尚未全部满足，progress.md 不得标记完成`)
+    }
   }
 }
 
