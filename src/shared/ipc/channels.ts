@@ -1,0 +1,21 @@
+export const V1_IPC_CHANNELS = {
+  library: {
+    list: 'library:v1:list',
+    importFiles: 'library:v1:import-files',
+  },
+  reader: {
+    open: 'reader:v1:open',
+    updateProgress: 'reader:v1:update-progress',
+  },
+  annotations: {
+    list: 'annotations:v1:list',
+    create: 'annotations:v1:create',
+  },
+  backup: {
+    create: 'backup:v1:create',
+    restore: 'backup:v1:restore',
+  },
+  updates: {
+    check: 'updates:v1:check',
+  },
+} as const

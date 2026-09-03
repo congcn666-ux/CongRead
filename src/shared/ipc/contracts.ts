@@ -1,0 +1,101 @@
+import type { BookRecord } from '../domain'
+import type { Locator } from '../locator'
+import type { IpcResult } from './result'
+
+export interface PageRequest {
+  cursor: string | null
+  pageSize: number
+}
+
+export interface PageResponse<T> {
+  items: T[]
+  nextCursor: string | null
+}
+
+export interface LibraryListRequest extends PageRequest {
+  includeDeleted: boolean
+}
+
+export type LibraryListResponse = IpcResult<PageResponse<BookRecord>>
+
+export interface LibraryImportRequest {
+  source: 'file-dialog' | 'drop'
+  filePaths: string[]
+}
+
+export type LibraryImportResponse = IpcResult<{ acceptedTaskId: string | null }>
+
+export interface ReaderOpenRequest {
+  bookId: string
+}
+
+export type ReaderOpenResponse = IpcResult<{
+  book: BookRecord
+  content: string
+  locator: Locator | null
+}>
+
+export interface ReaderUpdateProgressRequest {
+  bookId: string
+  locator: Locator
+}
+
+export type ReaderUpdateProgressResponse = IpcResult<{
+  locator: Locator
+  updatedAt: string
+}>
+
+export type AnnotationKind = 'bookmark' | 'highlight' | 'underline' | 'note'
+
+export interface AnnotationRecord {
+  id: string
+  bookId: string
+  kind: AnnotationKind
+  start: Locator
+  end: Locator | null
+  quote: string | null
+  note: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AnnotationsListRequest extends PageRequest {
+  bookId: string
+}
+
+export type AnnotationsListResponse = IpcResult<PageResponse<AnnotationRecord>>
+
+export interface AnnotationCreateRequest {
+  bookId: string
+  kind: AnnotationKind
+  start: Locator
+  end: Locator | null
+  quote: string | null
+  note: string | null
+}
+
+export type AnnotationCreateResponse = IpcResult<AnnotationRecord>
+
+export interface BackupCreateRequest {
+  destination: 'file-dialog'
+}
+
+export type BackupCreateResponse = IpcResult<{ backupId: string }>
+
+export interface BackupRestoreRequest {
+  source: 'file-dialog'
+  strategy: 'merge'
+}
+
+export type BackupRestoreResponse = IpcResult<{ restoredBookCount: number }>
+
+export interface UpdatesCheckRequest {
+  initiatedBy: 'user' | 'startup'
+}
+
+export type UpdatesCheckResponse = IpcResult<{
+  status: 'up-to-date' | 'available'
+  version: string | null
+  summary: string | null
+  downloadBytes: number | null
+}>

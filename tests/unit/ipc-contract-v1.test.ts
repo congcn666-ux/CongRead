@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest'
+import { V1_IPC_CHANNELS, type IpcErrorCode } from '../../src/shared/ipc'
+
+describe('V1 IPC 契约', () => {
+  it('为五个领域定义唯一且带版本的白名单 channel', () => {
+    const channels = Object.values(V1_IPC_CHANNELS).flatMap((domain) => Object.values(domain))
+    expect(new Set(channels).size).toBe(channels.length)
+    expect(channels).toHaveLength(9)
+    expect(channels.every((channel) => channel.includes(':v1:'))).toBe(true)
+    expect(Object.keys(V1_IPC_CHANNELS)).toEqual([
+      'library',
+      'reader',
+      'annotations',
+      'backup',
+      'updates',
+    ])
+  })
+
+  it('稳定错误码不依赖本地化消息', () => {
+    const codes: IpcErrorCode[] = [
+      'INVALID_REQUEST',
+      'UNSUPPORTED_VERSION',
+      'NOT_FOUND',
+      'CONFLICT',
+      'CANCELLED',
+      'PERMISSION_DENIED',
+      'FILE_NOT_FOUND',
+      'FILE_NOT_READABLE',
+      'UNSUPPORTED_FORMAT',
+      'CONTENT_TOO_LARGE',
+      'STORAGE_FAILED',
+      'INTERNAL_ERROR',
+    ]
+    expect(new Set(codes).size).toBe(codes.length)
+  })
+})
