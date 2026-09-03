@@ -1,0 +1,54 @@
+# CongRead V1 模块进度
+
+勾选规则：只有对应模块文件内所有任务及完成标准都已勾选，并且验证全部通过、已有独立 commit 时，才勾选模块。推荐按列表顺序执行；标注依赖的模块不得提前开始。
+
+## 0.2.0：数据与阅读体验
+
+- [ ] [00 共享领域、Locator 与 IPC 契约](./00-domain-locator-ipc.md)
+- [ ] [01 SQLite、Repository V2 与 MVP 数据迁移](./01-storage-migration.md)
+- [ ] [02 后台任务协调器](./02-background-tasks.md)
+- [ ] [03 格式适配器与统一导入流水线](./03-format-import-pipeline.md)
+- [ ] [04 搜索索引底座](./04-search-index.md)
+- [ ] [F01 章节识别与目录](./f01-chapters.md)
+- [ ] [F02 当前书籍全文搜索](./f02-book-search.md)
+- [ ] [F03 书签](./f03-bookmarks.md)
+- [ ] [F04 深色模式与阅读主题](./f04-themes.md)
+- [ ] [F05 更多排版设置](./f05-typography.md)
+- [ ] [F06 键盘快捷键与阅读控制](./f06-shortcuts.md)
+- [ ] [F07 沉浸式阅读与全屏模式](./f07-immersive-fullscreen.md)
+- [ ] [F08 乱码修复与编码切换](./f08-encoding.md)
+
+## 0.3.0：个人书库与笔记
+
+- [ ] [F09 划线与笔记](./f09-annotations.md)
+- [ ] [F10 笔记与摘录导出](./f10-export.md)
+- [ ] [F11 书架分类与标签](./f11-library-organization.md)
+- [ ] [F12 阅读统计](./f12-reading-stats.md)
+- [ ] [F13 批量导入与文件夹扫描](./f13-batch-import.md)
+- [ ] [F14 拖拽导入](./f14-drag-drop.md)
+- [ ] [F15 书籍信息与封面管理](./f15-metadata-covers.md)
+- [ ] [F16 回收站与撤销删除](./f16-trash.md)
+- [ ] [F17 全书库统一搜索](./f17-library-search.md)
+- [ ] [F18 本地数据备份与恢复](./f18-backup-restore.md)
+
+## 0.4.0：EPUB 与分页
+
+- [ ] [F19 EPUB 格式支持](./f19-epub.md)
+- [ ] [F20 分页阅读模式](./f20-pagination.md)
+
+## 0.5.0：PDF
+
+- [ ] [F21 PDF 阅读支持](./f21-pdf.md)
+
+## 1.0.0：发布
+
+- [ ] [F22 应用自动更新](./f22-auto-update.md)
+
+## 全版本收尾
+
+- [ ] 22 项功能均可从界面发现并完成核心流程。
+- [ ] 0.1.0 数据可无损升级，失败可回滚，原始书籍始终不被修改。
+- [ ] TXT、EPUB、PDF 的定位、导航、搜索、书签、批注和续读行为符合格式能力。
+- [ ] 断网时除更新外的阅读与管理功能正常。
+- [ ] 类型检查、单元、组件、集成、端到端、文档、性能和安全验证全部通过。
+

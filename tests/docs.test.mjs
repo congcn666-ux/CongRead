@@ -7,11 +7,44 @@ const technicalDesignPath = path.join(repositoryRoot, 'docs', 'TECHNICAL_DESIGN.
 const productDesignPath = path.join(repositoryRoot, 'PRODUCT_DESIGN.md')
 const enhancedProductDesignPath = path.join(repositoryRoot, 'docs', 'V1_PRODUCT_REQUIREMENTS.md')
 const enhancedTechnicalDesignPath = path.join(repositoryRoot, 'docs', 'V1_TECHNICAL_DESIGN.md')
+const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'v1-tasks')
+const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
+
+const v1TaskModules = [
+  '00-domain-locator-ipc.md',
+  '01-storage-migration.md',
+  '02-background-tasks.md',
+  '03-format-import-pipeline.md',
+  '04-search-index.md',
+  'f01-chapters.md',
+  'f02-book-search.md',
+  'f03-bookmarks.md',
+  'f04-themes.md',
+  'f05-typography.md',
+  'f06-shortcuts.md',
+  'f07-immersive-fullscreen.md',
+  'f08-encoding.md',
+  'f09-annotations.md',
+  'f10-export.md',
+  'f11-library-organization.md',
+  'f12-reading-stats.md',
+  'f13-batch-import.md',
+  'f14-drag-drop.md',
+  'f15-metadata-covers.md',
+  'f16-trash.md',
+  'f17-library-search.md',
+  'f18-backup-restore.md',
+  'f19-epub.md',
+  'f20-pagination.md',
+  'f21-pdf.md',
+  'f22-auto-update.md',
+]
 
 if (!existsSync(technicalDesignPath)) throw new Error('缺少 docs/TECHNICAL_DESIGN.md')
 if (!existsSync(productDesignPath)) throw new Error('缺少 PRODUCT_DESIGN.md')
 if (!existsSync(enhancedProductDesignPath)) throw new Error('缺少 docs/V1_PRODUCT_REQUIREMENTS.md')
 if (!existsSync(enhancedTechnicalDesignPath)) throw new Error('缺少 docs/V1_TECHNICAL_DESIGN.md')
+if (!existsSync(v1TaskProgressPath)) throw new Error('缺少 docs/v1-tasks/progress.md')
 
 const content = readFileSync(technicalDesignPath, 'utf8')
 const requiredSections = [
@@ -64,8 +97,41 @@ for (const document of enhancedDocuments) {
   }
 }
 
+const progressContent = readFileSync(v1TaskProgressPath, 'utf8')
+for (const moduleFile of v1TaskModules) {
+  const modulePath = path.join(v1TasksDirectory, moduleFile)
+  if (!existsSync(modulePath)) throw new Error(`缺少 V1 任务模块：${moduleFile}`)
+  if (!progressContent.includes(`(./${moduleFile})`)) {
+    throw new Error(`progress.md 未追踪任务模块：${moduleFile}`)
+  }
+
+  const moduleContent = readFileSync(modulePath, 'utf8')
+  for (const requiredText of ['# ', '需求映射：', '依赖模块：', '## 最小任务清单', '## 模块完成标准']) {
+    if (!moduleContent.includes(requiredText)) {
+      throw new Error(`${moduleFile} 缺少必要内容：${requiredText}`)
+    }
+  }
+  if (!/^- \[ \] `[^`]+`/m.test(moduleContent)) {
+    throw new Error(`${moduleFile} 缺少带任务编号的未完成 checklist`)
+  }
+}
+
+for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
+  const featureCode = `F${String(featureNumber).padStart(2, '0')}`
+  if (!progressContent.includes(`[${featureCode} `)) {
+    throw new Error(`progress.md 缺少功能模块：${featureCode}`)
+  }
+}
+
 const relativeLinkPattern = /\[[^\]]+\]\((?!https?:\/\/|#)([^)]+)\)/g
-const documentsWithLinks = [technicalDesignPath, enhancedProductDesignPath, enhancedTechnicalDesignPath]
+const documentsWithLinks = [
+  technicalDesignPath,
+  enhancedProductDesignPath,
+  enhancedTechnicalDesignPath,
+  path.join(v1TasksDirectory, 'README.md'),
+  v1TaskProgressPath,
+  ...v1TaskModules.map((moduleFile) => path.join(v1TasksDirectory, moduleFile)),
+]
 for (const documentPath of documentsWithLinks) {
   const documentContent = readFileSync(documentPath, 'utf8')
   for (const match of documentContent.matchAll(relativeLinkPattern)) {
