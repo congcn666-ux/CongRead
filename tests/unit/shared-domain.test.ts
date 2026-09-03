@@ -37,6 +37,7 @@ describe('V1 共享领域类型', () => {
   it('拒绝未知格式、状态和缺失字段的书籍记录', () => {
     expect(isBookRecord({ ...book, format: 'mobi' })).toBe(false)
     expect(isBookRecord({ ...book, status: 'archived' })).toBe(false)
+    expect(isBookRecord({ ...book, originalPath: 'C:\\secret.txt' })).toBe(false)
     const { title: _title, ...withoutTitle } = book
     expect(isBookRecord(withoutTitle)).toBe(false)
   })
@@ -46,5 +47,6 @@ describe('V1 共享领域类型', () => {
     expect(isTextQuote(quote)).toBe(true)
     expect(isTextQuote({ exact: '' })).toBe(false)
     expect(isTextQuote({ exact: '山川', prefix: 1 })).toBe(false)
+    expect(isTextQuote({ exact: '山川', path: 'C:\\secret.txt' })).toBe(false)
   })
 })

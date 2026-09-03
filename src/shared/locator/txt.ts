@@ -11,9 +11,8 @@ function isValidContentLength(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-export function isTxtLocator(value: unknown, contentLength?: number): value is TxtLocator {
+export function isTxtLocator(value: unknown): value is TxtLocator {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  if (contentLength !== undefined && !isValidContentLength(contentLength)) return false
   const locator = value as Record<string, unknown>
   return (
     hasOnlyKeys(locator, TXT_LOCATOR_KEYS) &&
@@ -22,14 +21,23 @@ export function isTxtLocator(value: unknown, contentLength?: number): value is T
     typeof locator.offset === 'number' &&
     Number.isSafeInteger(locator.offset) &&
     locator.offset >= 0 &&
-    (contentLength === undefined || locator.offset <= contentLength) &&
     (locator.quote === undefined || isTextQuote(locator.quote))
   )
 }
 
-function assertTxtLocator(value: unknown, contentLength?: number): asserts value is TxtLocator {
-  if (!isTxtLocator(value, contentLength)) {
+export function isTxtLocatorWithinBounds(value: unknown, contentLength: number): value is TxtLocator {
+  return isValidContentLength(contentLength) && isTxtLocator(value) && value.offset <= contentLength
+}
+
+function assertTxtLocator(value: unknown): asserts value is TxtLocator {
+  if (!isTxtLocator(value)) {
     throw new LocatorValidationError('Invalid TXT locator')
+  }
+}
+
+function assertTxtLocatorWithinBounds(value: unknown, contentLength: number): asserts value is TxtLocator {
+  if (!isTxtLocatorWithinBounds(value, contentLength)) {
+    throw new LocatorValidationError('TXT locator is outside content bounds')
   }
 }
 
@@ -44,22 +52,28 @@ export function createTxtLocator(
     offset,
     ...(quote === undefined ? {} : { quote }),
   }
-  assertTxtLocator(locator, contentLength)
+  assertTxtLocatorWithinBounds(locator, contentLength)
   return locator
 }
 
-export function serializeTxtLocator(locator: TxtLocator, contentLength?: number): string {
-  assertTxtLocator(locator, contentLength)
+export function serializeTxtLocator(locator: TxtLocator): string {
+  assertTxtLocator(locator)
   return JSON.stringify(locator)
 }
 
-export function deserializeTxtLocator(serialized: string, contentLength?: number): TxtLocator {
+export function deserializeTxtLocator(serialized: string): TxtLocator {
   let value: unknown
   try {
     value = JSON.parse(serialized) as unknown
   } catch {
     throw new LocatorValidationError('Invalid TXT locator JSON')
   }
-  assertTxtLocator(value, contentLength)
+  assertTxtLocator(value)
   return value
+}
+
+export function deserializeTxtLocatorWithinBounds(serialized: string, contentLength: number): TxtLocator {
+  const locator = deserializeTxtLocator(serialized)
+  assertTxtLocatorWithinBounds(locator, contentLength)
+  return locator
 }

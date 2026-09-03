@@ -31,10 +31,13 @@ export interface PdfLocator extends LocatorBase {
 
 export type Locator = TxtLocator | EpubLocator | PdfLocator
 
+const TEXT_QUOTE_KEYS = new Set(['exact', 'prefix', 'suffix'])
+
 export function isTextQuote(value: unknown): value is TextQuote {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const quote = value as Record<string, unknown>
   return (
+    Object.keys(quote).every((key) => TEXT_QUOTE_KEYS.has(key)) &&
     typeof quote.exact === 'string' &&
     quote.exact.length > 0 &&
     (quote.prefix === undefined || typeof quote.prefix === 'string') &&

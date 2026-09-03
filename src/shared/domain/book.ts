@@ -17,6 +17,21 @@ export interface BookRecord {
   deletedAt: string | null
 }
 
+const BOOK_RECORD_KEYS = new Set([
+  'id',
+  'format',
+  'title',
+  'author',
+  'description',
+  'contentHash',
+  'sourceEncoding',
+  'coverAssetId',
+  'status',
+  'importedAt',
+  'lastReadAt',
+  'deletedAt',
+])
+
 export function isBookFormat(value: unknown): value is BookFormat {
   return value === 'txt' || value === 'epub' || value === 'pdf'
 }
@@ -41,6 +56,7 @@ export function isBookRecord(value: unknown): value is BookRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
   return (
+    Object.keys(record).every((key) => BOOK_RECORD_KEYS.has(key)) &&
     isNonEmptyString(record.id) &&
     isBookFormat(record.format) &&
     isNonEmptyString(record.title) &&
