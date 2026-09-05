@@ -19,7 +19,9 @@ export function mapDatabaseError(error: unknown): AppError {
 
 export class DatabaseConnection {
   private handle: DatabaseSync | null = null
-  constructor(readonly filename: string, private readonly timeout = 1000) {}
+  constructor(readonly filename: string, private readonly timeout = 1000) {
+    if (!Number.isFinite(timeout)) throw new StorageError('FAILED')
+  }
   open(): this {
     if (this.handle) return this
     let database: DatabaseSync | undefined
