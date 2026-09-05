@@ -1,0 +1,59 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { DatabaseConnection, createTestDatabase } from '../../src/main/db/connection'
+const fixtures: ReturnType<typeof createTestDatabase>[] = []
+afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.dispose() })
+function fixture() { const result = createTestDatabase(); fixtures.push(result); return result }
+describe('数据库连接', () => {
+  it('重复打开幂等，启用外键/WAL/完整同步，重复关闭安全', () => {
+    const { connection } = fixture()
+    const first = connection.database
+    expect(connection.open().database).toBe(first)
+    expect(first.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
+    expect(first.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
+    expect(first.prepare('PRAGMA synchronous').get()).toMatchObject({ synchronous: 2 })
+    connection.close(); connection.close()
+    expect(() => connection.database).toThrowError(expect.objectContaining({ reason: 'CLOSED' }))
+    expect(connection.open().database === first).toBe(false)
+  })
+  it('异常事务和带未提交事务的关闭均回滚', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER)')
+    expect(() => connection.transaction(db => { db.exec('INSERT INTO sample VALUES (1)'); throw new Error('private text') })).toThrow()
+    connection.database.exec('BEGIN; INSERT INTO sample VALUES (2)')
+    connection.close(); connection.open()
+    expect(connection.database.prepare('SELECT count(*) AS n FROM sample').get()).toMatchObject({ n: 0 })
+  })
+  it('锁冲突映射为稳定错误且不泄露原错误', () => {
+    const { connection } = fixture()
+    const other = new DatabaseConnection(connection.filename, 0).open()
+    try {
+      connection.database.exec('BEGIN IMMEDIATE')
+      expect(() => other.transaction(() => undefined)).toThrowError(expect.objectContaining({ code: 'STORAGE_FAILED', reason: 'BUSY' }))
+    } finally { other.close() }
+  })
+  it('拒绝异步事务并回滚同步阶段写入', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER)')
+    expect(() => connection.transaction(db => { db.exec('INSERT INTO sample VALUES (1)'); return Promise.resolve() })).toThrow()
+    expect(connection.database.prepare('SELECT count(*) AS n FROM sample').get()).toMatchObject({ n: 0 })
+  })
+  it('实际约束外键、禁用双引号字符串和schema直接写入', () => {
+    const db = fixture().connection.database
+    db.exec('CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(parent_id INTEGER REFERENCES parent(id))')
+    expect(() => db.exec('INSERT INTO child VALUES (99)')).toThrow()
+    expect(() => db.prepare('SELECT "missing_literal"').get()).toThrow()
+    db.exec('PRAGMA writable_schema = ON')
+    expect(() => db.exec("DELETE FROM sqlite_schema WHERE name = 'parent'")).toThrow()
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'parent'").get()).toMatchObject({ name: 'parent' })
+  })
+  it('进程中途退出只丢弃未提交事务，已提交数据可重开', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER); INSERT INTO sample VALUES (1)')
+    const child = spawnSync(process.execPath, ['-e', "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec('BEGIN IMMEDIATE; INSERT INTO sample VALUES (2)'); process.exit(17)", connection.filename], { encoding: 'utf8' })
+    expect(child.status).toBe(17)
+    connection.close(); connection.open()
+    expect(connection.database.prepare('SELECT id FROM sample').all()).toEqual([{ id: 1 }])
+  })
+})
