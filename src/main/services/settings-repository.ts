@@ -8,8 +8,9 @@ import {
 } from '../../shared/models'
 import { AppError } from './errors'
 import { readJsonFile, writeJsonAtomically } from './atomic-json'
+import type { SettingsRepositoryContract } from './repository-contracts'
 
-export class SettingsRepository {
+export class SettingsRepository implements SettingsRepositoryContract {
   private readonly filePath: string
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -42,4 +43,3 @@ export class SettingsRepository {
     })
   }
 }
-

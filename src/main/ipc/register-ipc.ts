@@ -7,6 +7,7 @@ import { asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
 import { SettingsRepository } from '../services/settings-repository'
+import type { RepositoryContext } from '../services/repository-contracts'
 
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
   const senderUrl = event.senderFrame?.url ?? ''
@@ -51,9 +52,10 @@ function assertSettings(value: unknown): asserts value is ReaderSettings {
   }
 }
 
-export function registerIpcHandlers(userDataPath: string): void {
-  const library = new LibraryRepository(userDataPath)
-  const settings = new SettingsRepository(userDataPath)
+export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext): () => void {
+  // Keep production on the legacy stores until DB-07 performs a verified atomic migration.
+  const library = repositories?.library ?? new LibraryRepository(userDataPath)
+  const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library)
 
   ipcMain.handle(IPC_CHANNELS.listBooks, (event) => {
@@ -115,4 +117,6 @@ export function registerIpcHandlers(userDataPath: string): void {
       return settings.update(input)
     }, '阅读设置保存失败。')
   })
+
+  return () => repositories?.close()
 }

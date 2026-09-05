@@ -1,0 +1,547 @@
+import type { BookRecord } from '../../shared/domain'
+import type { DatabaseSync } from 'node:sqlite'
+import { isBookRecord } from '../../shared/domain'
+import {
+  LOCATOR_SCHEMA_VERSION,
+  isEpubLocator,
+  isPdfLocator,
+  isTxtLocatorWithinBounds,
+  type Locator,
+} from '../../shared/locator'
+import type { Book, ReaderSettings } from '../../shared/models'
+import { DEFAULT_FONT_SIZE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
+import type {
+  LibraryRepositoryContract,
+  RepositoryContext,
+  SettingsRepositoryContract,
+} from '../services/repository-contracts'
+import { AppError } from '../services/errors'
+import { DatabaseConnection, StorageError } from './connection'
+import { migrateDatabase } from './migrations'
+import { DATABASE_MIGRATIONS } from './schema'
+
+const BOOK_ROW_KEYS = new Set([
+  'id', 'format', 'title', 'author', 'description', 'contentHash', 'sourceEncoding', 'coverAssetId',
+  'status', 'importedAt', 'lastReadAt', 'deletedAt', 'importedTitle', 'importedAuthor',
+  'importedDescription', 'originalFileName', 'originalPath', 'contentLength', 'locatorSchemaVersion',
+  'locatorFormat', 'locatorJson', 'percentage', 'progressUpdatedAt',
+])
+
+const SETTINGS_ROW_KEYS = new Set([
+  'schemaVersion', 'theme', 'fontFamily', 'fontSize', 'lineHeight', 'paragraphSpacing', 'contentWidth',
+  'textAlign', 'readingMode', 'updatedAt',
+])
+
+const BOOK_SELECT = `
+SELECT
+  b.id AS id, b.format AS format, b.title AS title, b.author AS author,
+  b.description AS description, b.content_hash AS contentHash,
+  b.source_encoding AS sourceEncoding, b.cover_asset_id AS coverAssetId,
+  b.status AS status, b.imported_at AS importedAt, b.last_read_at AS lastReadAt,
+  b.deleted_at AS deletedAt, b.imported_title AS importedTitle,
+  b.imported_author AS importedAuthor, b.imported_description AS importedDescription,
+  b.original_file_name AS originalFileName, b.original_path AS originalPath,
+  b.content_length AS contentLength, p.locator_schema_version AS locatorSchemaVersion,
+  p.locator_format AS locatorFormat, p.locator_json AS locatorJson,
+  p.percentage AS percentage, p.updated_at AS progressUpdatedAt
+FROM books b
+LEFT JOIN reading_progress p ON p.book_id = b.id`
+
+const SETTINGS_SELECT = `SELECT
+  schema_version AS schemaVersion, theme AS theme, font_family AS fontFamily, font_size AS fontSize,
+  line_height AS lineHeight, paragraph_spacing AS paragraphSpacing, content_width AS contentWidth,
+  text_align AS textAlign, reading_mode AS readingMode, updated_at AS updatedAt
+FROM reader_settings WHERE id = 1`
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function hasExactKeys(record: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
+  const actual = Object.keys(record)
+  return actual.length === keys.size && actual.every((key) => keys.has(key))
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const date = new Date(value)
+  return Number.isFinite(date.valueOf()) && date.toISOString() === value
+}
+
+function isNullableIsoTimestamp(value: unknown): value is string | null {
+  return value === null || isIsoTimestamp(value)
+}
+
+function corrupt(): never {
+  throw new StorageError('CORRUPT')
+}
+
+function isValidBookRecord(value: unknown): value is BookRecord {
+  return isBookRecord(value) &&
+    value.id.length <= 128 && value.title.trim().length > 0 && value.title.length <= 1000 &&
+    (value.author === null || value.author.length <= 1000) &&
+    (value.description === null || value.description.length <= 100000) &&
+    /^[0-9a-f]{64}$/.test(value.contentHash) && isIsoTimestamp(value.importedAt) &&
+    isNullableIsoTimestamp(value.lastReadAt) && isNullableIsoTimestamp(value.deletedAt) &&
+    (value.sourceEncoding === null || (value.sourceEncoding.length > 0 && value.sourceEncoding.length <= 64)) &&
+    (value.coverAssetId === null || (value.coverAssetId.length > 0 && value.coverAssetId.length <= 128))
+}
+
+function parseLocator(serialized: string, contentLength: number): Locator {
+  let value: unknown
+  try {
+    value = JSON.parse(serialized) as unknown
+  } catch {
+    return corrupt()
+  }
+  if (isTxtLocatorWithinBounds(value, contentLength) || isEpubLocator(value) || isPdfLocator(value)) return value
+  return corrupt()
+}
+
+export interface StoredProgress {
+  locator: Locator
+  percentage: number
+  updatedAt: string | null
+}
+
+export interface StoredBook {
+  book: BookRecord
+  importedTitle: string
+  importedAuthor: string | null
+  importedDescription: string | null
+  originalFileName: string
+  originalPath: string | null
+  contentLength: number
+  progress: StoredProgress | null
+}
+
+export interface CreateStoredBookInput extends StoredBook {}
+
+export interface ReaderSettingsRecord {
+  schemaVersion: number
+  theme: 'system' | 'light' | 'eye-care' | 'dark'
+  fontFamily: string | null
+  fontSize: number
+  lineHeight: number
+  paragraphSpacing: number
+  contentWidth: number
+  textAlign: 'left' | 'justify'
+  readingMode: 'scroll' | 'paged'
+  updatedAt: string
+}
+
+export const DEFAULT_READER_SETTINGS_RECORD: Readonly<Omit<ReaderSettingsRecord, 'updatedAt'>> = Object.freeze({
+  schemaVersion: 1,
+  theme: 'system',
+  fontFamily: null,
+  fontSize: DEFAULT_FONT_SIZE,
+  lineHeight: 1.8,
+  paragraphSpacing: 1,
+  contentWidth: 760,
+  textAlign: 'left',
+  readingMode: 'scroll',
+})
+
+function parseBookRow(value: unknown): StoredBook {
+  if (!isRecord(value) || !hasExactKeys(value, BOOK_ROW_KEYS)) return corrupt()
+  const book: BookRecord = {
+    id: value.id as string,
+    format: value.format as BookRecord['format'],
+    title: value.title as string,
+    author: value.author as string | null,
+    description: value.description as string | null,
+    contentHash: value.contentHash as string,
+    sourceEncoding: value.sourceEncoding as string | null,
+    coverAssetId: value.coverAssetId as string | null,
+    status: value.status as BookRecord['status'],
+    importedAt: value.importedAt as string,
+    lastReadAt: value.lastReadAt as string | null,
+    deletedAt: value.deletedAt as string | null,
+  }
+  if (
+    !isValidBookRecord(book) ||
+    typeof value.importedTitle !== 'string' || value.importedTitle.trim().length === 0 || value.importedTitle.length > 1000 ||
+    !isNullableString(value.importedAuthor) || (value.importedAuthor !== null && value.importedAuthor.length > 1000) ||
+    !isNullableString(value.importedDescription) || (value.importedDescription !== null && value.importedDescription.length > 100000) ||
+    typeof value.originalFileName !== 'string' || value.originalFileName.length === 0 || value.originalFileName.length > 1000 ||
+    !isNullableString(value.originalPath) || (value.originalPath !== null && (value.originalPath.length === 0 || value.originalPath.length > 32767)) ||
+    typeof value.contentLength !== 'number' || !Number.isSafeInteger(value.contentLength) || value.contentLength < 0
+  ) return corrupt()
+
+  const progressValues = [value.locatorSchemaVersion, value.locatorFormat, value.locatorJson, value.percentage, value.progressUpdatedAt]
+  const missingProgress = progressValues.every((candidate) => candidate === null)
+  let progress: StoredProgress | null = null
+  if (!missingProgress) {
+    if (
+      value.locatorSchemaVersion !== LOCATOR_SCHEMA_VERSION || value.locatorFormat !== book.format ||
+      typeof value.locatorJson !== 'string' || typeof value.percentage !== 'number' ||
+      !Number.isFinite(value.percentage) || value.percentage < 0 || value.percentage > 100 ||
+      !isNullableIsoTimestamp(value.progressUpdatedAt)
+    ) return corrupt()
+    const locator = parseLocator(value.locatorJson, value.contentLength)
+    if (locator.format !== value.locatorFormat) return corrupt()
+    if (locator.format === 'txt' && calculatePercentage(locator.offset, value.contentLength) !== value.percentage) return corrupt()
+    progress = { locator, percentage: value.percentage, updatedAt: value.progressUpdatedAt }
+  }
+  return {
+    book,
+    importedTitle: value.importedTitle,
+    importedAuthor: value.importedAuthor,
+    importedDescription: value.importedDescription,
+    originalFileName: value.originalFileName,
+    originalPath: value.originalPath,
+    contentLength: value.contentLength,
+    progress,
+  }
+}
+
+function validateStoredBook(value: CreateStoredBookInput): void {
+  if (
+    !isRecord(value) || !hasExactKeys(value, new Set([
+      'book', 'importedTitle', 'importedAuthor', 'importedDescription', 'originalFileName', 'originalPath',
+      'contentLength', 'progress',
+    ])) || !isValidBookRecord(value.book) || typeof value.importedTitle !== 'string' ||
+    value.importedTitle.trim().length === 0 || value.importedTitle.length > 1000 ||
+    !isNullableString(value.importedAuthor) || (value.importedAuthor !== null && value.importedAuthor.length > 1000) ||
+    !isNullableString(value.importedDescription) || (value.importedDescription !== null && value.importedDescription.length > 100000) ||
+    typeof value.originalFileName !== 'string' || value.originalFileName.length === 0 || value.originalFileName.length > 1000 ||
+    !isNullableString(value.originalPath) || (value.originalPath !== null && (value.originalPath.length === 0 || value.originalPath.length > 32767)) ||
+    !Number.isSafeInteger(value.contentLength) || value.contentLength < 0
+  ) throw new AppError('INVALID_REQUEST', '书籍数据无效。')
+  if (value.progress !== null) {
+    if (!isRecord(value.progress) || !hasExactKeys(value.progress, new Set(['locator', 'percentage', 'updatedAt']))) {
+      throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+    }
+    const { locator, percentage, updatedAt } = value.progress
+    const validLocator = isTxtLocatorWithinBounds(locator, value.contentLength) || isEpubLocator(locator) || isPdfLocator(locator)
+    if (
+      !validLocator || locator.format !== value.book.format || !Number.isFinite(percentage) ||
+      percentage < 0 || percentage > 100 || !isNullableIsoTimestamp(updatedAt) ||
+      (locator.format === 'txt' && calculatePercentage(locator.offset, value.contentLength) !== percentage)
+    ) throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+  }
+}
+
+function validateLocator(value: unknown, contentLength: number, format: BookRecord['format']): asserts value is Locator {
+  const valid = isTxtLocatorWithinBounds(value, contentLength) || isEpubLocator(value) || isPdfLocator(value)
+  if (!valid || value.format !== format) throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+}
+
+function toLegacyBook(stored: StoredBook): Book {
+  if (stored.book.format !== 'txt') throw new StorageError('CORRUPT')
+  const sourceEncoding = stored.book.sourceEncoding
+  if (sourceEncoding !== 'utf-8' && sourceEncoding !== 'gb18030') throw new StorageError('CORRUPT')
+  const locator = stored.progress?.locator
+  if (locator !== undefined && locator !== null && locator.format !== 'txt') throw new StorageError('CORRUPT')
+  return {
+    id: stored.book.id,
+    title: stored.book.title,
+    originalFileName: stored.originalFileName,
+    originalPath: stored.originalPath ?? '',
+    sourceEncoding,
+    contentHash: stored.book.contentHash,
+    contentLength: stored.contentLength,
+    importedAt: stored.book.importedAt,
+    lastReadAt: stored.book.lastReadAt,
+    progress: {
+      anchorOffset: locator?.offset ?? 0,
+      percentage: stored.progress?.percentage ?? 0,
+      updatedAt: stored.progress?.updatedAt ?? null,
+    },
+  }
+}
+
+function bookStatus(book: Book): BookRecord['status'] {
+  if (book.progress.percentage >= 100) return 'finished'
+  return book.progress.anchorOffset > 0 || book.lastReadAt !== null ? 'reading' : 'unread'
+}
+
+function legacyCreateInput(book: Book): CreateStoredBookInput {
+  const locator: Locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: book.progress.anchorOffset }
+  return {
+    book: {
+      id: book.id,
+      format: 'txt',
+      title: book.title,
+      author: null,
+      description: null,
+      contentHash: book.contentHash,
+      sourceEncoding: book.sourceEncoding,
+      coverAssetId: null,
+      status: bookStatus(book),
+      importedAt: book.importedAt,
+      lastReadAt: book.lastReadAt,
+      deletedAt: null,
+    },
+    importedTitle: book.title,
+    importedAuthor: null,
+    importedDescription: null,
+    originalFileName: book.originalFileName,
+    originalPath: book.originalPath,
+    contentLength: book.contentLength,
+    progress: { locator, percentage: calculatePercentage(locator.offset, book.contentLength), updatedAt: book.progress.updatedAt },
+  }
+}
+
+function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput): void {
+  if (database.prepare('SELECT 1 FROM books WHERE content_hash = ?').get(input.book.contentHash)) {
+    throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
+  }
+  database.prepare(`INSERT INTO books (
+    id, format, title, author, description, imported_title, imported_author, imported_description,
+    content_hash, source_encoding, original_file_name, original_path, content_length, cover_asset_id,
+    status, imported_at, last_read_at, deleted_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      input.book.id, input.book.format, input.book.title, input.book.author, input.book.description,
+      input.importedTitle, input.importedAuthor, input.importedDescription, input.book.contentHash,
+      input.book.sourceEncoding, input.originalFileName, input.originalPath, input.contentLength,
+      input.book.coverAssetId, input.book.status, input.book.importedAt, input.book.lastReadAt,
+      input.book.deletedAt,
+    )
+  if (input.progress) {
+    database.prepare('INSERT INTO reading_progress VALUES (?, ?, ?, ?, ?, ?)').run(
+      input.book.id, input.progress.locator.schemaVersion, input.progress.locator.format,
+      JSON.stringify(input.progress.locator), input.progress.percentage, input.progress.updatedAt,
+    )
+  }
+}
+
+export class SqliteBookRepository {
+  constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  async list(includeDeleted = false): Promise<StoredBook[]> {
+    return this.connection.run((database) => {
+      const where = includeDeleted ? '' : ' WHERE b.deleted_at IS NULL'
+      const rows = database.prepare(`${BOOK_SELECT}${where} ORDER BY b.last_read_at DESC, b.imported_at DESC, b.id`).all()
+      return rows.map(parseBookRow)
+    })
+  }
+
+  async get(bookId: string, includeDeleted = false): Promise<StoredBook> {
+    return this.connection.run((database) => {
+      const deleted = includeDeleted ? '' : ' AND b.deleted_at IS NULL'
+      const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ?${deleted}`).get(bookId)
+      if (row === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      return parseBookRow(row)
+    })
+  }
+
+  async findByHash(contentHash: string): Promise<StoredBook | null> {
+    return this.connection.run((database) => {
+      const row = database.prepare(`${BOOK_SELECT} WHERE b.content_hash = ?`).get(contentHash)
+      return row === undefined ? null : parseBookRow(row)
+    })
+  }
+
+  async create(input: CreateStoredBookInput): Promise<StoredBook> {
+    validateStoredBook(input)
+    this.connection.transaction((database) => insertStoredBook(database, input))
+    return this.get(input.book.id, true)
+  }
+
+  async restoreIfMissing(input: CreateStoredBookInput): Promise<void> {
+    validateStoredBook(input)
+    this.connection.transaction((database) => {
+      if (database.prepare('SELECT 1 FROM books WHERE id = ?').get(input.book.id)) return
+      insertStoredBook(database, input)
+    })
+  }
+
+  async update(record: BookRecord): Promise<BookRecord> {
+    if (!isValidBookRecord(record)) {
+      throw new AppError('INVALID_REQUEST', '书籍数据无效。')
+    }
+    this.connection.transaction((database) => {
+      const current = database.prepare('SELECT content_hash AS contentHash FROM books WHERE id = ?').get(record.id) as { contentHash: string } | undefined
+      if (current === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      if (current.contentHash !== record.contentHash && database.prepare('SELECT 1 FROM books WHERE content_hash = ?').get(record.contentHash)) {
+        throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
+      }
+      database.prepare(`UPDATE books SET
+        format = ?, title = ?, author = ?, description = ?, content_hash = ?, source_encoding = ?,
+        cover_asset_id = ?, status = ?, imported_at = ?, last_read_at = ?, deleted_at = ? WHERE id = ?`)
+        .run(
+          record.format, record.title, record.author, record.description, record.contentHash,
+          record.sourceEncoding, record.coverAssetId, record.status, record.importedAt, record.lastReadAt,
+          record.deletedAt, record.id,
+        )
+    })
+    return (await this.get(record.id, true)).book
+  }
+
+  async updateProgress(bookId: string, locator: Locator, percentage: number): Promise<StoredBook> {
+    const timestamp = this.now()
+    if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+    this.connection.transaction((database) => {
+      const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ? AND b.deleted_at IS NULL`).get(bookId)
+      if (row === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      const current = parseBookRow(row)
+      validateLocator(locator, current.contentLength, current.book.format)
+      const safePercentage = locator.format === 'txt' ? calculatePercentage(locator.offset, current.contentLength) : percentage
+      if (!Number.isFinite(safePercentage) || safePercentage < 0 || safePercentage > 100) {
+        throw new AppError('INVALID_REQUEST', '阅读进度无效。')
+      }
+      const changed = database.prepare('UPDATE books SET last_read_at = ? WHERE id = ?').run(timestamp, bookId).changes
+      if (changed === 0) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      database.prepare(`INSERT INTO reading_progress (
+        book_id, locator_schema_version, locator_format, locator_json, percentage, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(book_id) DO UPDATE SET
+        locator_schema_version = excluded.locator_schema_version,
+        locator_format = excluded.locator_format,
+        locator_json = excluded.locator_json,
+        percentage = excluded.percentage,
+        updated_at = excluded.updated_at`).run(
+          bookId, locator.schemaVersion, locator.format, JSON.stringify(locator), safePercentage, timestamp,
+        )
+    })
+    return this.get(bookId, true)
+  }
+
+  async softDelete(bookId: string): Promise<BookRecord> {
+    const timestamp = this.now()
+    if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+    const changed = this.connection.run((database) => database.prepare('UPDATE books SET deleted_at = ? WHERE id = ?').run(timestamp, bookId).changes)
+    if (changed === 0) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+    return (await this.get(bookId, true)).book
+  }
+
+  async restoreDeleted(bookId: string): Promise<BookRecord> {
+    const changed = this.connection.run((database) => database.prepare('UPDATE books SET deleted_at = NULL WHERE id = ?').run(bookId).changes)
+    if (changed === 0) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+    return (await this.get(bookId, true)).book
+  }
+
+  async permanentlyDelete(bookId: string): Promise<StoredBook> {
+    let stored: StoredBook | null = null
+    this.connection.transaction((database) => {
+      const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(bookId)
+      if (row === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      stored = parseBookRow(row)
+      database.prepare('DELETE FROM books WHERE id = ?').run(bookId)
+    })
+    if (stored === null) throw new StorageError('FAILED')
+    return stored
+  }
+}
+
+export class SqliteLibraryRepository implements LibraryRepositoryContract {
+  constructor(private readonly books: SqliteBookRepository) {}
+
+  async list(): Promise<Book[]> { return sortBooksByRecent((await this.books.list()).map(toLegacyBook)) }
+  async get(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId)) }
+  async findByHash(contentHash: string): Promise<Book | null> {
+    const value = await this.books.findByHash(contentHash)
+    return value === null ? null : toLegacyBook(value)
+  }
+  async add(book: Book): Promise<Book> { return toLegacyBook(await this.books.create(legacyCreateInput(book))) }
+  async remove(bookId: string): Promise<Book> { return toLegacyBook(await this.books.permanentlyDelete(bookId)) }
+  async restore(book: Book): Promise<void> {
+    await this.books.restoreIfMissing(legacyCreateInput(book))
+  }
+  async updateProgress(bookId: string, anchorOffset: number): Promise<Book> {
+    const current = await this.books.get(bookId)
+    const safeOffset = Math.min(current.contentLength, Math.max(0, Math.round(anchorOffset)))
+    const locator: Locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: safeOffset }
+    return toLegacyBook(await this.books.updateProgress(bookId, locator, calculatePercentage(safeOffset, current.contentLength)))
+  }
+}
+
+function parseSettingsRow(value: unknown): ReaderSettingsRecord {
+  if (!isRecord(value) || !hasExactKeys(value, SETTINGS_ROW_KEYS)) return corrupt()
+  if (
+    value.schemaVersion !== 1 || !['system', 'light', 'eye-care', 'dark'].includes(value.theme as string) ||
+    !(value.fontFamily === null || (typeof value.fontFamily === 'string' && value.fontFamily.length > 0 && value.fontFamily.length <= 200)) ||
+    typeof value.fontSize !== 'number' || !Number.isSafeInteger(value.fontSize) || value.fontSize < 14 || value.fontSize > 34 ||
+    typeof value.lineHeight !== 'number' || !Number.isFinite(value.lineHeight) || value.lineHeight < 1 || value.lineHeight > 3 ||
+    typeof value.paragraphSpacing !== 'number' || !Number.isFinite(value.paragraphSpacing) || value.paragraphSpacing < 0 || value.paragraphSpacing > 4 ||
+    typeof value.contentWidth !== 'number' || !Number.isSafeInteger(value.contentWidth) || value.contentWidth < 320 || value.contentWidth > 1600 ||
+    (value.textAlign !== 'left' && value.textAlign !== 'justify') ||
+    (value.readingMode !== 'scroll' && value.readingMode !== 'paged') || !isIsoTimestamp(value.updatedAt)
+  ) return corrupt()
+  return value as unknown as ReaderSettingsRecord
+}
+
+function validateSettingsRecord(value: ReaderSettingsRecord): void {
+  if (!isRecord(value) || !hasExactKeys(value, SETTINGS_ROW_KEYS)) {
+    throw new AppError('INVALID_REQUEST', '阅读设置无效。')
+  }
+  try {
+    parseSettingsRow(value)
+  } catch {
+    throw new AppError('INVALID_REQUEST', '阅读设置无效。')
+  }
+}
+
+function saveSettingsRecord(database: DatabaseSync, settings: ReaderSettingsRecord): void {
+  database.prepare(`INSERT INTO reader_settings (
+    id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
+    content_width, text_align, reading_mode, updated_at
+  ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    schema_version = excluded.schema_version, theme = excluded.theme, font_family = excluded.font_family,
+    font_size = excluded.font_size, line_height = excluded.line_height,
+    paragraph_spacing = excluded.paragraph_spacing, content_width = excluded.content_width,
+    text_align = excluded.text_align, reading_mode = excluded.reading_mode, updated_at = excluded.updated_at`)
+    .run(
+      settings.schemaVersion, settings.theme, settings.fontFamily, settings.fontSize, settings.lineHeight,
+      settings.paragraphSpacing, settings.contentWidth, settings.textAlign, settings.readingMode,
+      settings.updatedAt,
+    )
+}
+
+export class SqliteReaderSettingsRepository implements SettingsRepositoryContract {
+  constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  async getRecord(): Promise<ReaderSettingsRecord> {
+    return this.connection.run((database) => {
+      const row = database.prepare(SETTINGS_SELECT).get()
+      const timestamp = this.now()
+      if (row === undefined) {
+        if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+        return { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp }
+      }
+      return parseSettingsRow(row)
+    })
+  }
+
+  async updateRecord(settings: ReaderSettingsRecord): Promise<ReaderSettingsRecord> {
+    validateSettingsRecord(settings)
+    this.connection.run((database) => saveSettingsRecord(database, settings))
+    return this.getRecord()
+  }
+
+  async get(): Promise<ReaderSettings> { return { fontSize: (await this.getRecord()).fontSize } }
+  async update(settings: ReaderSettings): Promise<ReaderSettings> {
+    const timestamp = this.now()
+    if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+    return this.connection.transaction((database) => {
+      const row = database.prepare(SETTINGS_SELECT).get()
+      const current = row === undefined ? { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp } : parseSettingsRow(row)
+      const updated = { ...current, fontSize: clampFontSize(settings.fontSize), updatedAt: timestamp }
+      saveSettingsRecord(database, updated)
+      return { fontSize: updated.fontSize }
+    })
+  }
+}
+
+export interface SqliteRepositoryContext extends RepositoryContext {
+  readonly books: SqliteBookRepository
+  readonly readerSettings: SqliteReaderSettingsRepository
+}
+
+export function createSqliteRepositoryContext(
+  connection: DatabaseConnection,
+  now: () => string = () => new Date().toISOString(),
+): SqliteRepositoryContext {
+  migrateDatabase(connection, DATABASE_MIGRATIONS)
+  const books = new SqliteBookRepository(connection, now)
+  const readerSettings = new SqliteReaderSettingsRepository(connection, now)
+  const library = new SqliteLibraryRepository(books)
+  return Object.freeze({ books, readerSettings, library, settings: readerSettings, close: () => connection.close() })
+}

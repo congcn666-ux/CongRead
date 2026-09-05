@@ -15,6 +15,8 @@ if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
   app.setPath('userData', path.resolve(e2eUserData))
 }
 
+let closeRepositories = (): void => undefined
+
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
     width: 1180,
@@ -81,7 +83,7 @@ app.whenReady().then(() => {
     app.quit()
     return
   }
-  registerIpcHandlers(app.getPath('userData'))
+  closeRepositories = registerIpcHandlers(app.getPath('userData'))
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -91,3 +93,5 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+
+app.on('before-quit', () => closeRepositories())

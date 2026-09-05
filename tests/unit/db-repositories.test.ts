@@ -1,0 +1,235 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it } from 'vitest'
+import { createTestDatabase, DatabaseConnection, StorageError } from '../../src/main/db/connection'
+import {
+  DEFAULT_READER_SETTINGS_RECORD,
+  createSqliteRepositoryContext,
+  type CreateStoredBookInput,
+} from '../../src/main/db/repositories'
+import type { BookRecord } from '../../src/shared/domain'
+import type { Locator } from '../../src/shared/locator'
+import type { Book } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE } from '../../src/shared/models'
+
+const now = '2026-09-05T08:00:00.000Z'
+const fixtures: ReturnType<typeof createTestDatabase>[] = []
+
+afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.dispose() })
+
+function setup() {
+  const fixture = createTestDatabase()
+  fixtures.push(fixture)
+  return { fixture, context: createSqliteRepositoryContext(fixture.connection, () => now) }
+}
+
+function legacyBook(overrides: Partial<Book> = {}): Book {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    title: '长夜',
+    originalFileName: '长夜.txt',
+    originalPath: 'C:\\Books\\长夜.txt',
+    sourceEncoding: 'utf-8',
+    contentHash: 'a'.repeat(64),
+    contentLength: 10,
+    importedAt: '2026-09-01T00:00:00.000Z',
+    lastReadAt: null,
+    progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+    ...overrides,
+  }
+}
+
+function storedBook(overrides: Partial<BookRecord> = {}): CreateStoredBookInput {
+  const book: BookRecord = {
+    id: '22222222-2222-4222-8222-222222222222',
+    format: 'txt',
+    title: '山海',
+    author: null,
+    description: null,
+    contentHash: 'b'.repeat(64),
+    sourceEncoding: 'utf-8',
+    coverAssetId: null,
+    status: 'unread',
+    importedAt: '2026-09-02T00:00:00.000Z',
+    lastReadAt: null,
+    deletedAt: null,
+    ...overrides,
+  }
+  return {
+    book,
+    importedTitle: book.title,
+    importedAuthor: book.author,
+    importedDescription: book.description,
+    originalFileName: `${book.title}.txt`,
+    originalPath: null,
+    contentLength: 10,
+    progress: { locator: { schemaVersion: 1, format: 'txt', offset: 0 }, percentage: 0, updatedAt: null },
+  }
+}
+
+describe('SQLite Repository V2', () => {
+  it('兼容旧书库 CRUD、排序、摘要查找和参数化文本', async () => {
+    const { context, fixture } = setup()
+    const injectionTitle = "标题'); DROP TABLE books;--"
+    const first = legacyBook({ title: injectionTitle })
+    const second = legacyBook({
+      id: '33333333-3333-4333-8333-333333333333',
+      title: '稍后导入',
+      contentHash: 'c'.repeat(64),
+      importedAt: '2026-09-03T00:00:00.000Z',
+    })
+    await context.library.add(first)
+    await context.library.add(second)
+    expect((await context.library.list()).map(({ id }) => id)).toEqual([second.id, first.id])
+    expect((await context.library.get(first.id)).title).toBe(injectionTitle)
+    expect((await context.library.findByHash(first.contentHash))?.id).toBe(first.id)
+    expect(await context.library.findByHash("' OR 1=1 --")).toBeNull()
+    expect(fixture.connection.database.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name = 'books'").get()).toEqual({ count: 1 })
+    await expect(context.library.add({ ...second, id: '44444444-4444-4444-8444-444444444444' })).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
+    await expect(context.library.get('missing')).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+
+    const recentlyRead = { ...first, lastReadAt: '2026-09-02T00:00:00.000Z' }
+    await context.books.update({ ...(await context.books.get(first.id, true)).book, lastReadAt: recentlyRead.lastReadAt })
+    const newestUnread = legacyBook({
+      id: '55555555-5555-4555-8555-555555555555', contentHash: 'd'.repeat(64),
+      importedAt: '2026-09-04T00:00:00.000Z', title: '最新未读',
+    })
+    await context.library.add(newestUnread)
+    expect((await context.library.list()).map(({ id }) => id)[0]).toBe(newestUnread.id)
+  })
+
+  it('V2 更新、软删除与恢复保留事实数据，旧 remove 仍物理删除且 restore 兼容', async () => {
+    const { context, fixture } = setup()
+    const created = await context.books.create(storedBook())
+    const changed = await context.books.update({ ...created.book, title: "新标题', status='finished" })
+    expect(changed.title).toBe("新标题', status='finished")
+    expect(changed.status).toBe('unread')
+    await expect(context.books.update({ ...changed, importedAt: 'not-a-timestamp-value' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+
+    expect((await context.books.softDelete(created.book.id)).deletedAt).toBe(now)
+    expect(await context.books.list()).toEqual([])
+    expect(await context.books.list(true)).toHaveLength(1)
+    expect(fixture.connection.database.prepare('SELECT count(*) AS count FROM reading_progress').get()).toEqual({ count: 1 })
+    expect((await context.books.restoreDeleted(created.book.id)).deletedAt).toBeNull()
+
+    const old = legacyBook()
+    await context.library.add(old)
+    expect((await context.library.remove(old.id)).id).toBe(old.id)
+    expect(fixture.connection.database.prepare('SELECT count(*) AS count FROM books WHERE id = ?').get(old.id)).toEqual({ count: 0 })
+    await Promise.all([context.library.restore(old), context.library.restore(old)])
+    expect((await context.library.get(old.id)).title).toBe(old.title)
+
+    const sameHashDifferentId = { ...old, id: '66666666-6666-4666-8666-666666666666' }
+    await expect(context.library.restore(sameHashDifferentId)).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
+  })
+
+  it('旧进度 round+clamp，V2 严格拒绝越界及格式特有字段', async () => {
+    const { context } = setup()
+    const old = legacyBook()
+    await context.library.add(old)
+    expect((await context.library.updateProgress(old.id, 4.6)).progress.anchorOffset).toBe(5)
+    const clamped = await context.library.updateProgress(old.id, 999)
+    expect(clamped.progress).toMatchObject({ anchorOffset: 10, percentage: 100, updatedAt: now })
+    expect(clamped.lastReadAt).toBe(now)
+
+    await expect(context.books.updateProgress(old.id, { schemaVersion: 1, format: 'txt', offset: 11 }, 100)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    const invalidEpub = { schemaVersion: 1, format: 'epub', cfi: '/6/2', spineIndex: 0, pageIndex: 1 } as unknown as Locator
+    await expect(context.books.updateProgress(old.id, invalidEpub, 10)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  })
+
+  it('进度 upsert 与 last_read_at 同事务，写入故障完整回滚', async () => {
+    const { context, fixture } = setup()
+    const old = legacyBook()
+    await context.library.add(old)
+    fixture.connection.database.exec(`CREATE TRIGGER fail_progress BEFORE INSERT ON reading_progress
+      BEGIN SELECT RAISE(ABORT, 'injected progress failure'); END`)
+    await expect(context.library.updateProgress(old.id, 5)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    expect(fixture.connection.database.prepare('SELECT last_read_at AS lastReadAt FROM books WHERE id = ?').get(old.id)).toEqual({ lastReadAt: null })
+    expect(fixture.connection.database.prepare('SELECT locator_json AS locatorJson FROM reading_progress WHERE book_id = ?').get(old.id)).toEqual({
+      locatorJson: JSON.stringify({ schemaVersion: 1, format: 'txt', offset: 0 }),
+    })
+  })
+
+  it('新增书籍与初始进度同事务，故障不会留下半条书籍', async () => {
+    const { context, fixture } = setup()
+    fixture.connection.database.exec(`CREATE TRIGGER fail_initial_progress BEFORE INSERT ON reading_progress
+      BEGIN SELECT RAISE(ABORT, 'injected initial progress failure'); END`)
+    await expect(context.books.create(storedBook())).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    expect(fixture.connection.database.prepare('SELECT count(*) AS count FROM books').get()).toEqual({ count: 0 })
+    const malformed = { ...storedBook(), progress: { ...storedBook().progress, extra: true } } as unknown as CreateStoredBookInput
+    await expect(context.books.create(malformed)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(context.books.create(storedBook({ title: '字'.repeat(1001) }))).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  })
+
+  it('缺失进度按旧默认返回，损坏行、未知 Locator 字段和越界 offset 被拒绝', async () => {
+    const { context, fixture } = setup()
+    const old = legacyBook()
+    await context.library.add(old)
+    fixture.connection.database.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(old.id)
+    expect((await context.library.get(old.id)).progress).toEqual({ anchorOffset: 0, percentage: 0, updatedAt: null })
+
+    await context.library.updateProgress(old.id, 2)
+    fixture.connection.database.exec('PRAGMA ignore_check_constraints = ON')
+    fixture.connection.database.prepare('UPDATE reading_progress SET locator_json = ? WHERE book_id = ?').run(
+      JSON.stringify({ schemaVersion: 1, format: 'txt', offset: 2, pageIndex: 1 }), old.id,
+    )
+    await expect(context.library.get(old.id)).rejects.toBeInstanceOf(StorageError)
+    fixture.connection.database.prepare('UPDATE reading_progress SET locator_json = ?, percentage = 100 WHERE book_id = ?').run(
+      JSON.stringify({ schemaVersion: 1, format: 'txt', offset: 99 }), old.id,
+    )
+    await expect(context.library.get(old.id)).rejects.toMatchObject({ reason: 'CORRUPT' })
+    fixture.connection.database.prepare("UPDATE books SET status = 'invalid' WHERE id = ?").run(old.id)
+    await expect(context.books.get(old.id)).rejects.toMatchObject({ reason: 'CORRUPT' })
+    fixture.connection.database.exec('PRAGMA ignore_check_constraints = OFF')
+  })
+
+  it('设置提供默认值、兼容 clamp，并持久化完整 V2 记录', async () => {
+    const { context, fixture } = setup()
+    expect(await context.settings.get()).toEqual({ fontSize: DEFAULT_FONT_SIZE })
+    expect(await context.settings.update({ fontSize: 999 })).toEqual({ fontSize: 34 })
+    const record = await context.readerSettings.updateRecord({
+      ...DEFAULT_READER_SETTINGS_RECORD,
+      theme: 'dark',
+      fontFamily: "Noto Sans', font_size=1 --",
+      fontSize: 22,
+      updatedAt: now,
+    })
+    expect(record).toMatchObject({ theme: 'dark', fontSize: 22, fontFamily: "Noto Sans', font_size=1 --" })
+    expect(await context.settings.get()).toEqual({ fontSize: 22 })
+    const unknownSetting = { ...record, unknown: true } as unknown as typeof record
+    await expect(context.readerSettings.updateRecord(unknownSetting)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+
+    fixture.connection.database.exec('PRAGMA ignore_check_constraints = ON')
+    fixture.connection.database.prepare("UPDATE reader_settings SET theme = 'unknown' WHERE id = 1").run()
+    await expect(context.readerSettings.getRecord()).rejects.toMatchObject({ reason: 'CORRUPT' })
+    fixture.connection.database.exec('PRAGMA ignore_check_constraints = OFF')
+  })
+
+  it('共享单连接并由上下文幂等关闭', async () => {
+    const { context } = setup()
+    await context.books.create(storedBook())
+    await context.settings.update({ fontSize: 24 })
+    expect(await context.library.list()).toHaveLength(1)
+    expect(await context.readerSettings.getRecord()).toMatchObject({ fontSize: 24 })
+    context.close()
+    context.close()
+    await expect(context.books.list()).rejects.toMatchObject({ reason: 'CLOSED' })
+  })
+
+  it('唯一摘要更新返回稳定重复错误，数据库锁错误保持 BUSY', async () => {
+    const { context, fixture } = setup()
+    const first = await context.books.create(storedBook())
+    const secondInput = storedBook({ id: '77777777-7777-4777-8777-777777777777', contentHash: 'e'.repeat(64) })
+    const second = await context.books.create(secondInput)
+    await expect(context.books.update({ ...second.book, contentHash: first.book.contentHash })).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
+
+    const secondConnection = new DatabaseConnection(fixture.connection.filename, 0).open()
+    const secondContext = createSqliteRepositoryContext(secondConnection, () => now)
+    fixture.connection.database.exec('BEGIN IMMEDIATE')
+    try {
+      await expect(secondContext.library.add(legacyBook({ id: '88888888-8888-4888-8888-888888888888', contentHash: 'f'.repeat(64) }))).rejects.toMatchObject({ reason: 'BUSY' })
+    } finally {
+      fixture.connection.database.exec('ROLLBACK')
+      secondContext.close()
+    }
+  })
+})

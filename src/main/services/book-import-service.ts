@@ -6,7 +6,7 @@ import type { Book, BookContent, SourceEncoding } from '../../shared/models'
 import { MAX_BOOK_BYTES } from '../../shared/models'
 import { normalizeNewlines, titleFromFileName } from '../../shared/text'
 import { AppError } from './errors'
-import { LibraryRepository } from './library-repository'
+import type { BookImportRepositoryContract } from './repository-contracts'
 
 export interface DecodedText {
   text: string
@@ -51,7 +51,7 @@ export class BookImportService {
 
   constructor(
     private readonly userDataPath: string,
-    private readonly library: LibraryRepository,
+    private readonly library: BookImportRepositoryContract,
   ) {
     this.booksRoot = path.join(userDataPath, 'books')
   }
