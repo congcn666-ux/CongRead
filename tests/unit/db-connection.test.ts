@@ -36,7 +36,16 @@ describe('数据库连接', () => {
   it('拒绝异步事务并回滚同步阶段写入', () => {
     const { connection } = fixture()
     connection.database.exec('CREATE TABLE sample(id INTEGER)')
-    expect(() => connection.transaction(db => { db.exec('INSERT INTO sample VALUES (1)'); return Promise.resolve() })).toThrow()
+    // Deliberately bypass the compile-time synchronous callback contract.
+    expect(() => connection.transaction(db => { db.exec('INSERT INTO sample VALUES (1)'); return Promise.resolve() as never })).toThrow()
+    expect(connection.database.prepare('SELECT count(*) AS n FROM sample').get()).toMatchObject({ n: 0 })
+  })
+  it('执行之前拒绝 async 回调，await 后也不得发生写入', async () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER)')
+    const callback = async (db: typeof connection.database) => { await Promise.resolve(); db.exec('INSERT INTO sample VALUES (1)') }
+    expect(() => connection.transaction(callback as never)).toThrow()
+    await Promise.resolve()
     expect(connection.database.prepare('SELECT count(*) AS n FROM sample').get()).toMatchObject({ n: 0 })
   })
   it('实际约束外键、禁用双引号字符串和schema直接写入', () => {
