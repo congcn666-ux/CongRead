@@ -8,13 +8,14 @@
   "scripts": {
     "start": "electron-forge start",
     "build": "node scripts/build.mjs",
-    "package": "electron-forge package",
-    "make": "electron-forge make",
+    "package": "node scripts/check-node-version.mjs && electron-forge package",
+    "make": "node scripts/check-node-version.mjs && electron-forge make",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:docs": "node tests/docs.test.mjs",
     "test:e2e": "npm run build && playwright test",
+    "test:sqlite": "node scripts/sqlite-smoke.mjs",
     "verify": "npm run typecheck && npm run test && npm run test:docs && npm run test:e2e"
   },
   "dependencies": {
@@ -46,6 +47,6 @@
     "vitest": "^4.1.11"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24.12.0"
   }
 }

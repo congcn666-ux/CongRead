@@ -4,7 +4,7 @@ CongRead 是一款离线优先的本地 TXT 电子书阅读器。当前 MVP 支�
 
 ## 开发运行
 
-环境要求：Node.js 20 或更高版本。
+环境要求：Node.js 24.12 或更高版本（数据库连接使用 defensive 模式）；受 Electron Packager 上游回归影响，打包暂不支持 Node.js 24.16.x，仓库脚本会明确报错而不会假成功。
 
 ```bash
 npm install

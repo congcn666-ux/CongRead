@@ -3,6 +3,7 @@ import path from 'node:path'
 import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { registerIpcHandlers } from './ipc/register-ipc'
+import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -67,6 +68,19 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  const sqliteSmokeToken = process.env.CONGREAD_SQLITE_SMOKE_TOKEN
+  if (process.env.CONGREAD_E2E_MODE === '1' && sqliteSmokeToken) {
+    try {
+      writeSqliteSmokeResult(app.getPath('temp'), sqliteSmokeToken, {
+        isPackaged: app.isPackaged,
+        asar: app.getAppPath().endsWith('app.asar'),
+      })
+    } catch {
+      process.exitCode = 1
+    }
+    app.quit()
+    return
+  }
   registerIpcHandlers(app.getPath('userData'))
   createWindow()
   app.on('activate', () => {
