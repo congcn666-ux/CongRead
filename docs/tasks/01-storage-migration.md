@@ -11,7 +11,7 @@
 - [x] `DB-02` 实现数据库连接、PRAGMA、安全关闭与测试数据库工厂；测试重复打开、异常关闭和锁冲突错误映射。（实现：`47c6289`）6 项测试覆盖真实外键、DQS、defensive 约束和子进程退出恢复；类型及文档验证通过。
 - [x] `DB-03` 建立 `schema_migrations` 与可重入迁移执行器，单独测试成功、重复运行、中途失败和事务回滚。（实现：`f0de2fd`）连接及迁移 11 项测试、类型和文档验证通过。DB-02 异步回调保护补充提交：`9ceee95`。
 - [x] `DB-04` 创建 books、reading_progress、chapters、annotations、tags、book_tags、reader_settings、reading_sessions、assets、import_jobs、import_items 的首版 schema 与索引。（实现：`fa37bbc`）20 项数据库测试覆盖 STRICT 表、约束、外键级联、语义位置唯一性与核心查询索引；类型、文档及 97 项完整单元回归通过。
-- [ ] `DB-05` 为书籍、进度、设置实现 Repository V2，并通过兼容接口替换旧 JSON 的直接读写。
+- [x] `DB-05` 为书籍、进度、设置实现 Repository V2，并通过兼容接口替换旧 JSON 的直接读写。（实现：`40c6454`）24 项相关测试覆盖严格行/Locator 校验、原子进度与恢复、SQLite 导入回滚、SQL 注入、锁冲突及连接关闭；生产仍安全保留旧 JSON 后端，完整 110 项单元回归与端到端验证通过。
 - [ ] `DB-06` 实现旧 `library.json`、`settings.json` 和 `books/` 的只读发现与 schema 校验，不执行切换。
 - [ ] `DB-07` 实现迁移快照、临时库导入、正文/摘要校验、原子切换和完成标记。
 - [ ] `DB-08` 实现失败回滚与重试；覆盖空书架、损坏 JSON、丢失正文、重复摘要、中途退出和重复运行。
