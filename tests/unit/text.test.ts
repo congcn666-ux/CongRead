@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { findBlockIndexForOffset, normalizeNewlines, splitTextIntoBlocks, titleFromFileName } from '../../src/shared/text'
+import {
+  findBlockIndexForOffset,
+  isProbablyReadableText,
+  normalizeNewlines,
+  splitTextIntoBlocks,
+  titleFromFileName,
+} from '../../src/shared/text'
 
 describe('文本标准化与分块', () => {
   it('统一混合换行但保留连续空行', () => {
@@ -29,6 +35,13 @@ describe('文本标准化与分块', () => {
   it('从文件名提取书名', () => {
     expect(titleFromFileName('  长夜.txt')).toBe('长夜')
     expect(titleFromFileName('.txt')).toBe('未命名书籍')
+  })
+
+  it('使用稳定阈值识别 NUL 和异常控制字符', () => {
+    expect(isProbablyReadableText('正文\n\t内容')).toBe(true)
+    expect(isProbablyReadableText('正文\u0000内容')).toBe(false)
+    expect(isProbablyReadableText(`${'a'.repeat(99)}\u0001`)).toBe(false)
+    expect(isProbablyReadableText(`${'a'.repeat(100)}\u0001`)).toBe(true)
   })
 
   it('在合理时间内切分约 10 MB 的无换行长文本', () => {

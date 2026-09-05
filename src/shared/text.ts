@@ -6,6 +6,17 @@ export function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/g, '\n')
 }
 
+export function isProbablyReadableText(text: string): boolean {
+  if (text.includes('\u0000')) return false
+  let controls = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index]
+    const code = character.charCodeAt(0)
+    if (code < 32 && character !== '\n' && character !== '\r' && character !== '\t') controls += 1
+  }
+  return controls / Math.max(1, text.length) < 0.01
+}
+
 function splitLongPart(text: string, startOffset: number, maxLength: number): TextBlock[] {
   const blocks: TextBlock[] = []
   for (let index = 0; index < text.length; index += maxLength) {
@@ -58,4 +69,3 @@ export function titleFromFileName(fileName: string): string {
   const withoutExtension = fileName.replace(/\.txt$/i, '').trim()
   return withoutExtension || '未命名书籍'
 }
-

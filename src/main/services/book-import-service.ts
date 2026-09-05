@@ -4,24 +4,13 @@ import path from 'node:path'
 import iconv from 'iconv-lite'
 import type { Book, BookContent, SourceEncoding } from '../../shared/models'
 import { MAX_BOOK_BYTES } from '../../shared/models'
-import { normalizeNewlines, titleFromFileName } from '../../shared/text'
+import { isProbablyReadableText, normalizeNewlines, titleFromFileName } from '../../shared/text'
 import { AppError } from './errors'
 import type { BookImportRepositoryContract } from './repository-contracts'
 
 export interface DecodedText {
   text: string
   encoding: SourceEncoding
-}
-
-function isProbablyText(text: string): boolean {
-  if (text.includes('\u0000')) return false
-  let controls = 0
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]
-    const code = character.charCodeAt(0)
-    if (code < 32 && character !== '\n' && character !== '\r' && character !== '\t') controls += 1
-  }
-  return controls / Math.max(1, text.length) < 0.01
 }
 
 export function decodeText(buffer: Buffer): DecodedText {
@@ -34,13 +23,13 @@ export function decodeText(buffer: Buffer): DecodedText {
 
   if (utf8Text !== null) {
     const withoutBom = utf8Text.replace(/^\uFEFF/, '')
-    if (!isProbablyText(withoutBom)) throw new AppError('DECODE_FAILED', '文件看起来不是可阅读的纯文本。')
+    if (!isProbablyReadableText(withoutBom)) throw new AppError('DECODE_FAILED', '文件看起来不是可阅读的纯文本。')
     return { text: normalizeNewlines(withoutBom), encoding: 'utf-8' }
   }
 
   const gbText = iconv.decode(buffer, 'gb18030')
   const roundTrip = iconv.encode(gbText, 'gb18030')
-  if (!roundTrip.equals(buffer) || gbText.includes('\uFFFD') || !isProbablyText(gbText)) {
+  if (!roundTrip.equals(buffer) || gbText.includes('\uFFFD') || !isProbablyReadableText(gbText)) {
     throw new AppError('DECODE_FAILED', '无法识别文本编码，请使用 UTF-8 或 GB18030 文件。')
   }
   return { text: normalizeNewlines(gbText), encoding: 'gb18030' }
