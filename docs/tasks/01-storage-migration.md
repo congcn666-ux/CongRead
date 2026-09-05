@@ -9,7 +9,7 @@
 
 - [x] `DB-01` 做 Electron 44 + Windows x64 的 SQLite/FTS5 技术尖峰，记录驱动选择、原生模块重建、开发运行和打包验证结果。（实现：`9c30556`）25 项单测、类型和文档验证通过，详见 [尖峰记录](../sqlite-electron44-spike.md)。
 - [x] `DB-02` 实现数据库连接、PRAGMA、安全关闭与测试数据库工厂；测试重复打开、异常关闭和锁冲突错误映射。（实现：`47c6289`）6 项测试覆盖真实外键、DQS、defensive 约束和子进程退出恢复；类型及文档验证通过。
-- [ ] `DB-03` 建立 `schema_migrations` 与可重入迁移执行器，单独测试成功、重复运行、中途失败和事务回滚。
+- [x] `DB-03` 建立 `schema_migrations` 与可重入迁移执行器，单独测试成功、重复运行、中途失败和事务回滚。（实现：`f0de2fd`）连接及迁移 11 项测试、类型和文档验证通过。DB-02 异步回调保护补充提交：`9ceee95`。
 - [ ] `DB-04` 创建 books、reading_progress、chapters、annotations、tags、book_tags、reader_settings、reading_sessions、assets、import_jobs、import_items 的首版 schema 与索引。
 - [ ] `DB-05` 为书籍、进度、设置实现 Repository V2，并通过兼容接口替换旧 JSON 的直接读写。
 - [ ] `DB-06` 实现旧 `library.json`、`settings.json` 和 `books/` 的只读发现与 schema 校验，不执行切换。
