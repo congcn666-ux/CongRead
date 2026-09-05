@@ -35,7 +35,8 @@ describe('首版数据库结构', () => {
     const tables = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string; sql: string }>
     expect(tables.map(({ name }) => name)).toEqual([
       'annotations', 'assets', 'book_tags', 'books', 'chapters', 'import_items', 'import_jobs',
-      'reader_settings', 'reading_progress', 'reading_sessions', 'schema_migrations', 'tags',
+      'legacy_migration_completion', 'reader_settings', 'reading_progress', 'reading_sessions',
+      'schema_migrations', 'tags',
     ])
     expect(tables.every(({ sql }) => sql.endsWith('STRICT'))).toBe(true)
     expect(tables.some(({ name }) => name === 'search_documents')).toBe(false)
@@ -61,6 +62,35 @@ describe('首版数据库结构', () => {
     const before = fixture.connection.database.prepare('SELECT * FROM schema_migrations').all()
     migrateDatabase(fixture.connection, DATABASE_MIGRATIONS)
     expect(fixture.connection.database.prepare('SELECT * FROM schema_migrations').all()).toEqual(before)
+  })
+
+  it('仅有 v1 的数据库原样保留 v1 checksum 并兼容升级到 v2', () => {
+    const fixture = createTestDatabase()
+    fixtures.push(fixture)
+    migrateDatabase(fixture.connection, [DATABASE_MIGRATIONS[0]])
+    const v1Before = fixture.connection.database.prepare(
+      'SELECT version, name, checksum, applied_at AS appliedAt FROM schema_migrations WHERE version = 1',
+    ).get()
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS)
+    expect(fixture.connection.database.prepare(
+      'SELECT version, name, checksum, applied_at AS appliedAt FROM schema_migrations WHERE version = 1',
+    ).get()).toEqual(v1Before)
+    expect(fixture.connection.database.prepare(
+      'SELECT version, name FROM schema_migrations ORDER BY version',
+    ).all()).toEqual([
+      { version: 1, name: 'initial_schema' },
+      { version: 2, name: 'legacy_migration_completion' },
+    ])
+  })
+
+  it('迁移完成记录严格约束运行、快照、清单和迁移集摘要', () => {
+    const db = database()
+    const insert = db.prepare('INSERT INTO legacy_migration_completion VALUES (1, ?, ?, ?, ?, ?)')
+    insert.run('a'.repeat(32), 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64), now)
+    expect(() => insert.run('e'.repeat(32), 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64), now)).toThrow()
+    db.prepare('DELETE FROM legacy_migration_completion').run()
+    expect(() => insert.run('../escape', 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64), now)).toThrow()
+    expect(() => insert.run('a'.repeat(32), 'B'.repeat(64), 'c'.repeat(64), 'd'.repeat(64), now)).toThrow()
   })
 
   it('拒绝错误类型、枚举、摘要、Locator、比例和设置边界', () => {

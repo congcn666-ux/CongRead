@@ -19,7 +19,11 @@ export function mapDatabaseError(error: unknown): AppError {
 
 export class DatabaseConnection {
   private handle: DatabaseSync | null = null
-  constructor(readonly filename: string, private readonly timeout = 1000) {
+  constructor(
+    readonly filename: string,
+    private readonly timeout = 1000,
+    private readonly journalMode: 'WAL' | 'DELETE' = 'WAL',
+  ) {
     if (!Number.isFinite(timeout)) throw new StorageError('FAILED')
   }
   open(): this {
@@ -28,7 +32,7 @@ export class DatabaseConnection {
     try {
       if (this.filename !== ':memory:') mkdirSync(path.dirname(path.resolve(this.filename)), { recursive: true })
       database = new DatabaseSync(this.filename, { allowExtension: false, defensive: true, enableDoubleQuotedStringLiterals: false })
-      database.exec('PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL')
+      database.exec(`PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA journal_mode = ${this.journalMode}; PRAGMA synchronous = FULL`)
       database.exec('PRAGMA busy_timeout = ' + Math.max(0, Math.min(60_000, Math.trunc(this.timeout))))
       this.handle = database
       return this

@@ -273,4 +273,18 @@ CREATE INDEX import_items_book_idx ON import_items(book_id) WHERE book_id IS NOT
 
 export const DATABASE_MIGRATIONS: readonly SchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'initial_schema', sql: INITIAL_SCHEMA_SQL }),
+  Object.freeze({
+    version: 2,
+    name: 'legacy_migration_completion',
+    sql: String.raw`
+CREATE TABLE legacy_migration_completion (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  run_id TEXT NOT NULL UNIQUE CHECK(length(run_id) = 32 AND run_id NOT GLOB '*[^0-9a-f]*'),
+  source_snapshot_hash TEXT NOT NULL CHECK(length(source_snapshot_hash) = 64 AND source_snapshot_hash NOT GLOB '*[^0-9a-f]*'),
+  source_manifest_hash TEXT NOT NULL CHECK(length(source_manifest_hash) = 64 AND source_manifest_hash NOT GLOB '*[^0-9a-f]*'),
+  migration_set_hash TEXT NOT NULL CHECK(length(migration_set_hash) = 64 AND migration_set_hash NOT GLOB '*[^0-9a-f]*'),
+  completed_at TEXT NOT NULL CHECK(length(completed_at) BETWEEN 20 AND 35)
+) STRICT;
+`,
+  }),
 ])

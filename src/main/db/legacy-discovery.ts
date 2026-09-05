@@ -57,6 +57,12 @@ export interface LegacyDiscoveryHooks {
   readonly afterBoundedRead?: (resolvedPath: string) => void | Promise<void>
 }
 
+export interface CapturedLegacyData {
+  readonly discovery: Readonly<LegacyDiscovery>
+  readonly libraryJson: Buffer | null
+  readonly settingsJson: Buffer | null
+}
+
 const LIBRARY_KEYS = new Set(['schemaVersion', 'books'])
 const BOOK_KEYS = new Set([
   'id', 'title', 'originalFileName', 'originalPath', 'sourceEncoding', 'contentHash', 'contentLength',
@@ -343,10 +349,10 @@ async function verifyBookContent(
   })
 }
 
-export async function discoverLegacyData(
+export async function captureLegacyData(
   userDataPath: string,
   hooks: LegacyDiscoveryHooks = {},
-): Promise<Readonly<LegacyDiscovery>> {
+): Promise<Readonly<CapturedLegacyData>> {
   try {
     const root = await establishRoot(userDataPath)
     const libraryBytes = await secureReadFile(root, path.join(root, 'library.json'), MAX_LEGACY_LIBRARY_BYTES, true, hooks)
@@ -359,7 +365,7 @@ export async function discoverLegacyData(
     if (booksRoot !== null) {
       for (const metadata of books) discovered.push(await verifyBookContent(root, booksRoot, metadata, hooks))
     }
-    return Object.freeze({
+    const discovery = Object.freeze({
       schemaVersion: LIBRARY_SCHEMA_VERSION,
       books: Object.freeze(discovered),
       settings,
@@ -367,8 +373,20 @@ export async function discoverLegacyData(
       settingsFound: settingsBytes !== null,
       booksDirectoryFound: booksRoot !== null,
     })
+    return Object.freeze({
+      discovery,
+      libraryJson: libraryBytes === null ? null : Buffer.from(libraryBytes),
+      settingsJson: settingsBytes === null ? null : Buffer.from(settingsBytes),
+    })
   } catch (error) {
     if (error instanceof LegacyDiscoveryError) throw error
     return fail('READ_FAILED')
   }
+}
+
+export async function discoverLegacyData(
+  userDataPath: string,
+  hooks: LegacyDiscoveryHooks = {},
+): Promise<Readonly<LegacyDiscovery>> {
+  return (await captureLegacyData(userDataPath, hooks)).discovery
 }
