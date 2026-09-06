@@ -5,7 +5,7 @@
 ## 0.2.0：数据与阅读体验
 
 - [x] [00 共享领域、Locator 与 IPC 契约](./00-domain-locator-ipc.md)
-- [ ] [01 SQLite、Repository V2 与 MVP 数据迁移](./01-storage-migration.md)
+- [x] [01 SQLite、Repository V2 与 MVP 数据迁移](./01-storage-migration.md)（完成：`d62b9b4`）
 - [ ] [02 后台任务协调器](./02-background-tasks.md)
 - [ ] [03 格式适配器与统一导入流水线](./03-format-import-pipeline.md)
 - [ ] [04 搜索索引底座](./04-search-index.md)
