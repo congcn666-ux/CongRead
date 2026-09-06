@@ -5,13 +5,15 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const handle = vi.hoisted(() => vi.fn())
-vi.mock('electron', () => ({ ipcMain: { handle }, dialog: { showOpenDialog: vi.fn() } }))
+const removeHandler = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ ipcMain: { handle, removeHandler }, dialog: { showOpenDialog: vi.fn() } }))
 
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 
 const roots: string[] = []
 afterEach(async () => {
-  handle.mockClear()
+  handle.mockReset()
+  removeHandler.mockReset()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -29,8 +31,39 @@ describe('Repository 生产选择边界', () => {
     const close = registerIpcHandlers(root)
     close()
     expect(handle).toHaveBeenCalled()
+    expect(removeHandler).toHaveBeenCalledTimes(7)
     expect(await readFile(libraryPath, 'utf8')).toBe(library)
     expect(await readFile(settingsPath, 'utf8')).toBe(settings)
     await expect(stat(path.join(root, 'congread.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('部分 IPC 注册失败时逆序撤销已注册通道并立即关闭共享仓储', () => {
+    const close = vi.fn()
+    const repositories = {
+      library: {} as never,
+      settings: {} as never,
+      close,
+    }
+    handle.mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => { throw new Error('duplicate handler') })
+
+    expect(() => registerIpcHandlers('unused', repositories)).toThrow('duplicate handler')
+    expect(removeHandler.mock.calls.map(([channel]) => channel)).toEqual(['book:choose-and-import', 'library:list'])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('IPC disposer 幂等撤销全部 handler 且单次关闭 SQLite 上下文', () => {
+    const closeRepository = vi.fn()
+    const repositories = {
+      library: {} as never,
+      settings: {} as never,
+      close: closeRepository,
+    }
+    const dispose = registerIpcHandlers('unused', repositories)
+    dispose()
+    dispose()
+    expect(removeHandler).toHaveBeenCalledTimes(7)
+    expect(closeRepository).toHaveBeenCalledTimes(1)
   })
 })

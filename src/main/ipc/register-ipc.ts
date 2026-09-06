@@ -53,17 +53,22 @@ function assertSettings(value: unknown): asserts value is ReaderSettings {
 }
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext): () => void {
-  // Keep production on the legacy stores until DB-07 performs a verified atomic migration.
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library)
+  const registeredChannels: string[] = []
+  const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
+    ipcMain.handle(channel, listener)
+    registeredChannels.push(channel)
+  }
 
-  ipcMain.handle(IPC_CHANNELS.listBooks, (event) => {
+  try {
+  register(IPC_CHANNELS.listBooks, (event) => {
     assertTrustedSender(event)
     return asResult(() => library.list(), '无法读取书架，请稍后重试。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.chooseAndImportBook, (event) => {
+  register(IPC_CHANNELS.chooseAndImportBook, (event) => {
     assertTrustedSender(event)
     return asResult(async () => {
       const e2ePath = process.env.CONGREAD_E2E_IMPORT_PATH
@@ -80,7 +85,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '导入失败，请稍后重试。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.readBook, (event, bookId: unknown) => {
+  register(IPC_CHANNELS.readBook, (event, bookId: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
       assertBookId(bookId)
@@ -88,7 +93,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '无法打开书籍，请稍后重试。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.deleteBook, (event, bookId: unknown) => {
+  register(IPC_CHANNELS.deleteBook, (event, bookId: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
       assertBookId(bookId)
@@ -97,7 +102,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '无法删除书籍，请稍后重试。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.updateProgress, (event, input: unknown) => {
+  register(IPC_CHANNELS.updateProgress, (event, input: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
       assertProgress(input)
@@ -105,12 +110,12 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读进度保存失败。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.getSettings, (event) => {
+  register(IPC_CHANNELS.getSettings, (event) => {
     assertTrustedSender(event)
     return asResult(() => settings.get(), '无法读取阅读设置。')
   })
 
-  ipcMain.handle(IPC_CHANNELS.updateSettings, (event, input: unknown) => {
+  register(IPC_CHANNELS.updateSettings, (event, input: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
       assertSettings(input)
@@ -118,5 +123,17 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  return () => repositories?.close()
+  } catch (error) {
+    for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
+    repositories?.close()
+    throw error
+  }
+
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
+    repositories?.close()
+  }
 }

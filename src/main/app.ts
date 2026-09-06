@@ -4,6 +4,7 @@ import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
+import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -17,7 +18,9 @@ if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
 
 let closeRepositories = (): void => undefined
 
-function createWindow(): void {
+const writeStorageLog = createStorageLogger()
+
+function createWindow(onFirstLoad?: () => void): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1180,
     height: 800,
@@ -62,14 +65,23 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => ipcMain.removeListener(IPC_CHANNELS.closeReady, handleCloseReady))
 
+  let mainFrameLoadFailed = false
+  mainWindow.webContents.once('did-fail-load', (_event, _code, _description, _url, isMainFrame) => {
+    if (isMainFrame) mainFrameLoadFailed = true
+  })
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (!mainFrameLoadFailed) onFirstLoad?.()
+  })
+
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
   } else {
     void mainWindow.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`))
   }
+  return mainWindow
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const sqliteSmokeToken = process.env.CONGREAD_SQLITE_SMOKE_TOKEN
   if (process.env.CONGREAD_E2E_MODE === '1' && sqliteSmokeToken) {
     try {
@@ -83,11 +95,27 @@ app.whenReady().then(() => {
     app.quit()
     return
   }
-  closeRepositories = registerIpcHandlers(app.getPath('userData'))
-  createWindow()
+  const storage = await prepareApplicationStorage(app.getPath('userData'), { logger: writeStorageLog })
+  try {
+    closeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
+  } catch {
+    storage.close()
+    writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'ipc_registration' })
+    app.quit()
+    return
+  }
+  const disposeIpc = closeRepositories
+  closeRepositories = () => {
+    disposeIpc()
+    storage.close()
+  }
+  createWindow(() => { void storage.markStable().catch(() => undefined) })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+}).catch(() => {
+  writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'inspect' })
+  app.quit()
 })
 
 app.on('window-all-closed', () => {
