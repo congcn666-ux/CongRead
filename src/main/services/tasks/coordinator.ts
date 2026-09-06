@@ -8,7 +8,10 @@ export interface TaskProgressUpdate {
 }
 
 export interface TaskExecutionContext {
+  readonly signal: AbortSignal
   readonly reportProgress: (update: TaskProgressUpdate) => boolean
+  readonly enterCommit: () => boolean
+  readonly enterFinalize: () => boolean
 }
 
 export interface TaskSubmission {
@@ -39,8 +42,10 @@ interface TaskEntry {
 }
 interface ExecutionLifecycle {
   readonly entry: TaskEntry
+  readonly abortController: AbortController
   reporterOpen: boolean
   pendingFailure: boolean
+  cancellationRequested: boolean
   settled: boolean
   slotReleased: boolean
 }
@@ -57,6 +62,7 @@ export class TaskCoordinator {
   readonly #capacity: number
   readonly #clock: () => string
   readonly #entries = new Map<string, TaskEntry>()
+  readonly #executions = new Map<string, ExecutionLifecycle>()
   readonly #queue: string[] = []
   readonly #listeners = new Set<TaskSnapshotListener>()
   #active = 0
@@ -103,6 +109,27 @@ export class TaskCoordinator {
 
   list(): readonly TaskSnapshot[] {
     return Object.freeze([...this.#entries.values()].map(({ snapshot }) => copyTaskSnapshot(snapshot)))
+  }
+
+  cancel(id: string): boolean {
+    if (!isTaskId(id)) throw new TaskCoordinatorInputError()
+    const entry = this.#entries.get(id)
+    if (!entry) return false
+    if (entry.snapshot.state === 'queued') {
+      entry.snapshot = transitionTask(entry.snapshot, { type: 'request-cancel', at: this.#time() })
+      this.#notify()
+      return true
+    }
+    const execution = this.#executions.get(id)
+    if (!execution) return false
+    if (entry.snapshot.state === 'cancelling') return true
+    if (entry.snapshot.state !== 'running' || entry.snapshot.phase !== 'computing') return false
+    entry.snapshot = transitionTask(entry.snapshot, { type: 'request-cancel', at: this.#time() })
+    execution.cancellationRequested = true
+    execution.reporterOpen = false
+    this.#notify()
+    if (!execution.abortController.signal.aborted) execution.abortController.abort()
+    return true
   }
 
   subscribe(listener: TaskSnapshotListener): () => void {
@@ -153,14 +180,19 @@ export class TaskCoordinator {
         this.#failBeforeExecution(entry)
         continue
       }
-      this.#active += 1
-      this.#notify()
       const execution: ExecutionLifecycle = {
-        entry, reporterOpen: true, pendingFailure: false, settled: false, slotReleased: false
+        entry, abortController: new AbortController(), reporterOpen: true, pendingFailure: false,
+        cancellationRequested: false, settled: false, slotReleased: false
       }
+      this.#active += 1
+      this.#executions.set(id, execution)
       const context = Object.freeze({
-        reportProgress: (update: TaskProgressUpdate) => this.#progress(execution, update)
+        signal: execution.abortController.signal,
+        reportProgress: (update: TaskProgressUpdate) => this.#progress(execution, update),
+        enterCommit: () => this.#advancePhase(execution, 'commit'),
+        enterFinalize: () => this.#advancePhase(execution, 'finalize')
       })
+      this.#notify()
       queueMicrotask(() => this.#run(execution, context))
     }
   }
@@ -196,7 +228,8 @@ export class TaskCoordinator {
 
   #progress(execution: ExecutionLifecycle, update: TaskProgressUpdate): boolean {
     const { entry } = execution
-    if (!execution.reporterOpen || execution.settled || entry.snapshot.state !== 'running') return false
+    if (!execution.reporterOpen || execution.settled || entry.snapshot.state !== 'running' ||
+      entry.snapshot.phase === 'finalizing') return false
     try {
       entry.snapshot = transitionTask(entry.snapshot, { type: 'update-progress', at: this.#time(),
         completedUnits: update?.completedUnits, totalUnits: update?.totalUnits, message: update?.message })
@@ -209,13 +242,41 @@ export class TaskCoordinator {
     return true
   }
 
+  #advancePhase(execution: ExecutionLifecycle, phase: 'commit' | 'finalize'): boolean {
+    const { entry } = execution
+    if (!execution.reporterOpen || execution.settled || execution.cancellationRequested ||
+      entry.snapshot.state !== 'running') return false
+    try {
+      if (phase === 'finalize' && entry.snapshot.message !== null) {
+        entry.snapshot = transitionTask(entry.snapshot, { type: 'update-progress', at: this.#time(),
+          completedUnits: entry.snapshot.completedUnits, message: null })
+      }
+      entry.snapshot = transitionTask(entry.snapshot, {
+        type: phase === 'commit' ? 'enter-commit' : 'enter-finalize', at: this.#time()
+      })
+    } catch {
+      return false
+    }
+    this.#notify()
+    return true
+  }
+
   #settle(execution: ExecutionLifecycle, runnerFailed: boolean): void {
     if (execution.settled) return
     execution.settled = true
     execution.reporterOpen = false
-    if (runnerFailed || execution.pendingFailure) this.#writeFailure(execution.entry)
-    else this.#writeSuccess(execution.entry)
-    this.#releaseSlot(execution)
+    try {
+      if (execution.cancellationRequested) this.#writeCancelled(execution.entry)
+      else if (runnerFailed || execution.pendingFailure) this.#writeFailure(execution.entry)
+      else this.#writeSuccess(execution.entry)
+    } finally {
+      this.#releaseSlot(execution)
+    }
+  }
+
+  #writeCancelled(entry: TaskEntry): void {
+    if (entry.snapshot.state !== 'cancelling') return
+    entry.snapshot = transitionTask(entry.snapshot, { type: 'cancel', at: this.#time() })
   }
 
   #writeSuccess(entry: TaskEntry): void {
@@ -233,8 +294,10 @@ export class TaskCoordinator {
   #writeFailure(entry: TaskEntry): void {
     if (entry.snapshot.state !== 'running') return
     try {
-      entry.snapshot = transitionTask(entry.snapshot, { type: 'update-progress', at: this.#time(),
-        completedUnits: entry.snapshot.completedUnits, message: FAILURE_MESSAGE })
+      if (entry.snapshot.phase !== 'finalizing') {
+        entry.snapshot = transitionTask(entry.snapshot, { type: 'update-progress', at: this.#time(),
+          completedUnits: entry.snapshot.completedUnits, message: FAILURE_MESSAGE })
+      }
       entry.snapshot = transitionTask(entry.snapshot, { type: 'fail', at: this.#time(), errorCode: 'WORKER_FAILED' })
     } catch {
       this.#failBeforeExecution(entry)
@@ -253,6 +316,9 @@ export class TaskCoordinator {
   #releaseSlot(execution: ExecutionLifecycle): void {
     if (execution.slotReleased) return
     execution.slotReleased = true
+    if (this.#executions.get(execution.entry.snapshot.id) === execution) {
+      this.#executions.delete(execution.entry.snapshot.id)
+    }
     this.#active -= 1
     this.#notify()
     this.#scheduleDispatch()

@@ -187,4 +187,115 @@ describe('TaskCoordinator', () => {
     expect(second?.createdAt).toBe('2026-09-03T00:00:02.000Z')
     expect(Date.parse(first?.startedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(first?.createdAt ?? ''))
   })
+
+  it('排队任务可立即取消且 runner 永不启动', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() }), execute = vi.fn()
+    coordinator.enqueue({ id: 'queued-cancel', type: 'import', execute })
+    expect(coordinator.cancel('queued-cancel')).toBe(true)
+    expect(coordinator.cancel('queued-cancel')).toBe(false)
+    await flush()
+    expect(execute).not.toHaveBeenCalled()
+    expect(coordinator.get('queued-cancel')).toMatchObject({ state: 'cancelled', errorCode: null, startedAt: null })
+  })
+
+  it('运行中取消只 abort 一次，AbortError settle 后转为 cancelled', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() })
+    let signal!: AbortSignal; let aborts = 0
+    const unhandled = vi.fn(); process.on('unhandledRejection', unhandled)
+    try {
+      coordinator.enqueue({ id: 'cooperative', type: 'analyze', execute: ({ signal: taskSignal }) => {
+        signal = taskSignal
+        return new Promise<void>((_resolve, reject) => taskSignal.addEventListener('abort', () => {
+          aborts += 1; reject(taskSignal.reason)
+        }, { once: true }))
+      } })
+      await flush()
+      expect(coordinator.cancel('cooperative')).toBe(true)
+      expect(coordinator.get('cooperative')?.state).toBe('cancelling')
+      expect(coordinator.cancel('cooperative')).toBe(true)
+      await flush(); await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(aborts).toBe(1); expect(signal.aborted).toBe(true)
+      expect(signal.reason).toMatchObject({ name: 'AbortError' })
+      expect(String(signal.reason)).not.toContain('cooperative')
+      expect(coordinator.get('cooperative')).toMatchObject({ state: 'cancelled', errorCode: null })
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally { process.off('unhandledRejection', unhandled) }
+  })
+
+  it('取消已受理时忽略 runner 成功或普通失败，并在实际 settle 后推进队列', async () => {
+    for (const outcome of ['resolve', 'reject'] as const) {
+      const coordinator = new TaskCoordinator({ capacity: 1, now: clock() })
+      const gate = deferred(), starts: string[] = []
+      coordinator.enqueue({ id: `ignored-${outcome}`, type: 'index', execute: async () => {
+        starts.push('first'); await gate.promise
+        if (outcome === 'reject') throw new Error('private ordinary failure')
+      } })
+      coordinator.enqueue({ id: `next-${outcome}`, type: 'backup', execute: () => { starts.push('next') } })
+      await flush(); expect(coordinator.cancel(`ignored-${outcome}`)).toBe(true)
+      await flush(); expect(starts).toEqual(['first'])
+      expect(coordinator.get(`next-${outcome}`)?.state).toBe('queued')
+      gate.resolve(); await flush(16)
+      expect(coordinator.get(`ignored-${outcome}`)).toMatchObject({ state: 'cancelled', errorCode: null })
+      expect(coordinator.get(`next-${outcome}`)?.state).toBe('succeeded')
+      expect(starts).toEqual(['first', 'next'])
+    }
+  })
+
+  it('进入提交或收尾后不可取消，阶段快照按状态机前进且晚到调用无效', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() }), gate = deferred()
+    let context!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    const phases: string[] = []
+    coordinator.subscribe((snapshots) => { const task = snapshots[0]; if (task) phases.push(`${task.phase}:${task.canCancel}`) })
+    coordinator.enqueue({ id: 'commit-boundary', type: 'backup', execute: async (taskContext) => {
+      context = taskContext; await gate.promise
+    } })
+    await flush(); expect(context.enterCommit()).toBe(true)
+    expect(coordinator.cancel('commit-boundary')).toBe(false)
+    expect(context.signal.aborted).toBe(false)
+    expect(context.enterCommit()).toBe(false)
+    expect(context.enterFinalize()).toBe(true)
+    expect(coordinator.cancel('commit-boundary')).toBe(false)
+    expect(context.reportProgress({ completedUnits: 1 })).toBe(false)
+    gate.resolve(); await flush()
+    expect(coordinator.get('commit-boundary')?.state).toBe('succeeded')
+    expect(context.enterFinalize()).toBe(false)
+    expect(phases).toContain('committing:false'); expect(phases).toContain('finalizing:false')
+  })
+
+  it('不可中断提交和收尾仍可稳定失败且不会触发 abort', async () => {
+    const coordinator = new TaskCoordinator({ capacity: 2, now: clock() })
+    const signals: AbortSignal[] = []
+    coordinator.enqueue({ id: 'commit-failure', type: 'backup', execute: ({ signal, enterCommit }) => {
+      signals.push(signal); expect(enterCommit()).toBe(true); throw new Error('commit secret')
+    } })
+    coordinator.enqueue({ id: 'finalize-failure', type: 'restore', execute: ({ signal, enterFinalize }) => {
+      signals.push(signal); expect(enterFinalize()).toBe(true); throw new Error('finalize secret')
+    } })
+    await flush()
+    expect(coordinator.get('commit-failure')).toMatchObject({ state: 'failed', errorCode: 'WORKER_FAILED' })
+    expect(coordinator.get('finalize-failure')).toMatchObject({ state: 'failed', errorCode: 'WORKER_FAILED' })
+    expect(signals.every((signal) => !signal.aborted)).toBe(true)
+    expect(JSON.stringify(coordinator.list())).not.toContain('secret')
+  })
+
+  it('取消与提交竞争由先发生者决定，取消优先于待处理进度失败', async () => {
+    const coordinator = new TaskCoordinator({ capacity: 2, now: clock() })
+    const cancelGate = deferred(), phaseGate = deferred()
+    let cancelContext!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    let phaseContext!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    coordinator.enqueue({ id: 'cancel-wins', type: 'analyze', execute: async (context) => {
+      cancelContext = context; expect(context.reportProgress({ completedUnits: -1 })).toBe(false); await cancelGate.promise
+    } })
+    coordinator.enqueue({ id: 'phase-wins', type: 'backup', execute: async (context) => {
+      phaseContext = context; await phaseGate.promise
+    } })
+    await flush()
+    expect(coordinator.cancel('cancel-wins')).toBe(true)
+    expect(cancelContext.enterCommit()).toBe(false)
+    expect(phaseContext.enterCommit()).toBe(true)
+    expect(coordinator.cancel('phase-wins')).toBe(false)
+    cancelGate.resolve(); phaseGate.resolve(); await flush(16)
+    expect(coordinator.get('cancel-wins')?.state).toBe('cancelled')
+    expect(coordinator.get('phase-wins')?.state).toBe('succeeded')
+  })
 })
