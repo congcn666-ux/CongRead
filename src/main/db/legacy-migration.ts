@@ -554,7 +554,12 @@ export async function migrateLegacyStorage(
 
   try {
     try {
-      lock = await createExclusiveDurableFile(lockPath, Buffer.from(JSON.stringify({ runId }), 'utf8'))
+      lock = await createExclusiveDurableFile(lockPath, Buffer.from(JSON.stringify({
+        lockVersion: 1,
+        runId,
+        pid: process.pid,
+        createdAt: completedAt,
+      }), 'utf8'))
     } catch (error) {
       if (error instanceof LegacyMigrationError && error.reason === 'ARTIFACT_EXISTS') return fail('MIGRATION_LOCKED')
       throw error
