@@ -28,12 +28,31 @@ export interface TaskCoordinatorOptions {
   readonly now?: () => string
 }
 
+export interface TaskShutdownReport {
+  readonly status: 'completed'
+  readonly snapshots: readonly TaskSnapshot[]
+}
+
+export interface TaskShutdownWaitOptions {
+  readonly signal?: AbortSignal
+  readonly timeoutMs?: number
+}
+
+export type TaskShutdownWaitReport = TaskShutdownReport | {
+  readonly status: 'aborted' | 'timed-out'
+}
+
 export class TaskCoordinatorInputError extends Error {
   constructor() { super('Invalid task coordinator input'); this.name = 'TaskCoordinatorInputError' }
 }
 
 export class DuplicateTaskIdError extends Error {
   constructor() { super('Task id already exists'); this.name = 'DuplicateTaskIdError' }
+}
+
+export class TaskCoordinatorShuttingDownError extends Error {
+  readonly code = 'SHUTTING_DOWN' as const
+  constructor() { super('Task coordinator is shutting down'); this.name = 'TaskCoordinatorShuttingDownError' }
 }
 
 interface TaskEntry {
@@ -51,6 +70,19 @@ interface ExecutionLifecycle {
 }
 
 const FAILURE_MESSAGE = '任务执行失败'
+const SHUTDOWN_POLICY: Readonly<Record<TaskType, {
+  readonly queued: 'cancel-rebuildable'
+  readonly computing: 'request-cancel'
+  readonly critical: 'wait'
+}>> = Object.freeze({
+  import: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  analyze: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  index: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  thumbnail: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  reencode: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  backup: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  restore: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+})
 
 function isCanonicalTimestamp(value: unknown): value is string {
   if (typeof value !== 'string') return false
@@ -68,6 +100,9 @@ export class TaskCoordinator {
   #active = 0
   #dispatchScheduled = false
   #lastTimestamp: string | null = null
+  #shuttingDown = false
+  #shutdownPromise: Promise<TaskShutdownReport> | null = null
+  #resolveShutdown: ((report: TaskShutdownReport) => void) | null = null
 
   constructor(options: TaskCoordinatorOptions = {}) {
     const capacity = options.capacity ?? 1
@@ -78,6 +113,7 @@ export class TaskCoordinator {
   }
 
   enqueue(submission: TaskSubmission): TaskSnapshot {
+    if (this.#shuttingDown) throw new TaskCoordinatorShuttingDownError()
     let id: unknown, type: unknown, totalUnits: unknown, execute: unknown
     try {
       if (!submission || typeof submission !== 'object' || Array.isArray(submission)) throw new TaskCoordinatorInputError()
@@ -142,6 +178,57 @@ export class TaskCoordinator {
       subscribed = false
       this.#listeners.delete(listener)
     }
+  }
+
+  beginShutdown(): Promise<TaskShutdownReport> {
+    if (this.#shutdownPromise !== null) return this.#shutdownPromise
+    this.#shuttingDown = true
+    this.#shutdownPromise = new Promise<TaskShutdownReport>((resolve) => {
+      this.#resolveShutdown = resolve
+    })
+    for (const id of [...this.#queue]) {
+      const entry = this.#entries.get(id)
+      if (entry?.snapshot.state === 'queued' && SHUTDOWN_POLICY[entry.snapshot.type].queued === 'cancel-rebuildable') {
+        this.cancel(id)
+      }
+    }
+    for (const [id, execution] of [...this.#executions]) {
+      const { snapshot } = execution.entry
+      const policy = SHUTDOWN_POLICY[snapshot.type]
+      if (snapshot.state === 'running' && snapshot.phase === 'computing' &&
+        policy.computing === 'request-cancel') this.cancel(id)
+    }
+    this.#finishShutdownIfSettled()
+    return this.#shutdownPromise
+  }
+
+  waitForShutdown(options: TaskShutdownWaitOptions = {}): Promise<TaskShutdownWaitReport> {
+    const timeoutMs = options.timeoutMs
+    if ((timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) ||
+      (options.signal !== undefined && !(options.signal instanceof AbortSignal))) {
+      throw new TaskCoordinatorInputError()
+    }
+    const shutdown = this.beginShutdown()
+    if (options.signal === undefined && timeoutMs === undefined) return shutdown
+    if (options.signal?.aborted) return Promise.resolve(Object.freeze({ status: 'aborted' }))
+    return new Promise<TaskShutdownWaitReport>((resolve) => {
+      let finished = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = (report: TaskShutdownWaitReport): void => {
+        if (finished) return
+        finished = true
+        if (timer !== null) clearTimeout(timer)
+        options.signal?.removeEventListener('abort', onAbort)
+        resolve(report)
+      }
+      const onAbort = (): void => finish(Object.freeze({ status: 'aborted' }))
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      if (options.signal?.aborted) onAbort()
+      if (!finished && timeoutMs !== undefined) {
+        timer = setTimeout(() => finish(Object.freeze({ status: 'timed-out' })), timeoutMs)
+      }
+      void shutdown.then(finish)
+    })
   }
 
   #time(): string {
@@ -321,7 +408,15 @@ export class TaskCoordinator {
     }
     this.#active -= 1
     this.#notify()
-    this.#scheduleDispatch()
+    if (!this.#shuttingDown) this.#scheduleDispatch()
+    this.#finishShutdownIfSettled()
+  }
+
+  #finishShutdownIfSettled(): void {
+    if (!this.#shuttingDown || this.#active !== 0 || this.#resolveShutdown === null) return
+    const resolve = this.#resolveShutdown
+    this.#resolveShutdown = null
+    resolve(Object.freeze({ status: 'completed', snapshots: this.list() }))
   }
 
   #notify(): void {

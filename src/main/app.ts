@@ -6,6 +6,7 @@ import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
 import { trustIpcWebContents } from './ipc/trusted-sender'
 import { TaskCoordinator } from './services/tasks/coordinator'
+import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycle'
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 
@@ -18,8 +19,6 @@ const e2eUserData = process.env.CONGREAD_E2E_USER_DATA
 if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
   app.setPath('userData', path.resolve(e2eUserData))
 }
-
-let closeRepositories = (): void => undefined
 
 const writeStorageLog = createStorageLogger()
 
@@ -110,27 +109,28 @@ app.whenReady().then(async () => {
     return
   }
   const storage = await prepareApplicationStorage(app.getPath('userData'), { logger: writeStorageLog })
+  let disposeRepositories: () => void
+  let disposeTasks: () => void
+  const coordinator = new TaskCoordinator()
   try {
-    const disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
-    let disposeTasks: () => void
+    disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
     try {
-      disposeTasks = registerTaskIpc(new TaskCoordinator())
+      disposeTasks = registerTaskIpc(coordinator)
     } catch (error) {
       disposeRepositories()
       throw error
     }
-    closeRepositories = () => { disposeTasks(); disposeRepositories() }
   } catch {
     storage.close()
     writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'ipc_registration' })
     app.quit()
     return
   }
-  const disposeIpc = closeRepositories
-  closeRepositories = () => {
-    disposeIpc()
-    storage.close()
-  }
+  installTaskShutdownLifecycle(app, coordinator, {
+    closeTaskIpc: disposeTasks,
+    closeRepositories: disposeRepositories,
+    closeStorage: storage.close,
+  })
   createWindow(() => { void storage.markStable().catch(() => undefined) })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -143,5 +143,3 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
-
-app.on('before-quit', () => closeRepositories())

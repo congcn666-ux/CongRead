@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DuplicateTaskIdError, TaskCoordinator, TaskCoordinatorInputError } from '../../src/main/services/tasks/coordinator'
+import { DuplicateTaskIdError, TaskCoordinator, TaskCoordinatorInputError,
+  TaskCoordinatorShuttingDownError } from '../../src/main/services/tasks/coordinator'
 
 const flush = async (turns = 8) => { for (let index = 0; index < turns; index += 1) await Promise.resolve() }
 const clock = () => {
@@ -297,5 +298,119 @@ describe('TaskCoordinator', () => {
     cancelGate.resolve(); phaseGate.resolve(); await flush(16)
     expect(coordinator.get('cancel-wins')?.state).toBe('cancelled')
     expect(coordinator.get('phase-wins')?.state).toBe('succeeded')
+  })
+
+  it('退出同步关闸并取消尚未启动的可重建任务，重复调用共享结果', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() }), execute = vi.fn()
+    coordinator.enqueue({ id: 'queued-on-shutdown', type: 'import', execute })
+    const first = coordinator.beginShutdown()
+    const second = coordinator.beginShutdown()
+    expect(second).toBe(first)
+    let rejection: unknown
+    try {
+      coordinator.enqueue({ id: 'too-late', type: 'backup', execute: () => undefined })
+    } catch (error) { rejection = error }
+    expect(rejection).toBeInstanceOf(TaskCoordinatorShuttingDownError)
+    expect(rejection).toMatchObject({ code: 'SHUTTING_DOWN' })
+    expect(coordinator.get('queued-on-shutdown')).toMatchObject({ state: 'cancelled', startedAt: null })
+    await flush()
+    expect(execute).not.toHaveBeenCalled()
+    await expect(first).resolves.toMatchObject({
+      status: 'completed', snapshots: [{ id: 'queued-on-shutdown', state: 'cancelled' }],
+    })
+  })
+
+  it('退出只 abort 一次计算任务并等待忽略取消的 runner 实际 settle', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() }), gate = deferred()
+    let context!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    let aborts = 0
+    coordinator.enqueue({ id: 'ignores-shutdown', type: 'index', execute: async (taskContext) => {
+      context = taskContext
+      taskContext.signal.addEventListener('abort', () => { aborts += 1 }, { once: true })
+      await gate.promise
+    } })
+    await flush()
+    const completed = vi.fn()
+    const shutdown = coordinator.beginShutdown()
+    void shutdown.then(completed)
+    expect(context.signal.aborted).toBe(true)
+    expect(context.signal.reason).toMatchObject({ name: 'AbortError' })
+    expect(coordinator.get('ignores-shutdown')?.state).toBe('cancelling')
+    expect(context.enterCommit()).toBe(false)
+    expect(coordinator.beginShutdown()).toBe(shutdown)
+    await flush()
+    expect(aborts).toBe(1); expect(completed).not.toHaveBeenCalled()
+    gate.resolve(); await flush(16)
+    await expect(shutdown).resolves.toMatchObject({ status: 'completed' })
+    expect(coordinator.get('ignores-shutdown')?.state).toBe('cancelled')
+    expect(completed).toHaveBeenCalledTimes(1)
+  })
+
+  it('退出绝不 abort 已进入提交或收尾的任务，并等待成功与失败终态', async () => {
+    const coordinator = new TaskCoordinator({ capacity: 2, now: clock() })
+    const commitGate = deferred(), finalizeGate = deferred()
+    let commitContext!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    let finalizeContext!: Parameters<Parameters<TaskCoordinator['enqueue']>[0]['execute']>[0]
+    coordinator.enqueue({ id: 'critical-commit', type: 'backup', execute: async (context) => {
+      commitContext = context; await commitGate.promise
+    } })
+    coordinator.enqueue({ id: 'critical-finalize', type: 'restore', execute: async (context) => {
+      finalizeContext = context; await finalizeGate.promise; throw new Error('private restore failure')
+    } })
+    await flush()
+    expect(commitContext.enterCommit()).toBe(true)
+    expect(finalizeContext.enterFinalize()).toBe(true)
+    const settled = vi.fn(), shutdown = coordinator.beginShutdown()
+    void shutdown.then(settled)
+    expect(commitContext.signal.aborted).toBe(false)
+    expect(finalizeContext.signal.aborted).toBe(false)
+    commitGate.resolve(); await flush(12)
+    expect(coordinator.get('critical-commit')?.state).toBe('succeeded')
+    expect(settled).not.toHaveBeenCalled()
+    finalizeGate.resolve(); await flush(16)
+    await expect(shutdown).resolves.toMatchObject({ status: 'completed' })
+    expect(coordinator.get('critical-finalize')).toMatchObject({ state: 'failed', errorCode: 'WORKER_FAILED' })
+    expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  it('调用方可停止等待忽略 abort 的任务，超时不伪造终态且迟到 settle 仍完成', async () => {
+    vi.useFakeTimers()
+    try {
+      const coordinator = new TaskCoordinator({ now: clock() }), gate = deferred()
+      coordinator.enqueue({ id: 'late-settle', type: 'thumbnail', execute: async () => { await gate.promise } })
+      await flush()
+      const controller = new AbortController()
+      const removeListener = vi.spyOn(controller.signal, 'removeEventListener')
+      const aborted = coordinator.waitForShutdown({ signal: controller.signal })
+      controller.abort()
+      await expect(aborted).resolves.toEqual({ status: 'aborted' })
+      expect(removeListener).toHaveBeenCalled()
+
+      const timedOut = coordinator.waitForShutdown({ timeoutMs: 100 })
+      await vi.advanceTimersByTimeAsync(100)
+      await expect(timedOut).resolves.toEqual({ status: 'timed-out' })
+      expect(coordinator.get('late-settle')?.state).toBe('cancelling')
+      expect(vi.getTimerCount()).toBe(0)
+
+      gate.resolve(); await flush(16)
+      await expect(coordinator.beginShutdown()).resolves.toMatchObject({ status: 'completed' })
+      expect(coordinator.get('late-settle')?.state).toBe('cancelled')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('shutdown 先完成时清理外部 AbortSignal 监听和 timeout timer', async () => {
+    vi.useFakeTimers()
+    try {
+      const coordinator = new TaskCoordinator({ now: clock() })
+      const controller = new AbortController()
+      const removeListener = vi.spyOn(controller.signal, 'removeEventListener')
+      const result = coordinator.waitForShutdown({ signal: controller.signal, timeoutMs: 1_000 })
+      await expect(result).resolves.toMatchObject({ status: 'completed' })
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function))
+      expect(vi.getTimerCount()).toBe(0)
+      controller.abort()
+      await expect(result).resolves.toMatchObject({ status: 'completed' })
+    } finally { vi.useRealTimers() }
   })
 })

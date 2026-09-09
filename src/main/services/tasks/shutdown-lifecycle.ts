@@ -1,0 +1,60 @@
+import type { App } from 'electron'
+import type { TaskShutdownReport } from './coordinator'
+
+type ShutdownApp = Pick<App, 'on' | 'removeListener' | 'quit'>
+
+export interface TaskShutdownSource {
+  beginShutdown(): Promise<TaskShutdownReport>
+}
+
+export interface ApplicationResources {
+  readonly closeTaskIpc: () => void
+  readonly closeRepositories: () => void
+  readonly closeStorage: () => void
+}
+
+export function installTaskShutdownLifecycle(app: ShutdownApp, coordinator: TaskShutdownSource,
+  resources: ApplicationResources): () => void {
+  let shutdownStarted = false
+  let resourcesClosed = false
+  let quitRequested = false
+  let disposed = false
+
+  const closeResources = (): void => {
+    if (resourcesClosed) return
+    resourcesClosed = true
+    for (const close of [resources.closeTaskIpc, resources.closeRepositories, resources.closeStorage]) {
+      try { close() } catch { /* Continue closing later resources without exposing implementation errors. */ }
+    }
+  }
+
+  const beforeQuit = (event: Electron.Event): void => {
+    if (quitRequested || disposed) return
+    event.preventDefault()
+    if (shutdownStarted) return
+    shutdownStarted = true
+    let shutdown: Promise<TaskShutdownReport>
+    try {
+      shutdown = coordinator.beginShutdown()
+    } catch {
+      shutdownStarted = false
+      return
+    }
+    void shutdown.then(() => {
+      if (disposed) return
+      closeResources()
+      quitRequested = true
+      app.removeListener('before-quit', beforeQuit)
+      app.quit()
+    }, () => {
+      shutdownStarted = false
+    })
+  }
+
+  app.on('before-quit', beforeQuit)
+  return () => {
+    if (disposed) return
+    disposed = true
+    app.removeListener('before-quit', beforeQuit)
+  }
+}
