@@ -3,6 +3,7 @@ import { LibraryPage } from './pages/LibraryPage'
 import { ReaderPage } from './pages/ReaderPage'
 import { runCloseFlush } from './services/close-coordinator'
 import { useAppStore } from './stores/app-store'
+import { TaskStatusPanel } from './features/tasks/TaskStatusPanel'
 
 export function App() {
   const page = useAppStore((state) => state.page)
@@ -16,5 +17,12 @@ export function App() {
     void runCloseFlush().finally(() => window.congRead.confirmClose())
   }), [])
 
-  return page === 'library' ? <LibraryPage /> : <ReaderPage />
+  return (
+    <div className="application-frame">
+      <div className="application-content">
+        {page === 'library' ? <LibraryPage /> : <ReaderPage />}
+      </div>
+      <TaskStatusPanel />
+    </div>
+  )
 }
