@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LOCATOR_SCHEMA_VERSION } from '../../src/shared/locator'
+import { createTaskSnapshot } from '../../src/main/services/tasks/state-machine'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import {
   MAX_IMAGE_BYTE_LENGTH,
@@ -10,6 +11,9 @@ import {
   MAX_READER_CONTENT_LENGTH,
   MAX_TEXT_SNIPPET_LENGTH,
   isImageMetadata,
+  isTaskSnapshotsEvent,
+  isTaskSubscriptionRequest,
+  MAX_TASK_SNAPSHOT_COUNT,
   validateV1IpcRequest,
   validateV1IpcResponse,
 } from '../../src/shared/validation'
@@ -118,5 +122,24 @@ describe('V1 IPC 运行时校验', () => {
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.backup.create, {
       ok: true, value: { backupId: '' },
     })).toBe(false)
+  })
+
+  it('严格校验任务取消、订阅和有界快照推送', () => {
+    const task = createTaskSnapshot({ id: 'task-1', type: 'import', createdAt: '2026-09-03T00:00:00.000Z' })
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.tasks.cancel, { taskId: 'task-1' })).toBe(true)
+    expect(validateV1IpcRequest(V1_IPC_CHANNELS.tasks.cancel, { taskId: 'task-1', channel: 'arbitrary' })).toBe(false)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.tasks.cancel, { ok: true, value: { accepted: true } })).toBe(true)
+    expect(validateV1IpcResponse(V1_IPC_CHANNELS.tasks.cancel, { ok: true, value: { accepted: false } })).toBe(false)
+    expect(isTaskSubscriptionRequest({ subscriptionId: 'preload-tasks-1' })).toBe(true)
+    expect(isTaskSubscriptionRequest({ subscriptionId: '../bad' })).toBe(false)
+    expect(isTaskSnapshotsEvent({ schemaVersion: 1, subscriptionId: 'preload-tasks-1', snapshots: [task] })).toBe(true)
+    expect(isTaskSnapshotsEvent({ schemaVersion: 1, subscriptionId: 'preload-tasks-1',
+      snapshots: [{ ...task, sourcePath: 'C:\\secret.txt' }] })).toBe(false)
+    expect(isTaskSnapshotsEvent({ schemaVersion: 1, subscriptionId: 'preload-tasks-1',
+      snapshots: Array.from({ length: MAX_TASK_SNAPSHOT_COUNT + 1 }, () => task) })).toBe(false)
+    expect(isTaskSnapshotsEvent({ schemaVersion: 1, subscriptionId: 'preload-tasks-1',
+      snapshots: Array.from({ length: MAX_TASK_SNAPSHOT_COUNT }, (_, index) => ({
+        ...task, id: `task-${index}`, message: '字'.repeat(500),
+      })) })).toBe(false)
   })
 })

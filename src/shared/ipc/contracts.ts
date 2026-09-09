@@ -1,4 +1,4 @@
-import type { BookRecord } from '../domain'
+import type { BookRecord, TaskSnapshot } from '../domain'
 import type { Locator } from '../locator'
 import type { IpcResult } from './result'
 
@@ -112,3 +112,19 @@ export type UpdatesCheckResponse = IpcResult<{
   summary: string | null
   downloadBytes: number | null
 }>
+
+export interface TaskCancelRequest {
+  taskId: string
+}
+
+export type TaskCancelResponse = IpcResult<{ accepted: true }>
+
+export interface TaskSubscriptionRequest {
+  subscriptionId: string
+}
+
+export interface TaskSnapshotsEvent {
+  schemaVersion: 1
+  subscriptionId: string
+  snapshots: readonly TaskSnapshot[]
+}

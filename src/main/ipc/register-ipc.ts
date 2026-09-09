@@ -8,21 +8,7 @@ import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
 import { SettingsRepository } from '../services/settings-repository'
 import type { RepositoryContext } from '../services/repository-contracts'
-
-function assertTrustedSender(event: IpcMainInvokeEvent): void {
-  const senderUrl = event.senderFrame?.url ?? ''
-  const devServerUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'string'
-    ? MAIN_WINDOW_VITE_DEV_SERVER_URL
-    : null
-  let isTrusted = false
-  try {
-    const url = new URL(senderUrl)
-    isTrusted = url.protocol === 'file:' || (devServerUrl !== null && url.origin === new URL(devServerUrl).origin)
-  } catch {
-    isTrusted = false
-  }
-  if (!isTrusted) throw new Error('Rejected untrusted IPC sender')
-}
+import { assertTrustedSender } from './trusted-sender'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {

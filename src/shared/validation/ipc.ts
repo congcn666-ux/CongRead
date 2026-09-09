@@ -1,4 +1,4 @@
-import { isBookRecord } from '../domain'
+import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
 import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
@@ -16,6 +16,9 @@ import type {
   ReaderOpenRequest,
   ReaderUpdateProgressRequest,
   UpdatesCheckRequest,
+  TaskCancelRequest,
+  TaskSnapshotsEvent,
+  TaskSubscriptionRequest,
 } from '../ipc/contracts'
 import type { IpcError, IpcErrorCode } from '../ipc/result'
 
@@ -27,6 +30,8 @@ export const MAX_LOCATOR_CFI_LENGTH = 4_096
 export const MAX_IMAGE_DIMENSION = 16_384
 export const MAX_IMAGE_PIXELS = 64 * 1024 * 1024
 export const MAX_IMAGE_BYTE_LENGTH = MAX_BOOK_BYTES
+export const MAX_TASK_SNAPSHOT_COUNT = 1_000
+export const MAX_TASK_SNAPSHOTS_EVENT_BYTES = 256 * 1024
 const MAX_CURSOR_LENGTH = 512
 const MAX_PATH_LENGTH = 32_768
 const MAX_IMPORT_PATHS = 1_000
@@ -45,6 +50,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.backup.create
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
+  | typeof V1_IPC_CHANNELS.tasks.cancel
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set([
   'INVALID_REQUEST',
@@ -178,6 +184,21 @@ function isResult(value: unknown, isSuccessValue: (candidate: unknown) => boolea
   return hasExactKeys(value, ['ok', 'error']) && isIpcError(value.error)
 }
 
+export function isTaskSubscriptionRequest(value: unknown): value is TaskSubscriptionRequest {
+  return isRecord(value) && hasExactKeys(value, ['subscriptionId']) && isTaskId(value.subscriptionId)
+}
+
+export function isTaskSnapshotsEvent(value: unknown): value is TaskSnapshotsEvent {
+  if (!isRecord(value) || !hasExactKeys(value, ['schemaVersion', 'subscriptionId', 'snapshots']) ||
+    value.schemaVersion !== 1 || !isTaskId(value.subscriptionId) || !Array.isArray(value.snapshots) ||
+    value.snapshots.length > MAX_TASK_SNAPSHOT_COUNT || !value.snapshots.every(isTaskSnapshot)) return false
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_TASK_SNAPSHOTS_EVENT_BYTES
+  } catch {
+    return false
+  }
+}
+
 function isPageResponse<T>(value: unknown, isItem: (candidate: unknown) => candidate is T): value is PageResponse<T> {
   return isRecord(value) && hasExactKeys(value, ['items', 'nextCursor']) && Array.isArray(value.items) &&
     value.items.length <= MAX_PAGE_SIZE && value.items.every(isItem) &&
@@ -214,6 +235,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, ['source', 'strategy']) && value.source === 'file-dialog' && value.strategy === 'merge'
     case V1_IPC_CHANNELS.updates.check:
       return hasExactKeys(value, ['initiatedBy']) && (value.initiatedBy === 'user' || value.initiatedBy === 'startup')
+    case V1_IPC_CHANNELS.tasks.cancel:
+      return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
   }
 }
 
@@ -250,6 +273,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown): bo
         isNullableBoundedString(candidate.version, 64) && isNullableBoundedString(candidate.summary) &&
         (candidate.downloadBytes === null || (typeof candidate.downloadBytes === 'number' &&
           Number.isSafeInteger(candidate.downloadBytes) && candidate.downloadBytes >= 0)))
+    case V1_IPC_CHANNELS.tasks.cancel:
+      return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['accepted']) &&
+        candidate.accepted === true)
   }
 }
 
@@ -264,5 +290,6 @@ const requestTypeChecks: [
   BackupCreateRequest,
   BackupRestoreRequest,
   UpdatesCheckRequest,
+  TaskCancelRequest,
 ] | null = null
 void requestTypeChecks

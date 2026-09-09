@@ -3,6 +3,9 @@ import path from 'node:path'
 import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { registerIpcHandlers } from './ipc/register-ipc'
+import { registerTaskIpc } from './ipc/register-task-ipc'
+import { trustIpcWebContents } from './ipc/trusted-sender'
+import { TaskCoordinator } from './services/tasks/coordinator'
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 
@@ -21,6 +24,7 @@ let closeRepositories = (): void => undefined
 const writeStorageLog = createStorageLogger()
 
 function createWindow(onFirstLoad?: () => void): BrowserWindow {
+  const rendererFile = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)
   const mainWindow = new BrowserWindow({
     width: 1180,
     height: 800,
@@ -35,6 +39,13 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
       contextIsolation: true,
       sandbox: true,
     },
+  })
+  const revokeTrustedIpc = trustIpcWebContents(mainWindow.webContents, {
+    mainBundleDirectory: __dirname,
+    rendererName: MAIN_WINDOW_VITE_NAME,
+    ...(MAIN_WINDOW_VITE_DEV_SERVER_URL === undefined
+      ? {}
+      : { devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL }),
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -63,7 +74,10 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
       }, 2_000)
     }
   })
-  mainWindow.on('closed', () => ipcMain.removeListener(IPC_CHANNELS.closeReady, handleCloseReady))
+  mainWindow.on('closed', () => {
+    ipcMain.removeListener(IPC_CHANNELS.closeReady, handleCloseReady)
+    revokeTrustedIpc()
+  })
 
   let mainFrameLoadFailed = false
   mainWindow.webContents.once('did-fail-load', (_event, _code, _description, _url, isMainFrame) => {
@@ -76,7 +90,7 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
   } else {
-    void mainWindow.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`))
+    void mainWindow.loadFile(rendererFile)
   }
   return mainWindow
 }
@@ -97,7 +111,15 @@ app.whenReady().then(async () => {
   }
   const storage = await prepareApplicationStorage(app.getPath('userData'), { logger: writeStorageLog })
   try {
-    closeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
+    const disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
+    let disposeTasks: () => void
+    try {
+      disposeTasks = registerTaskIpc(new TaskCoordinator())
+    } catch (error) {
+      disposeRepositories()
+      throw error
+    }
+    closeRepositories = () => { disposeTasks(); disposeRepositories() }
   } catch {
     storage.close()
     writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'ipc_registration' })

@@ -19,11 +19,15 @@ import {
   type ReaderOpenResponse,
   type ReaderUpdateProgressRequest,
   type ReaderUpdateProgressResponse,
+  type TaskCancelRequest,
+  type TaskCancelResponse,
   type UpdatesCheckRequest,
   type UpdatesCheckResponse,
 } from '../shared/ipc'
+import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
 import type { ReaderSettings } from '../shared/models'
 import {
+  isTaskSnapshotsEvent,
   type V1IpcChannel,
   validateV1IpcRequest,
   validateV1IpcResponse,
@@ -34,7 +38,9 @@ function ipcFailure(code: 'INVALID_REQUEST' | 'INTERNAL_ERROR', message: string)
 }
 
 async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Promise<TResponse> {
-  if (!validateV1IpcRequest(channel, request)) {
+  let validRequest = false
+  try { validRequest = validateV1IpcRequest(channel, request) } catch { validRequest = false }
+  if (!validRequest) {
     return ipcFailure('INVALID_REQUEST', '请求参数无效。') as TResponse
   }
   try {
@@ -45,6 +51,55 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
     return response as TResponse
   } catch {
     return ipcFailure('INTERNAL_ERROR', '主进程通信失败。') as TResponse
+  }
+}
+
+type TaskListener = (snapshots: readonly TaskSnapshot[]) => void
+const taskListeners = new Set<TaskListener>()
+let taskSubscriptionSequence = 0
+let lastTaskSnapshots: readonly TaskSnapshot[] | null = null
+let activeTaskSubscription: {
+  id: string
+  listener: (event: Electron.IpcRendererEvent, payload: unknown) => void
+} | null = null
+
+function subscribeToTasks(callback: TaskListener): () => void {
+  if (typeof callback !== 'function') throw new TypeError('Invalid task listener')
+  taskListeners.add(callback)
+  if (activeTaskSubscription === null) {
+    lastTaskSnapshots = null
+    const id = `preload-tasks-${++taskSubscriptionSequence}`
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      let snapshots: readonly TaskSnapshot[]
+      try {
+        if (!isTaskSnapshotsEvent(payload) || payload.subscriptionId !== id) return
+        snapshots = Object.freeze(payload.snapshots.map((snapshot) => copyTaskSnapshot(snapshot)))
+      } catch {
+        return
+      }
+      lastTaskSnapshots = snapshots
+      for (const taskListener of [...taskListeners]) {
+        if (!taskListeners.has(taskListener)) continue
+        try { taskListener(snapshots) } catch { /* Renderer listeners are isolated. */ }
+      }
+    }
+    activeTaskSubscription = { id, listener }
+    ipcRenderer.on(V1_IPC_CHANNELS.tasks.snapshots, listener)
+    ipcRenderer.send(V1_IPC_CHANNELS.tasks.subscribe, { subscriptionId: id })
+  } else if (lastTaskSnapshots !== null) {
+    try { callback(lastTaskSnapshots) } catch { /* Renderer listeners are isolated. */ }
+  }
+  let subscribed = true
+  return () => {
+    if (!subscribed) return
+    subscribed = false
+    taskListeners.delete(callback)
+    if (taskListeners.size !== 0 || activeTaskSubscription === null) return
+    const { id, listener } = activeTaskSubscription
+    activeTaskSubscription = null
+    lastTaskSnapshots = null
+    ipcRenderer.removeListener(V1_IPC_CHANNELS.tasks.snapshots, listener)
+    ipcRenderer.send(V1_IPC_CHANNELS.tasks.unsubscribe, { subscriptionId: id })
   }
 }
 
@@ -76,6 +131,11 @@ const v1Api: CongReadV1Api = Object.freeze({
   updates: Object.freeze({
     check: (request: UpdatesCheckRequest): Promise<UpdatesCheckResponse> =>
       invokeV1<UpdatesCheckResponse>(V1_IPC_CHANNELS.updates.check, request),
+  }),
+  tasks: Object.freeze({
+    cancel: (request: TaskCancelRequest): Promise<TaskCancelResponse> =>
+      invokeV1<TaskCancelResponse>(V1_IPC_CHANNELS.tasks.cancel, request),
+    subscribe: subscribeToTasks,
   }),
 })
 

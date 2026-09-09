@@ -18,4 +18,10 @@ export const V1_IPC_CHANNELS = {
   updates: {
     check: 'updates:v1:check',
   },
+  tasks: {
+    cancel: 'tasks:v1:cancel',
+    subscribe: 'tasks:v1:subscribe',
+    unsubscribe: 'tasks:v1:unsubscribe',
+    snapshots: 'tasks:v1:snapshots',
+  },
 } as const

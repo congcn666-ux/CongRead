@@ -17,7 +17,10 @@ import type {
   ReaderUpdateProgressResponse,
   UpdatesCheckRequest,
   UpdatesCheckResponse,
+  TaskCancelRequest,
+  TaskCancelResponse,
 } from './contracts'
+import type { TaskSnapshot } from '../domain'
 
 export interface CongReadV1Api {
   readonly library: {
@@ -38,5 +41,9 @@ export interface CongReadV1Api {
   }
   readonly updates: {
     check(request: UpdatesCheckRequest): Promise<UpdatesCheckResponse>
+  }
+  readonly tasks: {
+    cancel(request: TaskCancelRequest): Promise<TaskCancelResponse>
+    subscribe(listener: (snapshots: readonly TaskSnapshot[]) => void): () => void
   }
 }

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS, type CongReadApi } from '../../src/shared/ipc-contract'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
+import { createTaskSnapshot, transitionTask } from '../../src/main/services/tasks/state-machine'
 
 const electronMock = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
@@ -43,15 +44,16 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
       'getSettings', 'library', 'listBooks', 'onBeforeClose', 'readBook', 'reader',
-      'updateProgress', 'updateSettings', 'updates',
+      'tasks', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'list'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
+    expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])
     expect([
-      api.library, api.reader, api.annotations, api.backup, api.updates,
+      api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks,
     ].every(Object.isFrozen)).toBe(true)
   })
 
@@ -86,11 +88,73 @@ describe('Preload 白名单契约', () => {
       includeDeleted: false,
     })).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
     expect(electronMock.invoke).not.toHaveBeenCalled()
+    const poisoned = Object.defineProperty({}, 'taskId', { get() { throw new Error('secret') } })
+    await expect(exposedApi().tasks.cancel(poisoned as never)).resolves.toMatchObject({
+      ok: false, error: { code: 'INVALID_REQUEST' },
+    })
   })
 
   it('旧 MVP 方法继续使用原有白名单 channel', async () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('tasks 取消只调用固定 channel 并严格校验请求响应', async () => {
+    electronMock.invoke.mockResolvedValueOnce({ ok: true, value: { accepted: true } })
+    await expect(exposedApi().tasks.cancel({ taskId: 'task-1' })).resolves.toEqual({
+      ok: true, value: { accepted: true },
+    })
+    expect(electronMock.invoke).toHaveBeenCalledWith(V1_IPC_CHANNELS.tasks.cancel, { taskId: 'task-1' })
+    electronMock.invoke.mockClear()
+    await expect(exposedApi().tasks.cancel({ taskId: '../bad' })).resolves.toMatchObject({
+      ok: false, error: { code: 'INVALID_REQUEST' },
+    })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+  })
+
+  it('tasks 订阅在通知 Main 前绑定固定 listener，多回调共享并幂等精确退订', () => {
+    const first = vi.fn(() => { throw new Error('renderer listener') }), second = vi.fn()
+    const unsubscribeFirst = exposedApi().tasks.subscribe(first)
+    const unsubscribeSecond = exposedApi().tasks.subscribe(second)
+    expect(electronMock.on).toHaveBeenCalledTimes(1)
+    expect(electronMock.send).toHaveBeenCalledTimes(1)
+    expect(electronMock.on.mock.invocationCallOrder[0]).toBeLessThan(electronMock.send.mock.invocationCallOrder[0]!)
+    const [channel, listener] = electronMock.on.mock.calls[0]!
+    const [, request] = electronMock.send.mock.calls[0]!
+    expect(channel).toBe(V1_IPC_CHANNELS.tasks.snapshots)
+    expect(request).toEqual({ subscriptionId: 'preload-tasks-1' })
+    const task = createTaskSnapshot({ id: 'task-1', type: 'import', createdAt: '2026-09-03T00:00:00.000Z' })
+    listener({}, { schemaVersion: 1, subscriptionId: 'wrong-id', snapshots: [task] })
+    listener({}, { schemaVersion: 1, subscriptionId: 'preload-tasks-1', snapshots: [{ ...task, extra: true }] })
+    expect(second).not.toHaveBeenCalled()
+    listener({}, { schemaVersion: 1, subscriptionId: 'preload-tasks-1', snapshots: [task] })
+    expect(first).toHaveBeenCalledTimes(1); expect(second).toHaveBeenCalledTimes(1)
+    const running = transitionTask(task, { type: 'start', at: '2026-09-03T00:00:01.000Z' })
+    const terminal = transitionTask(running, { type: 'succeed', at: '2026-09-03T00:00:02.000Z' })
+    listener({}, { schemaVersion: 1, subscriptionId: 'preload-tasks-1', snapshots: [terminal] })
+    expect(first).toHaveBeenCalledTimes(2); expect(second).toHaveBeenCalledTimes(2)
+    const snapshots = second.mock.calls[1]![0]
+    expect(snapshots[0]).toMatchObject({ id: 'task-1', state: 'succeeded', phase: 'finished' })
+    expect(Object.isFrozen(snapshots)).toBe(true); expect(Object.isFrozen(snapshots[0])).toBe(true)
+    const late = vi.fn(() => { throw new Error('late renderer listener') })
+    const unsubscribeLate = exposedApi().tasks.subscribe(late)
+    expect(late).toHaveBeenCalledTimes(1)
+    expect(late).toHaveBeenCalledWith(snapshots)
+    expect(electronMock.on).toHaveBeenCalledTimes(1)
+    unsubscribeFirst(); unsubscribeFirst()
+    expect(electronMock.removeListener).not.toHaveBeenCalled()
+    unsubscribeSecond(); unsubscribeSecond(); unsubscribeLate()
+    expect(electronMock.removeListener).toHaveBeenCalledWith(V1_IPC_CHANNELS.tasks.snapshots, listener)
+    expect(electronMock.send).toHaveBeenLastCalledWith(V1_IPC_CHANNELS.tasks.unsubscribe, request)
+
+    const afterReset = vi.fn()
+    const unsubscribeAfterReset = exposedApi().tasks.subscribe(afterReset)
+    expect(afterReset).not.toHaveBeenCalled()
+    expect(electronMock.on).toHaveBeenCalledTimes(2)
+    expect(electronMock.send).toHaveBeenLastCalledWith(V1_IPC_CHANNELS.tasks.subscribe, {
+      subscriptionId: 'preload-tasks-2',
+    })
+    unsubscribeAfterReset()
   })
 })
