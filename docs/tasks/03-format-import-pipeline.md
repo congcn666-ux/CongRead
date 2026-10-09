@@ -4,6 +4,7 @@
 - 目标版本：0.2.0
 - 依赖模块：00、01、02
 - 改动边界：`src/main/formats`、`src/main/services/import`、导入 IPC 与对应测试
+- `IMPORT-CORE-02` 兼容接入还允许修改现有 `src/main/services/book-import-service.ts`：保留公开方法、MVP 错误码与解码导出，只将 TXT 格式语义移入适配器；不改动单文件选择和 Renderer UI。新书同时保留 `source.bin` 与标准化 `content.txt`，旧书仍可只有正文副本。
 
 ## 最小任务清单
 
