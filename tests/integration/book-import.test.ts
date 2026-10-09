@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import iconv from 'iconv-lite'
@@ -33,6 +33,8 @@ describe('书籍导入集成', () => {
     expect(book.sourceEncoding).toBe('gb18030')
     expect((await service.read(book.id)).text).toBe('山川\n\n湖海')
     expect(await readFile(path.join(userDataPath, 'books', book.id, 'content.txt'), 'utf8')).toBe('山川\n\n湖海')
+    expect(await readFile(path.join(userDataPath, 'books', book.id, 'source.bin')))
+      .toEqual(iconv.encode('山川\r\n\r\n湖海', 'gb18030'))
     expect((await new LibraryRepository(userDataPath).list())[0].id).toBe(book.id)
   })
 
@@ -43,6 +45,36 @@ describe('书籍导入集成', () => {
     await writeFile(anotherPath, '相同内容', 'utf8')
     await expect(service.import(anotherPath)).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
     expect(await library.list()).toHaveLength(1)
+    expect(await readdir(path.join(userDataPath, 'books'))).toHaveLength(1)
+  })
+
+  it('不同编码、BOM 和换行仍沿用标准化正文摘要去重，并保持原文件', async () => {
+    const bytes = Buffer.from('\uFEFF相同\r\n内容')
+    await writeFile(sourcePath, bytes)
+    const book = await service.import(sourcePath)
+    const duplicate = path.join(root, '另一编码.txt'), duplicateBytes = iconv.encode('相同\n内容', 'gb18030')
+    await writeFile(duplicate, duplicateBytes)
+    await expect(service.import(duplicate)).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
+    expect(await readdir(path.join(userDataPath, 'books'))).toEqual([book.id])
+    expect(await readFile(sourcePath)).toEqual(bytes); expect(await readFile(duplicate)).toEqual(duplicateBytes)
+  })
+
+  it('原文件移走后新书仍从内部副本读取，旧书缺少 source.bin 也可续读', async () => {
+    await writeFile(sourcePath, '不依赖原文件')
+    const book = await service.import(sourcePath)
+    await rm(sourcePath)
+    expect((await service.read(book.id)).text).toBe('不依赖原文件')
+    await rm(path.join(userDataPath, 'books', book.id, 'source.bin'))
+    expect((await service.read(book.id)).text).toBe('不依赖原文件')
+  })
+
+  it('导入失败沿用 MVP 错误码且不残留临时书籍', async () => {
+    await expect(service.import(path.join(root, 'missing.txt'))).rejects.toMatchObject({ code: 'FILE_NOT_FOUND' })
+    const unsupported = path.join(root, 'book.epub'); await writeFile(unsupported, '文字')
+    await expect(service.import(unsupported)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
+    await writeFile(sourcePath, Buffer.from([0, 1, 2]))
+    await expect(service.import(sourcePath)).rejects.toMatchObject({ code: 'DECODE_FAILED' })
+    expect(await readdir(path.join(userDataPath, 'books'))).toEqual([])
   })
 
   it('删除书架项和应用副本，但保留用户原文件', async () => {

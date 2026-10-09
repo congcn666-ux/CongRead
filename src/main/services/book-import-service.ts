@@ -1,48 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import iconv from 'iconv-lite'
-import type { Book, BookContent, SourceEncoding } from '../../shared/models'
+import type { Book, BookContent } from '../../shared/models'
 import { MAX_BOOK_BYTES } from '../../shared/models'
-import { isProbablyReadableText, normalizeNewlines, titleFromFileName } from '../../shared/text'
+import { BookFormatAdapterRegistry, MAX_IMPORT_HEADER_BYTES, TxtFormatAdapter } from '../formats'
 import { AppError } from './errors'
+import { ImportError } from './import/errors'
+import { toLegacyImportError } from './import/legacy-errors'
 import type { BookImportRepositoryContract } from './repository-contracts'
 
-export interface DecodedText {
-  text: string
-  encoding: SourceEncoding
-}
-
-export function decodeText(buffer: Buffer): DecodedText {
-  let utf8Text: string | null = null
-  try {
-    utf8Text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-  } catch {
-    // Continue with GB18030 detection.
-  }
-
-  if (utf8Text !== null) {
-    const withoutBom = utf8Text.replace(/^\uFEFF/, '')
-    if (!isProbablyReadableText(withoutBom)) throw new AppError('DECODE_FAILED', '文件看起来不是可阅读的纯文本。')
-    return { text: normalizeNewlines(withoutBom), encoding: 'utf-8' }
-  }
-
-  const gbText = iconv.decode(buffer, 'gb18030')
-  const roundTrip = iconv.encode(gbText, 'gb18030')
-  if (!roundTrip.equals(buffer) || gbText.includes('\uFFFD') || !isProbablyReadableText(gbText)) {
-    throw new AppError('DECODE_FAILED', '无法识别文本编码，请使用 UTF-8 或 GB18030 文件。')
-  }
-  return { text: normalizeNewlines(gbText), encoding: 'gb18030' }
-}
+export { decodeText, type DecodedText } from '../formats/txt/decode'
 
 export class BookImportService {
   private readonly booksRoot: string
+  private readonly adapters: BookFormatAdapterRegistry
 
   constructor(
     private readonly userDataPath: string,
     private readonly library: BookImportRepositoryContract,
   ) {
     this.booksRoot = path.join(userDataPath, 'books')
+    this.adapters = new BookFormatAdapterRegistry([new TxtFormatAdapter({ read: (id) => this.read(id) })])
   }
 
   async import(filePath: string): Promise<Book> {
@@ -66,49 +44,48 @@ export class BookImportService {
       throw new AppError('FILE_TOO_LARGE', '文件超过 20 MB，暂时无法导入。')
     }
 
-    let source: Buffer
-    try {
-      source = await readFile(filePath)
-    } catch (error) {
-      throw new AppError('FILE_NOT_READABLE', '无法读取所选文件，请检查访问权限。', { cause: error })
-    }
-
-    const decoded = decodeText(source)
-    if (!decoded.text.trim()) throw new AppError('EMPTY_FILE', '文件中没有可阅读的内容。')
-
-    const contentHash = createHash('sha256').update(decoded.text, 'utf8').digest('hex')
-    if (await this.library.findByHash(contentHash)) {
-      throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
-    }
-
     const id = randomUUID()
-    const now = new Date().toISOString()
-    const book: Book = {
-      id,
-      title: titleFromFileName(path.basename(filePath)),
-      originalFileName: path.basename(filePath),
-      originalPath: path.resolve(filePath),
-      sourceEncoding: decoded.encoding,
-      contentHash,
-      contentLength: decoded.text.length,
-      importedAt: now,
-      lastReadAt: null,
-      progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
-    }
-
     const bookDirectory = path.join(this.booksRoot, id)
     const temporaryDirectory = `${bookDirectory}.tmp`
+    let temporaryCreated = false, bookRenamed = false
     try {
+      const header = Buffer.alloc(Math.min(fileStats.size, MAX_IMPORT_HEADER_BYTES))
+      const handle = await open(filePath, 'r').catch((error: unknown) => {
+        throw new ImportError('FILE_NOT_READABLE', { cause: error })
+      })
+      let headerLength: number
+      try { headerLength = (await handle.read(header, 0, header.length, 0)).bytesRead } catch (error) {
+        throw new ImportError('FILE_NOT_READABLE', { cause: error })
+      } finally { await handle.close() }
+      const source = { filePath: path.resolve(filePath), fileName: path.basename(filePath),
+        byteLength: fileStats.size, header: header.subarray(0, headerLength) }
+      const adapter = this.adapters.get('txt')
+      if (!(await adapter.probe(source)).matched) throw new ImportError('UNSUPPORTED_FORMAT')
       await mkdir(this.booksRoot, { recursive: true })
       await mkdir(temporaryDirectory, { recursive: false })
-      await writeFile(path.join(temporaryDirectory, 'content.txt'), decoded.text, 'utf8')
+      temporaryCreated = true
+      const parsed = await adapter.import(source, { temporaryDirectory,
+        signal: new AbortController().signal, reportProgress: () => undefined })
+      const text = await readFile(path.join(temporaryDirectory, 'content.txt'), 'utf8')
+      if (parsed.format !== 'txt' || parsed.contentLength !== text.length ||
+        (parsed.sourceEncoding !== 'utf-8' && parsed.sourceEncoding !== 'gb18030')) throw new ImportError('INVALID_CONTENT')
+      const contentHash = createHash('sha256').update(text, 'utf8').digest('hex')
+      if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
+      const book: Book = {
+        id, title: parsed.title, originalFileName: path.basename(filePath), originalPath: path.resolve(filePath),
+        sourceEncoding: parsed.sourceEncoding, contentHash, contentLength: parsed.contentLength,
+        importedAt: new Date().toISOString(), lastReadAt: null,
+        progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+      }
       await rename(temporaryDirectory, bookDirectory)
+      bookRenamed = true
       await this.library.add(book)
       return book
     } catch (error) {
-      await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => undefined)
-      await rm(bookDirectory, { recursive: true, force: true }).catch(() => undefined)
+      if (temporaryCreated && !bookRenamed) await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => undefined)
+      if (bookRenamed) await rm(bookDirectory, { recursive: true, force: true }).catch(() => undefined)
       if (error instanceof AppError) throw error
+      if (error instanceof ImportError) throw toLegacyImportError(error)
       throw new AppError('STORAGE_FAILED', '无法保存书籍，请检查磁盘空间后重试。', { cause: error })
     }
   }

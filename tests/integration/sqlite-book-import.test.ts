@@ -35,6 +35,7 @@ describe('BookImportService 与 SQLite Repository 组合', () => {
     expect((await context.library.get(book.id)).contentHash).toBe(book.contentHash)
     expect((await context.books.get(book.id)).progress?.locator).toEqual({ schemaVersion: 1, format: 'txt', offset: 0 })
     expect(await readFile(path.join(userDataPath, 'books', book.id, 'content.txt'), 'utf8')).toBe('山川\n\n湖海')
+    expect(await readFile(path.join(userDataPath, 'books', book.id, 'source.bin'), 'utf8')).toBe('山川\n\n湖海')
 
     const duplicatePath = path.join(root, '不同名称.txt')
     await writeFile(duplicatePath, '山川\n\n湖海', 'utf8')
