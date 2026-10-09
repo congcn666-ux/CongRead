@@ -4,13 +4,15 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
-import type { TaskSnapshot } from '../../src/shared/domain'
+import { MAX_SERIALIZED_TASK_SNAPSHOT_BYTES, serializeTaskSnapshot, type TaskSnapshot } from '../../src/shared/domain'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
+import { isTaskSnapshotsEvent, MAX_TASK_SNAPSHOTS_EVENT_BYTES } from '../../src/shared/validation'
 import { registerTaskIpc } from '../../src/main/ipc/register-task-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import {
   TaskCoordinator,
   TaskCoordinatorShuttingDownError,
+  MAX_RETAINED_TASK_SNAPSHOTS,
   type TaskExecutionContext,
 } from '../../src/main/services/tasks/coordinator'
 import { installTaskShutdownLifecycle } from '../../src/main/services/tasks/shutdown-lifecycle'
@@ -156,6 +158,61 @@ afterEach(() => {
 })
 
 describe('后台任务跨 Main、IPC、Preload 与退出生命周期集成', () => {
+  it('最坏合法字段填满近期窗口时仍满足 IPC 预算且可继续推送终态', async () => {
+    const coordinator = new TaskCoordinator({ capacity: MAX_RETAINED_TASK_SNAPSHOTS,
+      now: () => '+275760-09-13T00:00:00.000Z' })
+    attachIpc(coordinator)
+    const target = windowSurface(1), api = await preloadApi(), gate = deferred()
+    let latest: readonly TaskSnapshot[] = []
+    cleanup.push(api.tasks.subscribe((snapshots) => { latest = snapshots }))
+    const message = '\ud800'.repeat(500)
+    for (let index = 0; index < MAX_RETAINED_TASK_SNAPSHOTS; index += 1) {
+      const id = String(index).padStart(3, '0') + 'x'.repeat(125)
+      coordinator.enqueue({ id, type: 'thumbnail', totalUnits: Number.MAX_SAFE_INTEGER, execute: async (context) => {
+        context.reportProgress({ completedUnits: Number.MAX_SAFE_INTEGER, message })
+        await gate.promise
+      } })
+    }
+    await flush(); await vi.advanceTimersByTimeAsync(100)
+    expect(latest).toHaveLength(MAX_RETAINED_TASK_SNAPSHOTS)
+    expect(latest.every((snapshot) => snapshot.message === message && snapshot.state === 'running')).toBe(true)
+    expect(latest.every((snapshot) => new TextEncoder().encode(serializeTaskSnapshot(snapshot)).byteLength <=
+      MAX_SERIALIZED_TASK_SNAPSHOT_BYTES)).toBe(true)
+    const worstEnvelope = { schemaVersion: 1, subscriptionId: 's'.repeat(128), snapshots: latest }
+    expect(isTaskSnapshotsEvent(worstEnvelope)).toBe(true)
+    expect(new TextEncoder().encode(JSON.stringify(worstEnvelope)).byteLength).toBeLessThan(MAX_TASK_SNAPSHOTS_EVENT_BYTES)
+    target.frame.send.mockClear()
+    gate.resolve(); await flush()
+    expect(latest.every((snapshot) => snapshot.state === 'succeeded')).toBe(true)
+    expect(latest).toEqual(coordinator.list())
+    expect(target.frame.send).toHaveBeenCalled()
+    expect(target.contents.listenerCount('destroyed')).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('连续超过 1000 个任务后 IPC 订阅仍推送当前快照并保留近期结果', async () => {
+    const coordinator = new TaskCoordinator({ now: clock() })
+    attachIpc(coordinator)
+    const target = windowSurface(1), api = await preloadApi()
+    let latest: readonly TaskSnapshot[] = [], delivered = 0
+    cleanup.push(api.tasks.subscribe((snapshots) => { latest = snapshots; delivered += 1 }))
+    const total = 1005
+    for (let index = 0; index < total; index += 1) {
+      coordinator.enqueue({ id: `sequential-${index}`, type: 'index', totalUnits: 1, execute: () => undefined })
+      await flush()
+      expect(latest.at(-1)).toMatchObject({ id: `sequential-${index}`, state: 'succeeded' })
+      expect(latest.length).toBeLessThanOrEqual(MAX_RETAINED_TASK_SNAPSHOTS)
+      target.frame.send.mockClear()
+    }
+    expect(delivered).toBe(1 + total * 3)
+    expect(latest).toEqual(coordinator.list())
+    expect(latest[0]?.id).toBe(`sequential-${total - MAX_RETAINED_TASK_SNAPSHOTS}`)
+    expect(coordinator.get('sequential-0')).toBeNull()
+    expect(target.contents.listenerCount('destroyed')).toBe(1)
+    expect(listenerCount(electronMock.rendererListeners)).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  }, 30_000)
+
   it('真实队列遵守并发与 FIFO，单项失败继续调度，Renderer 收到安全完整终态', async () => {
     const coordinator = new TaskCoordinator({ capacity: 2, now: clock() })
     attachIpc(coordinator); windowSurface(1)

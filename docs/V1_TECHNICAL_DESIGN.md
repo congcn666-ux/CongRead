@@ -314,6 +314,8 @@ interface TaskSnapshot {
 
 任务设并发上限并通过订阅式 IPC 推送摘要。退出时停止接收新任务，等待关键提交结束，安全取消可重建任务。
 
+任务协调器只保留至多 63 条近期快照。该窗口根据 256 KiB 事件上限、1 KiB envelope 预留和每条 4 KiB 快照预算推导；满额入队时按完成时间回收最早终态，排队、执行和取消中的任务始终保留。全窗口均活跃时以 `RESOURCE_EXHAUSTED` 拒绝新任务且不改变已有队列。被回收任务不再可查询，后续业务结果由相应 Repository 保存，不将任务窗口作为持久化历史。
+
 ## 14. IPC 与安全
 
 IPC 按领域提供明确方法，如 library.importFiles、library.search、reader.updateProgress、annotations.create、backup.restore、updates.check。请求和响应共享类型并运行时校验，列表必须分页，文本片段和图片设大小上限。

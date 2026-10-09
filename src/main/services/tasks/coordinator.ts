@@ -1,5 +1,12 @@
-import { copyTaskSnapshot, isTaskId, isTaskType, type TaskSnapshot, type TaskType } from '../../../shared/domain'
+import { copyTaskSnapshot, isTaskId, isTaskType, MAX_SERIALIZED_TASK_SNAPSHOT_BYTES,
+  type TaskSnapshot, type TaskType } from '../../../shared/domain'
+import { MAX_TASK_SNAPSHOTS_EVENT_BYTES } from '../../../shared/validation'
 import { createTaskSnapshot, TaskStateTransitionError, transitionTask } from './state-machine'
+
+// Reserve the subscription envelope and an array delimiter for every maximum-sized snapshot.
+export const MAX_RETAINED_TASK_SNAPSHOTS = Math.floor(
+  (MAX_TASK_SNAPSHOTS_EVENT_BYTES - 1024) / (MAX_SERIALIZED_TASK_SNAPSHOT_BYTES + 1),
+)
 
 export interface TaskProgressUpdate {
   readonly completedUnits: number
@@ -53,6 +60,11 @@ export class DuplicateTaskIdError extends Error {
 export class TaskCoordinatorShuttingDownError extends Error {
   readonly code = 'SHUTTING_DOWN' as const
   constructor() { super('Task coordinator is shutting down'); this.name = 'TaskCoordinatorShuttingDownError' }
+}
+
+export class TaskCoordinatorCapacityError extends Error {
+  readonly code = 'RESOURCE_EXHAUSTED' as const
+  constructor() { super('Task coordinator capacity exhausted'); this.name = 'TaskCoordinatorCapacityError' }
 }
 
 interface TaskEntry {
@@ -130,6 +142,7 @@ export class TaskCoordinator {
     } catch {
       throw new TaskCoordinatorInputError()
     }
+    this.#makeRoom()
     this.#entries.set(id, { snapshot, execute: execute as TaskSubmission['execute'] })
     this.#queue.push(id)
     this.#notify()
@@ -153,6 +166,7 @@ export class TaskCoordinator {
     if (!entry) return false
     if (entry.snapshot.state === 'queued') {
       entry.snapshot = transitionTask(entry.snapshot, { type: 'request-cancel', at: this.#time() })
+      this.#removeQueuedId(id)
       this.#notify()
       return true
     }
@@ -244,6 +258,24 @@ export class TaskCoordinator {
     if (this.#lastTimestamp !== null && Date.parse(value) < Date.parse(this.#lastTimestamp)) return this.#lastTimestamp
     this.#lastTimestamp = value
     return value
+  }
+
+  #removeQueuedId(id: string): void {
+    const index = this.#queue.indexOf(id)
+    if (index !== -1) this.#queue.splice(index, 1)
+  }
+
+  #makeRoom(): void {
+    if (this.#entries.size < MAX_RETAINED_TASK_SNAPSHOTS) return
+    let oldestId: string | null = null, oldestFinishedAt = Infinity
+    for (const { snapshot } of this.#entries.values()) {
+      if (snapshot.finishedAt === null) continue
+      const finishedAt = Date.parse(snapshot.finishedAt)
+      if (finishedAt < oldestFinishedAt) { oldestId = snapshot.id; oldestFinishedAt = finishedAt }
+    }
+    if (oldestId === null) throw new TaskCoordinatorCapacityError()
+    this.#removeQueuedId(oldestId)
+    this.#entries.delete(oldestId)
   }
 
   #scheduleDispatch(): void {
