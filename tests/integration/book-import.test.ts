@@ -74,7 +74,7 @@ describe('书籍导入集成', () => {
     await expect(service.import(unsupported)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
     await writeFile(sourcePath, Buffer.from([0, 1, 2]))
     await expect(service.import(sourcePath)).rejects.toMatchObject({ code: 'DECODE_FAILED' })
-    expect(await readdir(path.join(userDataPath, 'books'))).toEqual([])
+    await expect(readdir(path.join(userDataPath, 'books'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('删除书架项和应用副本，但保留用户原文件', async () => {

@@ -10,6 +10,7 @@ import type { BookFormatAdapter, Chapter, ImportedBook, ImportContext, ImportSou
   SearchDocument } from '../contracts'
 import { MAX_IMPORT_HEADER_BYTES } from '../contracts'
 import { decodeText } from './decode'
+import { assertTxtHeader } from './probe'
 
 export interface TxtBookAccess {
   readonly read: (bookId: string) => Promise<BookContent>
@@ -62,8 +63,9 @@ export class TxtFormatAdapter implements BookFormatAdapter<'txt'> {
 
   async probe(source: ImportSource): Promise<ProbeResult<'txt'>> {
     validateSource(source)
-    return path.extname(source.fileName).toLowerCase() === '.txt'
-      ? { matched: true, format: 'txt' } : { matched: false }
+    if (path.extname(source.fileName).toLowerCase() !== '.txt') return { matched: false }
+    assertTxtHeader(source.header, source.byteLength)
+    return { matched: true, format: 'txt' }
   }
 
   async import(source: ImportSource, context: ImportContext): Promise<ImportedBook<'txt'>> {
@@ -74,6 +76,8 @@ export class TxtFormatAdapter implements BookFormatAdapter<'txt'> {
     context.reportProgress(0, source.byteLength)
     const bytes = await readSource(source, context)
     checkAbort(context.signal)
+    // Direct Main callers must not be able to bypass the same content check by skipping probe().
+    assertTxtHeader(bytes.subarray(0, MAX_IMPORT_HEADER_BYTES), bytes.byteLength)
     let decoded: ReturnType<typeof decodeText>
     try { decoded = decodeText(bytes) } catch (error) {
       throw new ImportError('DECODE_FAILED', { cause: error })
