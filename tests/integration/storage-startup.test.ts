@@ -168,7 +168,7 @@ describe('DB-09 生产启动协调与稳定标记', () => {
     const prepared = await prepareApplicationStorage(root, options())
     expect(prepared.backend).toBe('sqlite')
     await expect(prepared.markStable()).rejects.toBeInstanceOf(Error)
-    expect(await readFile(stable)).toEqual(oversized)
+    expect((await readFile(stable)).equals(oversized)).toBe(true)
     prepared.close()
   })
 

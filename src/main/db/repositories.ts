@@ -16,6 +16,7 @@ import type {
   SettingsRepositoryContract,
 } from '../services/repository-contracts'
 import { AppError } from '../services/errors'
+import { matchesPendingImport } from '../services/import/ownership'
 import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
@@ -428,6 +429,20 @@ export class SqliteBookRepository {
     if (stored === null) throw new StorageError('FAILED')
     return stored
   }
+
+  async discardImport(book: Book): Promise<boolean> {
+    return this.connection.transaction((database) => {
+      const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(book.id)
+      if (row === undefined) return true
+      const stored = parseBookRow(row)
+      if (stored.book.format !== 'txt' || stored.book.deletedAt !== null || stored.book.author !== null ||
+        stored.book.description !== null || stored.book.coverAssetId !== null || stored.book.status !== bookStatus(book) ||
+        stored.importedTitle !== book.title || stored.importedAuthor !== null || stored.importedDescription !== null ||
+        !matchesPendingImport(toLegacyBook(stored), book)) return false
+      database.prepare('DELETE FROM books WHERE id = ?').run(book.id)
+      return true
+    })
+  }
 }
 
 export class SqliteLibraryRepository implements LibraryRepositoryContract {
@@ -441,6 +456,7 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
   }
   async add(book: Book): Promise<Book> { return toLegacyBook(await this.books.create(legacyCreateInput(book))) }
   async remove(bookId: string): Promise<Book> { return toLegacyBook(await this.books.permanentlyDelete(bookId)) }
+  async discardImport(book: Book): Promise<boolean> { return this.books.discardImport(book) }
   async restore(book: Book): Promise<void> {
     await this.books.restoreIfMissing(legacyCreateInput(book))
   }

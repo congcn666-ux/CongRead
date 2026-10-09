@@ -24,7 +24,7 @@ const EXTENSIONS: Readonly<Record<string, BookFormat | undefined>> = Object.free
 const MAX_PATH_LENGTH = 32767
 const MAX_PATH_DEPTH = 128
 
-function absolutePath(value: string): string {
+export function normalizeImportPath(value: string): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_PATH_LENGTH ||
     value.includes('\0') || !path.isAbsolute(value)) throw new ImportError('INVALID_REQUEST')
   const resolved = path.resolve(value), root = path.parse(resolved).root
@@ -67,7 +67,7 @@ function sourceError(error: unknown): ImportError {
   return new ImportError('FILE_NOT_READABLE')
 }
 
-async function inspectPath(candidate: string, kind: 'file' | 'directory'): Promise<{ stats: Stats; canonical: string }> {
+export async function inspectImportPath(candidate: string, kind: 'file' | 'directory'): Promise<{ stats: Stats; canonical: string }> {
   const root = path.parse(candidate).root
   const parts = candidate.slice(root.length).split(path.sep).filter(Boolean)
   let current = root, stats = await lstat(root)
@@ -88,17 +88,17 @@ async function inspectPath(candidate: string, kind: 'file' | 'directory'): Promi
 export async function openImportSource(filePath: string, options: ImportSourceOptions = {}): Promise<OpenedImportSource> {
   let handle: FileHandle | undefined
   try {
-    const resolved = absolutePath(filePath)
+    const resolved = normalizeImportPath(filePath)
     const formats = options.formats ?? ['txt']
     if (!Array.isArray(formats) || formats.length === 0 || !formats.every(isBookFormat)) throw new ImportError('INVALID_REQUEST')
     const format = EXTENSIONS[path.extname(resolved).toLowerCase()]
     if (!format || !formats.includes(format)) throw new ImportError('UNSUPPORTED_FORMAT')
-    const allowedRoot = options.allowedRoot === undefined ? undefined : absolutePath(options.allowedRoot)
+    const allowedRoot = options.allowedRoot === undefined ? undefined : normalizeImportPath(options.allowedRoot)
     if (allowedRoot !== undefined) {
       if (!inside(allowedRoot, resolved)) throw new ImportError('PATH_NOT_ALLOWED')
-      await inspectPath(allowedRoot, 'directory')
+      await inspectImportPath(allowedRoot, 'directory')
     }
-    const { stats: before, canonical } = await inspectPath(resolved, 'file')
+    const { stats: before, canonical } = await inspectImportPath(resolved, 'file')
     fileSize(before)
     const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
     handle = await open(canonical, flags)
@@ -108,8 +108,8 @@ export async function openImportSource(filePath: string, options: ImportSourceOp
     const assertUnchanged = async (): Promise<void> => {
       if (closed) throw new ImportError('FILE_NOT_READABLE')
       try {
-        if (allowedRoot !== undefined) await inspectPath(allowedRoot, 'directory')
-        const { stats: current } = await inspectPath(resolved, 'file'), actual = await ownedHandle.stat()
+        if (allowedRoot !== undefined) await inspectImportPath(allowedRoot, 'directory')
+        const { stats: current } = await inspectImportPath(resolved, 'file'), actual = await ownedHandle.stat()
         if (!actual.isFile() || !sameIdentity(opened, current) || !sameIdentity(opened, actual)) {
           throw new ImportError('PATH_NOT_ALLOWED')
         }

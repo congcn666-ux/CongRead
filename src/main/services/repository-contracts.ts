@@ -5,6 +5,8 @@ export interface LibraryRepositoryContract {
   get(bookId: string): Promise<Book>
   findByHash(contentHash: string): Promise<Book | null>
   add(book: Book): Promise<Book>
+  /** Atomically discard only this untouched import; true also means the record is already absent. */
+  discardImport(book: Book): Promise<boolean>
   remove(bookId: string): Promise<Book>
   restore(book: Book): Promise<void>
   updateProgress(bookId: string, anchorOffset: number): Promise<Book>
@@ -12,7 +14,7 @@ export interface LibraryRepositoryContract {
 
 export type BookImportRepositoryContract = Pick<
   LibraryRepositoryContract,
-  'get' | 'findByHash' | 'add' | 'remove'
+  'get' | 'findByHash' | 'add' | 'remove' | 'discardImport'
 >
 
 export interface SettingsRepositoryContract {

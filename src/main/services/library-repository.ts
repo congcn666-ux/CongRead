@@ -9,6 +9,7 @@ import {
 import { AppError } from './errors'
 import { readJsonFile, writeJsonAtomically } from './atomic-json'
 import type { LibraryRepositoryContract } from './repository-contracts'
+import { matchesPendingImport } from './import/ownership'
 
 export class LibraryRepository implements LibraryRepositoryContract {
   private readonly filePath: string
@@ -74,6 +75,17 @@ export class LibraryRepository implements LibraryRepositoryContract {
       const [book] = library.books.splice(index, 1)
       await this.save(library)
       return book
+    })
+  }
+
+  discardImport(book: Book): Promise<boolean> {
+    return this.enqueue(async () => {
+      const library = await this.load(), index = library.books.findIndex((candidate) => candidate.id === book.id)
+      if (index < 0) return true
+      if (!matchesPendingImport(library.books[index]!, book)) return false
+      library.books.splice(index, 1)
+      await this.save(library)
+      return true
     })
   }
 

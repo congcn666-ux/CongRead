@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm } from 'node:fs/promises'
+import { readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book, BookContent } from '../../shared/models'
 import { BookFormatAdapterRegistry, TxtFormatAdapter } from '../formats'
@@ -8,6 +8,7 @@ import { ImportError } from './import/errors'
 import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
+import { ImportWorkspace } from './import/workspace'
 import type { BookImportRepositoryContract } from './repository-contracts'
 
 export { decodeText, type DecodedText } from '../formats/txt/decode'
@@ -26,9 +27,7 @@ export class BookImportService {
 
   async import(filePath: string, options: Pick<ImportSourceOptions, 'allowedRoot'> = {}): Promise<Book> {
     const id = randomUUID()
-    const bookDirectory = path.join(this.booksRoot, id)
-    const temporaryDirectory = `${bookDirectory}.tmp`
-    let temporaryCreated = false, bookRenamed = false
+    let workspace: ImportWorkspace | undefined, pendingBook: Book | undefined, recordAttempted = false
     let source: OpenedImportSource | undefined
     try {
       source = await openImportSource(filePath, { ...options, formats: this.adapters.listFormats() })
@@ -38,11 +37,11 @@ export class BookImportService {
       const digest = await digestTxtSource(source, signal)
       const contentHash = digest.contentHash
       if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
-      await mkdir(this.booksRoot, { recursive: true })
-      await mkdir(temporaryDirectory, { recursive: false })
-      temporaryCreated = true
+      workspace = await ImportWorkspace.create(this.userDataPath, id)
+      const temporaryDirectory = workspace.temporaryDirectory
       const parsed = await adapter.import(source, { temporaryDirectory,
         signal, reportProgress: () => undefined })
+      await workspace.validateAssets(parsed.assets)
       const produced = await digestCanonicalFile(path.join(temporaryDirectory, 'content.txt'), signal)
       if (parsed.format !== 'txt' || parsed.contentLength !== digest.contentLength ||
         parsed.sourceEncoding !== digest.sourceEncoding || produced.contentHash !== contentHash ||
@@ -54,13 +53,18 @@ export class BookImportService {
         progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
       }
       await source.assertUnchanged()
-      await rename(temporaryDirectory, bookDirectory)
-      bookRenamed = true
+      await workspace.validateAssets(parsed.assets)
+      await workspace.writeIntent(book)
+      pendingBook = book
+      recordAttempted = true
       await this.library.add(book)
+      await workspace.publish()
+      await workspace.complete()
       return book
     } catch (error) {
-      if (temporaryCreated && !bookRenamed) await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => undefined)
-      if (bookRenamed) await rm(bookDirectory, { recursive: true, force: true }).catch(() => undefined)
+      let canClean = !recordAttempted
+      if (recordAttempted && pendingBook) canClean = await this.library.discardImport(pendingBook).catch(() => false)
+      if (canClean) await workspace?.cleanup().catch(() => undefined)
       if (error instanceof AppError) throw error
       if (error instanceof ImportError) throw toLegacyImportError(error)
       throw new AppError('STORAGE_FAILED', '无法保存书籍，请检查磁盘空间后重试。', { cause: error })

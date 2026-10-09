@@ -54,7 +54,7 @@ describe('TXT 格式适配器的真实文件集成', () => {
       [Buffer.from(' \r\n\t'), 'EMPTY_FILE']] as const) {
       const input = await source(bytes)
       await expect(adapter.import(input, context())).rejects.toMatchObject({ code })
-      expect(await readdir(work)).toEqual([]); expect(await readFile(sourcePath)).toEqual(bytes)
+      expect(await readdir(work)).toEqual([]); expect((await readFile(sourcePath)).equals(bytes)).toBe(true)
     }
     const input = await source(Buffer.from('文字'), '样书.pdf')
     await expect(adapter.probe(input)).resolves.toEqual({ matched: false })
@@ -88,7 +88,7 @@ describe('TXT 格式适配器的真实文件集成', () => {
       try { await adapter.import(input, current) } catch (error) { caught = error }
       expect(caught).toBeInstanceOf(ImportError); expect(caught).toMatchObject({ code: 'CANCELLED' })
       expect(JSON.stringify(toImportFailure(caught))).not.toMatch(/private|secret-body/u)
-      expect(await readdir(work)).toEqual([]); expect(await readFile(sourcePath)).toEqual(bytes)
+      expect(await readdir(work)).toEqual([]); expect((await readFile(sourcePath)).equals(bytes)).toBe(true)
     }
   })
 
