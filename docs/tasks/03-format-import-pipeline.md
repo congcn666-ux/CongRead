@@ -5,6 +5,7 @@
 - 依赖模块：00、01、02
 - 改动边界：`src/main/formats`、`src/main/services/import`、导入 IPC 与对应测试
 - `IMPORT-CORE-02` 兼容接入还允许修改现有 `src/main/services/book-import-service.ts`：保留公开方法、MVP 错误码与解码导出，只将 TXT 格式语义移入适配器；不改动单文件选择和 Renderer UI。新书同时保留 `source.bin` 与标准化 `content.txt`，旧书仍可只有正文副本。
+- `IMPORT-CORE-03` 安全接入同样允许修改该服务及 Main 专属 `ImportSource` 契约：引入可选导入根范围和已校验句柄的分块读取能力，保留既有调用方式。采用保守策略拒绝路径任一组件中的链接（含 junction）、循环及别名越界；只允许实际注册格式，解析前后复核源文件身份，提交前再复核。不新增 Renderer 文件权限，也不将文件句柄送过 IPC。
 
 ## 最小任务清单
 
