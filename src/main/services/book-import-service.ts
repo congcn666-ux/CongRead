@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book, BookContent } from '../../shared/models'
 import { BookFormatAdapterRegistry, TxtFormatAdapter } from '../formats'
 import { AppError } from './errors'
 import { ImportError } from './import/errors'
+import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
 import type { BookImportRepositoryContract } from './repository-contracts'
@@ -33,16 +34,19 @@ export class BookImportService {
       source = await openImportSource(filePath, { ...options, formats: this.adapters.listFormats() })
       const adapter = this.adapters.get('txt')
       if (!(await adapter.probe(source)).matched) throw new ImportError('UNSUPPORTED_FORMAT')
+      const signal = new AbortController().signal
+      const digest = await digestTxtSource(source, signal)
+      const contentHash = digest.contentHash
+      if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
       await mkdir(this.booksRoot, { recursive: true })
       await mkdir(temporaryDirectory, { recursive: false })
       temporaryCreated = true
       const parsed = await adapter.import(source, { temporaryDirectory,
-        signal: new AbortController().signal, reportProgress: () => undefined })
-      const text = await readFile(path.join(temporaryDirectory, 'content.txt'), 'utf8')
-      if (parsed.format !== 'txt' || parsed.contentLength !== text.length ||
-        (parsed.sourceEncoding !== 'utf-8' && parsed.sourceEncoding !== 'gb18030')) throw new ImportError('INVALID_CONTENT')
-      const contentHash = createHash('sha256').update(text, 'utf8').digest('hex')
-      if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
+        signal, reportProgress: () => undefined })
+      const produced = await digestCanonicalFile(path.join(temporaryDirectory, 'content.txt'), signal)
+      if (parsed.format !== 'txt' || parsed.contentLength !== digest.contentLength ||
+        parsed.sourceEncoding !== digest.sourceEncoding || produced.contentHash !== contentHash ||
+        produced.contentLength !== digest.contentLength) throw new ImportError('INVALID_CONTENT')
       const book: Book = {
         id, title: parsed.title, originalFileName: source.fileName, originalPath: source.filePath,
         sourceEncoding: parsed.sourceEncoding, contentHash, contentLength: parsed.contentLength,

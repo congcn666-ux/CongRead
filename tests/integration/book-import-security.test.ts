@@ -27,7 +27,9 @@ describe('现有导入入口接入统一路径安全能力', () => {
   it('正常范围内导入使用已打开句柄，适配器不再按路径重开流', async () => {
     const service = new BookImportService(userData, library)
     const book = await service.import(filePath, { allowedRoot: scope })
-    expect(fs.createReadStream).not.toHaveBeenCalled()
+    expect(fs.createReadStream).toHaveBeenCalledTimes(1)
+    expect(fs.createReadStream).toHaveBeenCalledWith(path.join(userData, 'books', `${book.id}.tmp`, 'content.txt'),
+      expect.objectContaining({ highWaterMark: 64 * 1024 }))
     expect(book.originalPath).toBe(await realpath(filePath))
     expect((await service.read(book.id)).text).toBe('只读原始正文')
     expect(await readFile(path.join(userData, 'books', book.id, 'source.bin'), 'utf8')).toBe('只读原始正文')

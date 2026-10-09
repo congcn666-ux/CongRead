@@ -36,7 +36,7 @@ describe('导入入口实际使用文件头', () => {
       await writeFile(filePath, bytes)
       await expect(service.import(filePath)).rejects.toMatchObject({ code: 'DECODE_FAILED' })
       expect(await library.list()).toEqual([])
-      expect(await readdir(path.join(userData, 'books'))).toEqual([])
+      await expect(readdir(path.join(userData, 'books'))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(filePath)).toEqual(bytes)
     }
   })

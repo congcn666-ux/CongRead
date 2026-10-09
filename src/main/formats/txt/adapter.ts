@@ -1,23 +1,20 @@
-import { createReadStream } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { open, type FileHandle } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { BookContent } from '../../../shared/models'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
 import { createTxtLocator, isTxtLocatorWithinBounds, LocatorValidationError, type TxtLocator } from '../../../shared/locator'
 import { titleFromFileName } from '../../../shared/text'
 import { ImportError } from '../../services/import/errors'
+import { digestTxtSource } from '../../services/import/digest'
 import type { BookFormatAdapter, Chapter, ImportedBook, ImportContext, ImportSource, ProbeResult,
   SearchDocument } from '../contracts'
 import { MAX_IMPORT_HEADER_BYTES } from '../contracts'
-import { decodeText } from './decode'
 import { assertTxtHeader } from './probe'
+import { checkTxtAbort as checkAbort, readCanonicalTxt } from './stream'
 
 export interface TxtBookAccess {
   readonly read: (bookId: string) => Promise<BookContent>
-}
-
-function checkAbort(signal: AbortSignal): void {
-  if (signal.aborted) throw new ImportError('CANCELLED')
 }
 
 function validateSource(source: ImportSource): void {
@@ -32,27 +29,13 @@ function validateSource(source: ImportSource): void {
   if (source.byteLength > MAX_BOOK_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
 }
 
-async function readSource(source: ImportSource, context: ImportContext): Promise<Buffer> {
-  checkAbort(context.signal)
-  const chunks: Buffer[] = []
-  let byteLength = 0
-  try {
-    const stream = source.readChunks?.(context.signal) ??
-      createReadStream(source.filePath, { highWaterMark: 64 * 1024, signal: context.signal })
-    for await (const chunk of stream as AsyncIterable<Uint8Array>) {
-      checkAbort(context.signal)
-      byteLength += chunk.byteLength
-      if (byteLength > MAX_BOOK_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
-      if (byteLength > source.byteLength) throw new ImportError('FILE_NOT_READABLE')
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-      context.reportProgress(byteLength, source.byteLength)
-    }
-    if (byteLength !== source.byteLength) throw new ImportError('FILE_NOT_READABLE')
-    return Buffer.concat(chunks, byteLength)
-  } catch (error) {
-    checkAbort(context.signal)
-    if (error instanceof ImportError) throw error
-    throw new ImportError('FILE_NOT_READABLE', { cause: error })
+async function writeAll(handle: FileHandle, bytes: Uint8Array, signal: AbortSignal): Promise<void> {
+  let offset = 0
+  while (offset < bytes.byteLength) {
+    checkAbort(signal)
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset)
+    if (bytesWritten === 0) throw new ImportError('STORAGE_FAILED')
+    offset += bytesWritten
   }
 }
 
@@ -74,29 +57,38 @@ export class TxtFormatAdapter implements BookFormatAdapter<'txt'> {
     if (!path.isAbsolute(context.temporaryDirectory)) throw new ImportError('INVALID_REQUEST')
     checkAbort(context.signal)
     context.reportProgress(0, source.byteLength)
-    const bytes = await readSource(source, context)
+    const decoded = await digestTxtSource(source, context.signal, {
+      onRawChunk: (_chunk, completed) => context.reportProgress(completed, source.byteLength),
+    })
     checkAbort(context.signal)
-    // Direct Main callers must not be able to bypass the same content check by skipping probe().
-    assertTxtHeader(bytes.subarray(0, MAX_IMPORT_HEADER_BYTES), bytes.byteLength)
-    let decoded: ReturnType<typeof decodeText>
-    try { decoded = decodeText(bytes) } catch (error) {
-      throw new ImportError('DECODE_FAILED', { cause: error })
-    }
-    if (!decoded.text.trim()) throw new ImportError('EMPTY_FILE')
+    let raw: FileHandle | undefined, content: FileHandle | undefined
     try {
-      await writeFile(path.join(context.temporaryDirectory, 'source.bin'), bytes, { flag: 'wx', signal: context.signal })
+      raw = await open(path.join(context.temporaryDirectory, 'source.bin'), 'wx')
+      content = await open(path.join(context.temporaryDirectory, 'content.txt'), 'wx')
+      const rawHandle = raw, contentHandle = content, writtenHash = createHash('sha256')
+      for await (const text of readCanonicalTxt(source, decoded.sourceEncoding, context.signal, {
+        onRawChunk: (chunk) => writeAll(rawHandle, chunk, context.signal),
+      })) {
+        await writeAll(contentHandle, Buffer.from(text, 'utf8'), context.signal)
+        writtenHash.update(text, 'utf8')
+      }
       checkAbort(context.signal)
-      await writeFile(path.join(context.temporaryDirectory, 'content.txt'), decoded.text,
-        { encoding: 'utf8', flag: 'wx', signal: context.signal })
-      checkAbort(context.signal)
+      if (writtenHash.digest('hex') !== decoded.contentHash) throw new ImportError('INVALID_CONTENT')
     } catch (error) {
       checkAbort(context.signal)
+      if (error instanceof ImportError) throw error
       throw new ImportError('STORAGE_FAILED', { cause: error })
+    } finally {
+      const closed = await Promise.allSettled([raw?.close(), content?.close()])
+      if (closed.some((result) => result.status === 'rejected')) {
+        checkAbort(context.signal)
+        throw new ImportError('STORAGE_FAILED')
+      }
     }
     return Object.freeze({
       format: this.format, title: titleFromFileName(source.fileName), author: null, description: null,
-      sourceEncoding: decoded.encoding, contentLength: decoded.text.length,
-      initialLocator: Object.freeze(createTxtLocator(0, decoded.text.length)),
+      sourceEncoding: decoded.sourceEncoding, contentLength: decoded.contentLength,
+      initialLocator: Object.freeze(createTxtLocator(0, decoded.contentLength)),
       assets: Object.freeze([
         Object.freeze({ role: 'source' as const, relativePath: 'source.bin', mimeType: 'application/octet-stream' }),
         Object.freeze({ role: 'content' as const, relativePath: 'content.txt', mimeType: 'text/plain; charset=utf-8' }),
