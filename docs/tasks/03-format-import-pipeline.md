@@ -7,7 +7,7 @@
 
 ## 最小任务清单
 
-- [ ] `IMPORT-CORE-01` 定义 `BookFormatAdapter`、ImportSource、ProbeResult、ImportedBook 和产品级导入错误；建立适配器注册表。
+- [x] `IMPORT-CORE-01` 定义 `BookFormatAdapter`、ImportSource、ProbeResult、ImportedBook 和产品级导入错误；建立适配器注册表。（实现：`e49754d`）格式对应的 Locator、Main 专属输入/临时资产、探测/解析/导航/可迭代搜索契约及固定产品错误已定义；实例注册表拒绝重复和不完整适配器、冻结注册入口并保留 class receiver，未预注册未实现格式。10 项新增测试覆盖类型契约、注册隔离、方法捕获和异常隐私边界；完整 287 项测试（另 1 项既有平台条件跳过）、类型、文档、构建及 3 项端到端验证通过。
 - [ ] `IMPORT-CORE-02` 把现有 TXT 导入包装成适配器，保持单文件导入 UI 和数据兼容。
 - [ ] `IMPORT-CORE-03` 实现真实路径规范化、支持格式白名单、符号链接循环和路径逃逸拒绝，并编写安全测试。
 - [ ] `IMPORT-CORE-04` 按文件头探测格式，不只信任扩展名；覆盖伪造扩展名、空文件和截断文件。
