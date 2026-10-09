@@ -23,7 +23,8 @@ function validateSource(source: ImportSource): void {
   if (!source || typeof source.filePath !== 'string' || !path.isAbsolute(source.filePath) ||
     typeof source.fileName !== 'string' || source.fileName.length === 0 ||
     !Number.isSafeInteger(source.byteLength) || source.byteLength < 0 ||
-    !(source.header instanceof Uint8Array) || source.header.byteLength > MAX_IMPORT_HEADER_BYTES) {
+    !(source.header instanceof Uint8Array) || source.header.byteLength > MAX_IMPORT_HEADER_BYTES ||
+    (source.readChunks !== undefined && typeof source.readChunks !== 'function')) {
     throw new ImportError('INVALID_REQUEST')
   }
   if (source.byteLength === 0) throw new ImportError('EMPTY_FILE')
@@ -35,13 +36,14 @@ async function readSource(source: ImportSource, context: ImportContext): Promise
   const chunks: Buffer[] = []
   let byteLength = 0
   try {
-    const stream = createReadStream(source.filePath, { highWaterMark: 64 * 1024, signal: context.signal })
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
+    const stream = source.readChunks?.(context.signal) ??
+      createReadStream(source.filePath, { highWaterMark: 64 * 1024, signal: context.signal })
+    for await (const chunk of stream as AsyncIterable<Uint8Array>) {
       checkAbort(context.signal)
       byteLength += chunk.byteLength
       if (byteLength > MAX_BOOK_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
       if (byteLength > source.byteLength) throw new ImportError('FILE_NOT_READABLE')
-      chunks.push(chunk)
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
       context.reportProgress(byteLength, source.byteLength)
     }
     if (byteLength !== source.byteLength) throw new ImportError('FILE_NOT_READABLE')

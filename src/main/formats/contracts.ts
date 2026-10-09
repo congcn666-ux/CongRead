@@ -12,6 +12,8 @@ export interface ImportSource {
   readonly fileName: string
   readonly byteLength: number
   readonly header: Uint8Array
+  /** Provided by the Main source service to avoid reopening a verified path. */
+  readonly readChunks?: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
 
 export type ProbeResult<F extends BookFormat = BookFormat> =
