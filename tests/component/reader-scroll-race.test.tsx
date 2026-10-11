@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
@@ -26,6 +26,8 @@ afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi
 async function open() {
   render(<ReaderPage />)
   await screen.findByRole('heading', { name: book.title })
+  // DOM presence alone does not mean React has flushed the passive restore effect.
+  await waitFor(() => expect(frames.size).toBe(1))
   const reader = screen.getByTestId('reader-scroll')
   Object.defineProperties(reader, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 },
     scrollTop: { configurable: true, writable: true, value: 0 } })

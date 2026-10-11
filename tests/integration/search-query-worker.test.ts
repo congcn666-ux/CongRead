@@ -75,7 +75,10 @@ describe('真实只读查询线程', () => {
     controller.abort()
     await expect(task).rejects.toMatchObject({ code: 'CANCELLED' })
     await expect(runSearchQueryWorker(workerFile, file, book, query, { signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' })
-    expect(await files.readFile(file.filename)).toEqual(before)
+    // Exact native byte equality, not a multi-megabyte JS object traversal in the matcher.
+    expect((await files.readFile(file.filename)).equals(before)).toBe(true)
+    const changed = Buffer.from(before); changed[changed.length - 1] ^= 1
+    expect(changed.equals(before)).toBe(false)
     expect(await files.readdir(cache.directory)).toEqual([`${book.id}.sqlite`])
     expect((await run(file)).page.state).toBe('ready')
   }, 30_000)
