@@ -1,4 +1,4 @@
-import { _electron as electron, expect, test } from '@playwright/test'
+import { _electron as electron, expect, test, type Page } from '@playwright/test'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseConnection } from '../../src/main/db/connection'
@@ -20,6 +20,14 @@ async function launch(userDataPath: string) {
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page }
+}
+async function waitForMaintenance(page: Page, state: 'succeeded' | 'failed') {
+  return page.evaluate((expected) => new Promise<string>((resolve) => {
+    const dispose = window.congRead.tasks.subscribe((tasks) => {
+      const terminal = tasks.find((task) => task.type === 'index' && task.state === expected)
+      if (terminal) { queueMicrotask(() => dispose()); resolve(terminal.id) }
+    })
+  }), state)
 }
 
 test('真实应用导入后由索引线程发布独立缓存，重启后仍可用', async ({}, info) => {
@@ -166,5 +174,141 @@ test('缓存目录不可用只使索引失败，窗口和书籍阅读仍正常',
     expect(search.page).toMatchObject({ ok: true, value: { state: 'unavailable', total: null, items: [], coverage: { failedBooks: 1 } } })
     await expect(page.getByTestId('reader-scroll')).toBeVisible()
     expect(await files.readFile(blocked, 'utf8')).toBe('preserve unknown file')
+  } finally { await app.close() }
+})
+
+for (const state of ['missing', 'garbage', 'postings', 'stale-title'] as const) {
+  test(`真实重启后台自动修复 ${state}，保留旧字节且不修改事实或正文`, async ({}, info) => {
+    const userData = info.outputPath('maintenance-user-data')
+    let { app, page } = await launch(userData)
+    try {
+      await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+      await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+      const book = await page.evaluate(async () => {
+        const books = await window.congRead.listBooks()
+        if (!books.ok) throw new Error('Fixture unavailable')
+        return books.value[0]!
+      })
+      const manifest = path.join(userData, 'books', book.id, 'processing.pending.json')
+      await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+      await app.close()
+      const filename = path.join(userData, 'search-cache', `${book.id}.sqlite`), factFile = path.join(userData, 'congread.sqlite')
+      const canonical = path.join(userData, 'books', book.id, 'content.txt'), beforeContent = await files.readFile(canonical)
+      if (state === 'missing') await files.unlink(filename)
+      else if (state === 'garbage') await files.writeFile(filename, '旧损坏缓存字节，必须保留')
+      else {
+        // Preserve each database's production journal mode; the fault is a title edit, not a mode migration.
+        const writable = new DatabaseConnection(state === 'postings' ? filename : factFile, 1000, state === 'postings' ? 'DELETE' : 'WAL').open()
+        try {
+          if (state === 'postings') writable.database.exec("INSERT INTO search_fts(search_fts,rowid,body) SELECT 'delete',id,body FROM search_chunks")
+          else writable.database.prepare('UPDATE books SET title=? WHERE id=?').run('更新后的样书', book.id)
+        } finally { writable.close() }
+      }
+      const before = await files.readFile(filename).catch(() => null), facts = await files.readFile(factFile)
+      ;({ app, page } = await launch(userData))
+      const title = state === 'stale-title' ? '更新后的样书' : book.title
+      await expect(page.getByRole('button', { name: `打开《${title}》` })).toBeVisible()
+      await waitForMaintenance(page, 'succeeded')
+      const result = await page.evaluate(async (id) => ({
+        status: await window.congRead.search.status({ schemaVersion: 1, bookId: id }),
+        query: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId: id }, keyword: '第一章' }),
+      }), book.id)
+      expect(result.status).toMatchObject({ ok: true, value: { state: 'ready' } })
+      expect(result.query).toMatchObject({ ok: true, value: { state: 'ready' } })
+      if (!result.query.ok) throw new Error('Search unavailable')
+      expect(result.query.value.total).toBeGreaterThan(0)
+      expect(result.query.value.items[0]!.snippet.text).toContain('第一章')
+      const cache = path.dirname(filename), retained = (await files.readdir(cache)).filter((name) => name.endsWith('.retained'))
+      expect(retained).toHaveLength(state === 'missing' ? 0 : 1)
+      if (before) expect(await files.readFile(path.join(cache, retained[0]!, 'index.sqlite'))).toEqual(before)
+      expect((await files.readdir(cache)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+      expect(await files.readFile(factFile)).toEqual(facts)
+      expect(await files.readFile(canonical)).toEqual(beforeContent)
+      expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+      await page.getByRole('button', { name: `打开《${title}》` }).click()
+      await expect(page.getByTestId('reader-scroll')).toBeVisible()
+    } finally { await app.close() }
+  })
+}
+
+test('真实重启遇到未知 sidecar 保留失败而不退出，书籍仍可阅读', async ({}, info) => {
+  const userData = info.outputPath('sidecar-user-data')
+  let { app, page } = await launch(userData)
+  try {
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    const bookId = await page.evaluate(async () => {
+      const books = await window.congRead.listBooks()
+      if (!books.ok) throw new Error('Fixture unavailable')
+      return books.value[0]!.id
+    })
+    const manifest = path.join(userData, 'books', bookId, 'processing.pending.json')
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+    await app.close()
+    const filename = path.join(userData, 'search-cache', `${bookId}.sqlite`), before = await files.readFile(filename)
+    await files.writeFile(filename + '-wal', '未知日志不可删除')
+    ;({ app, page } = await launch(userData))
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    await waitForMaintenance(page, 'failed')
+    expect(await page.evaluate((id) => window.congRead.search.status({ schemaVersion: 1, bookId: id }), bookId))
+      .toMatchObject({ ok: true, value: { state: 'failed' } })
+    expect(await files.readFile(filename)).toEqual(before)
+    expect(await files.readFile(filename + '-wal', 'utf8')).toBe('未知日志不可删除')
+    await page.getByRole('button', { name: '打开《长夜样书》' }).click()
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
+  } finally { await app.close() }
+})
+
+test('真实重启逐书隔离：一书未知日志失败，另一书仍自动修复', async ({}, info) => {
+  const userData = info.outputPath('mixed-user-data'), secondSource = info.outputPath('第二本书.txt')
+  await files.writeFile(secondSource, '第二本书的独立正文。离线阅读测试。')
+  let { app, page } = await launch(userData)
+  try {
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    // Change only the existing explicit E2E dialog fixture, not a production filesystem capability.
+    await app.evaluate((_main, filename) => { process.env.CONGREAD_E2E_IMPORT_PATH = filename }, secondSource)
+    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await expect(page.getByRole('button', { name: '打开《第二本书》' })).toBeVisible()
+    const books = await page.evaluate(async () => {
+      const result = await window.congRead.listBooks()
+      if (!result.ok) throw new Error('Fixture unavailable')
+      return result.value
+    })
+    const bad = books.find((book) => book.title === '长夜样书')!, repair = books.find((book) => book.title === '第二本书')!
+    for (const book of books) await expect.poll(async () => JSON.parse(await files.readFile(
+      path.join(userData, 'books', book.id, 'processing.pending.json'), 'utf8')).pending).toEqual(['analyze'])
+    await app.close()
+    const cache = path.join(userData, 'search-cache'), badFile = path.join(cache, `${bad.id}.sqlite`), repairFile = path.join(cache, `${repair.id}.sqlite`)
+    const badBytes = await files.readFile(badFile)
+    await files.writeFile(badFile + '-wal', '不能删除未知日志')
+    await files.writeFile(repairFile, '第二本旧缓存损坏')
+    const factBytes = await files.readFile(path.join(userData, 'congread.sqlite'))
+    ;({ app, page } = await launch(userData))
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '打开《第二本书》' })).toBeVisible()
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      const dispose = window.congRead.tasks.subscribe((tasks) => {
+        const index = tasks.filter((task) => task.type === 'index')
+        if (index.length === 2 && index.every((task) => task.finishedAt !== null)) { queueMicrotask(() => dispose()); resolve() }
+      })
+    }))
+    const result = await page.evaluate(async ({ badId, repairId }) => ({
+      bad: await window.congRead.search.status({ schemaVersion: 1, bookId: badId }),
+      repair: await window.congRead.search.status({ schemaVersion: 1, bookId: repairId }),
+      query: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId: repairId }, keyword: '独立正文' }),
+    }), { badId: bad.id, repairId: repair.id })
+    expect(result.bad).toMatchObject({ ok: true, value: { state: 'failed' } })
+    expect(result.repair).toMatchObject({ ok: true, value: { state: 'ready' } })
+    expect(result.query).toMatchObject({ ok: true, value: { state: 'ready', total: 1 } })
+    expect(await files.readFile(badFile)).toEqual(badBytes)
+    expect(await files.readFile(badFile + '-wal', 'utf8')).toBe('不能删除未知日志')
+    expect(await files.readFile(path.join(userData, 'congread.sqlite'))).toEqual(factBytes)
+    const retained = (await files.readdir(cache)).filter((name) => name.endsWith('.retained'))
+    expect(retained).toHaveLength(1)
+    expect(retained[0]!.startsWith(repair.id)).toBe(true)
+    expect(await files.readFile(path.join(cache, retained[0]!, 'index.sqlite'), 'utf8')).toBe('第二本旧缓存损坏')
+    await page.getByRole('button', { name: '打开《长夜样书》' }).click()
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
   } finally { await app.close() }
 })

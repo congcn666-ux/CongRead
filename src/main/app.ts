@@ -15,7 +15,7 @@ import { LibraryRepository } from './services/library-repository'
 import { PostImportQueue } from './services/import/post-processing-queue'
 import { writeSearchSpikeResult } from './services/search/fts-spike'
 import { createIndexProcessor } from './services/search/index-processor'
-import { SearchService } from './services/search/service'
+import { createSearchRuntime } from './services/search/runtime'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -130,6 +130,7 @@ app.whenReady().then(async () => {
   let disposeRepositories: () => void
   let disposeTasks: () => void
   let closeSearch = (): void => undefined
+  let startSearchMaintenance = (): void => undefined
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
@@ -143,10 +144,11 @@ app.whenReady().then(async () => {
     try {
       disposeTasks = registerTaskIpc(coordinator)
       try {
-        const search = new SearchService(app.getPath('userData'), library, path.join(__dirname, 'query-worker.js'), postImportQueue)
+        const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue)
         try {
-          const disposeSearchIpc = registerSearchIpc(search)
+          const disposeSearchIpc = registerSearchIpc(search.service)
           closeSearch = () => { search.dispose(); disposeSearchIpc() }
+          startSearchMaintenance = search.start
         } catch (error) { search.dispose(); throw error }
       } catch (error) { disposeTasks(); throw error }
     } catch (error) {
@@ -165,7 +167,10 @@ app.whenReady().then(async () => {
     closeRepositories: disposeRepositories,
     closeStorage: storage.close,
   })
-  createWindow(() => { void storage.markStable().catch(() => undefined) })
+  createWindow(() => {
+    void storage.markStable().catch(() => undefined)
+    startSearchMaintenance()
+  })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
