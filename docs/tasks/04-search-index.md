@@ -3,7 +3,7 @@
 - 需求映射：技术方案 6、9、14、16、18；F02、F08、F09、F11、F17、F19、F21 的共同前置
 - 目标版本：0.2.0
 - 依赖模块：00、01、02、03
-- 改动边界：`src/main/services/search`、搜索 Repository/IPC 与对应测试
+- 改动边界：`src/main/services/search`、搜索 Repository/IPC 与对应测试；`SEARCH-CORE-01` 可增加 Main 的显式测试入口、可复现基准脚本及选型报告，不接触生产书库或自动启动索引。
 
 ## 最小任务清单
 
