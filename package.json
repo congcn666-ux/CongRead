@@ -16,6 +16,7 @@
     "test:docs": "node tests/docs.test.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:sqlite": "node scripts/sqlite-smoke.mjs",
+    "test:search-spike": "node scripts/search-spike.mjs",
     "verify": "npm run typecheck && npm run test && npm run test:docs && npm run test:e2e"
   },
   "dependencies": {

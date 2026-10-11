@@ -12,6 +12,7 @@ import { createStorageLogger, prepareApplicationStorage } from './db/storage-sta
 import { recoverImports } from './services/import/recovery'
 import { LibraryRepository } from './services/library-repository'
 import { PostImportQueue } from './services/import/post-processing-queue'
+import { writeSearchSpikeResult } from './services/search/fts-spike'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -98,6 +99,17 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
 }
 
 app.whenReady().then(async () => {
+  const searchSpikeToken = process.env.CONGREAD_SEARCH_SPIKE_TOKEN
+  if (process.env.CONGREAD_E2E_MODE === '1' && searchSpikeToken) {
+    try {
+      if (!writeSearchSpikeResult(app.getPath('temp'), searchSpikeToken, {
+        isPackaged: app.isPackaged,
+        asar: app.getAppPath().endsWith('app.asar'),
+      })) process.exitCode = 1
+    } catch { process.exitCode = 1 }
+    app.quit()
+    return
+  }
   const sqliteSmokeToken = process.env.CONGREAD_SQLITE_SMOKE_TOKEN
   if (process.env.CONGREAD_E2E_MODE === '1' && sqliteSmokeToken) {
     try {
