@@ -6,6 +6,7 @@
 - 改动边界：`src/main/services/search`、搜索 Repository/IPC 与对应测试；`SEARCH-CORE-01` 可增加 Main 的显式测试入口、可复现基准脚本及选型报告，不接触生产书库或自动启动索引。
 - `SEARCH-CORE-02` 范围补充：共享查询/结果/索引状态契约放入 `src/shared/search`，Main 专用分块契约留在搜索服务目录；保持格式适配器的逻辑文档接口兼容，不提前开放 IPC 或启动索引任务。
 - 验证与接口说明：[FTS5 选型实测](../search-fts5-spike.md)、[搜索契约](../search-contracts.md)。
+- 缓存事务说明：[独立搜索缓存](../search-cache.md)。
 
 ## 最小任务清单
 
