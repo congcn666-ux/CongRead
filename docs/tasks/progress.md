@@ -7,7 +7,7 @@
 - [x] [00 共享领域、Locator 与 IPC 契约](./00-domain-locator-ipc.md)
 - [x] [01 SQLite、Repository V2 与 MVP 数据迁移](./01-storage-migration.md)（完成：`d62b9b4`）
 - [x] [02 后台任务协调器](./02-background-tasks.md)（完成：`50feb1a`）
-- [ ] [03 格式适配器与统一导入流水线](./03-format-import-pipeline.md)
+- [x] [03 格式适配器与统一导入流水线](./03-format-import-pipeline.md)（完成：`1e227f8`）
 - [ ] [04 搜索索引底座](./04-search-index.md)
 - [ ] [F01 章节识别与目录](./f01-chapters.md)
 - [ ] [F02 当前书籍全文搜索](./f02-book-search.md)
