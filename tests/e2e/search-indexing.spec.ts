@@ -2,6 +2,10 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseConnection } from '../../src/main/db/connection'
+import { ReadOnlySearchConnection } from '../../src/main/services/search/read-only-connection'
+import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
+import { SearchRepository } from '../../src/main/services/search/repository'
+import { isIndexWorkerMessage, type IndexWorkerInput, type IndexWorkerMessage } from '../../src/main/services/search/worker-protocol'
 import { isQueryWorkerMessage, type QueryWorkerInput, type QueryWorkerMessage } from '../../src/main/services/search/query-worker-protocol'
 
 const projectRoot = path.resolve(__dirname, '../..')
@@ -80,6 +84,41 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     expect(ipc.page.value.items[0]!.bookId).toBe(bookId)
     expect(ipc.page.value.items[0]!.snippet.text).toContain('第一章')
     expect(ipc.invalid).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+    // Exercise incremental mode in the real Electron/ASAR worker without mutating published cache or facts.
+    const cache = await SearchCacheFiles.open(userData), previous = (await cache.inspectPublished(bookId))!
+    const originalCache = await files.readFile(previous.filename)
+    const working = await cache.create(bookId, book.contentHash)
+    try {
+      await working.seedFrom(previous)
+      const readonly = new ReadOnlySearchConnection(working.filename)
+      let generation: string
+      try { generation = new SearchRepository(readonly, { readOnly: true }).getGeneration() } finally { readonly.close() }
+      const reserved = await working.assertOwned()
+      const delta: Omit<IndexWorkerInput, 'cancellation'> = { schemaVersion: 1, filename: working.filename,
+        dev: String(reserved.dev), ino: String(reserved.ino), bookId, contentHash: book.contentHash,
+        update: { bookId, contentHash: book.contentHash, expectedContentHash: book.contentHash, expectedGeneration: generation, fields: ['title'] },
+        documents: [{ field: 'title', source: { id: 'title', bookId, text: '后台增量验证标题', locator: { schemaVersion: 1, format: 'txt', offset: 0 } } }] }
+      const terminal = await app.evaluate(async ({ app }, payload) => {
+        const { Worker } = process.getBuiltinModule('node:worker_threads')
+        const entry = process.getBuiltinModule('node:path').join(app.getAppPath(), '.vite/build/search-worker.js')
+        const worker = new Worker(entry, { workerData: { ...payload, cancellation: new SharedArrayBuffer(4) } })
+        return new Promise<IndexWorkerMessage>((resolve, reject) => {
+          let last: IndexWorkerMessage | undefined
+          worker.on('message', (value: IndexWorkerMessage) => { last = value })
+          worker.on('error', () => reject(new Error('Incremental worker failed')))
+          worker.once('exit', (code) => { if (code === 0 && last) resolve(last); else reject(new Error('Incremental worker failed')) })
+        })
+      }, delta)
+      expect(isIndexWorkerMessage(terminal)).toBe(true); expect(terminal.type).toBe('complete')
+      const verify = new ReadOnlySearchConnection(working.filename)
+      try {
+        const repository = new SearchRepository(verify, { readOnly: true })
+        expect(repository.getGeneration()).not.toBe(generation)
+        expect(repository.queryBook(input.book, { schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '增量验证' }).total).toBe(1)
+        expect(repository.queryBook(input.book, input.query).items[0]!.snippet.text).toContain('第一章')
+      } finally { verify.close() }
+      expect(await files.readFile(previous.filename)).toEqual(originalCache)
+    } finally { expect(await working.cleanup()).toBe(true) }
     await app.close()
     ;({ app, page } = await launch(userData))
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()

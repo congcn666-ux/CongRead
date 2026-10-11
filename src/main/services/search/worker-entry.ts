@@ -10,6 +10,7 @@ import { AppError } from '../errors'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
 import { SearchRepository } from './repository'
+import { parseSearchFieldUpdate } from './contracts'
 import { chunkTxtDocument } from './txt-chunks'
 import type { IndexWorkerInput, IndexWorkerMessage } from './worker-protocol'
 
@@ -34,23 +35,25 @@ function inspect(input: IndexWorkerInput): void {
 }
 
 function run(input: IndexWorkerInput): void {
+  const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
-    !Array.isArray(input.documents) || input.documents.length < 1 || input.documents.length > 16) throw new Error('Invalid worker input')
+    !Array.isArray(input.documents) || input.documents.length < (update ? 0 : 1) || input.documents.length > (update ? 65_536 : 16) ||
+    (update && (update.bookId !== input.bookId || update.contentHash !== input.contentHash))) throw new Error('Invalid worker input')
   const flag = new Int32Array(input.cancellation)
   const check = () => { if (Atomics.load(flag, 0) !== 0) throw new AppError('CANCELLED', '索引任务已取消。') }
   check()
   let total = 0, bodies = 0
   for (const { field, source } of input.documents) {
     if (!isSearchField(field) || !source || source.bookId !== input.bookId || !isSearchIdentifier(source.id) ||
-      typeof source.text !== 'string' || source.text.length > MAX_BOOK_BYTES) throw new Error('Invalid worker document')
+      typeof source.text !== 'string' || source.text.length > MAX_BOOK_BYTES || (update && !update.fields.includes(field))) throw new Error('Invalid worker document')
     total += source.text.length
     if (field === 'body') {
       bodies++
       if (createHash('sha256').update(source.text, 'utf8').digest('hex') !== input.contentHash) throw new Error('Content changed')
     }
   }
-  if (bodies !== 1 || total > 2 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
+  if (bodies !== (update && !update.fields.includes('body') ? 0 : 1) || total > 2 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
   check(); inspect(input)
   const connection = new DatabaseConnection(input.filename, 1000, 'DELETE').open()
   let lastSent = -Infinity
@@ -60,7 +63,7 @@ function run(input: IndexWorkerInput): void {
   }
   try {
     connection.database.exec(`PRAGMA cache_size=-8192; PRAGMA max_page_count=${Math.floor(MAX_SEARCH_CACHE_BYTES / 4096)}`)
-    const repository = new SearchRepository(connection)
+    const repository = new SearchRepository(connection, { readOnly: update !== undefined })
     function *documents() {
       let base = 0
       for (const document of input.documents) {
@@ -73,7 +76,8 @@ function run(input: IndexWorkerInput): void {
       }
       check()
     }
-    repository.replaceBook({ id: input.bookId, contentHash: input.contentHash }, documents())
+    if (update) repository.updateFields(update, documents())
+    else repository.replaceBook({ id: input.bookId, contentHash: input.contentHash }, documents())
     check()
   } finally { connection.close() }
   inspect(input)

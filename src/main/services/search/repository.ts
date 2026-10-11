@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookFormat } from '../../../shared/domain'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
-import { isSearchField, isSearchHash, isSearchIdentifier, isSearchIndexStatus, parseSearchQuery, SEARCH_INDEX_VERSION,
+import { isSearchHash, isSearchIdentifier, isSearchIndexStatus, parseSearchQuery, SEARCH_INDEX_VERSION,
   type SearchIndexStatus, type SearchPage } from '../../../shared/search'
 import { DatabaseConnection, StorageError } from '../../db/connection'
 import { AppError } from '../errors'
-import { isSearchDocument, type SearchDocument, type SearchFieldUpdate } from './contracts'
+import { isSearchDocument, parseSearchFieldUpdate, type SearchDocument, type SearchFieldUpdate } from './contracts'
 import { invalidQuery, queryCachedBook, validateSearchBookFacts, type SearchBookFacts } from './query-book'
 
 export const SEARCH_CACHE_APPLICATION_ID = 0x43475349 // CGSI, not the fact database.
@@ -179,14 +179,11 @@ export class SearchRepository {
 
   /** Call only on an owned working copy; publication stays atomic at the service boundary. */
   updateFields(update: SearchFieldUpdate, documents: Iterable<SearchDocument>): SearchIndexStatus {
-    if (!update || !isSearchIdentifier(update.bookId) || !isSearchHash(update.contentHash) || !isSearchHash(update.expectedContentHash) ||
-      !isSearchIdentifier(update.expectedGeneration) || !Array.isArray(update.fields) || update.fields.length < 1 || update.fields.length > 8 ||
-      !update.fields.every(isSearchField) || new Set(update.fields).size !== update.fields.length ||
-      (update.contentHash !== update.expectedContentHash && !update.fields.includes('body')) ||
-      !documents || typeof documents[Symbol.iterator] !== 'function') invalid()
-    const target = Object.freeze({ id: update.bookId, contentHash: update.contentHash })
-    const expectedHash = update.expectedContentHash, expectedGeneration = update.expectedGeneration
-    const fields = Object.freeze([...update.fields])
+    const request = parseSearchFieldUpdate(update)
+    if (!documents || typeof documents[Symbol.iterator] !== 'function') invalid()
+    const target = Object.freeze({ id: request.bookId, contentHash: request.contentHash })
+    const expectedHash = request.expectedContentHash, expectedGeneration = request.expectedGeneration
+    const fields = request.fields
     return this.connection.transaction((database) => {
       const row = database.prepare('SELECT content_hash,index_version FROM search_books WHERE book_id=?').get(target.id)
       if (!row || row.content_hash !== expectedHash || row.index_version !== SEARCH_INDEX_VERSION || generation(database) !== expectedGeneration) invalid()

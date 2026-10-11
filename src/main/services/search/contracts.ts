@@ -1,5 +1,6 @@
 import type { BookFormat } from '../../../shared/domain'
 import type { Locator } from '../../../shared/locator'
+import { AppError } from '../errors'
 import { isSearchField, isSearchHash, isSearchIdentifier, isSearchLocator, isSearchText,
   SEARCH_INDEX_VERSION, type SearchField } from '../../../shared/search'
 
@@ -13,6 +14,21 @@ export interface SearchFieldUpdate {
   readonly expectedContentHash: string
   readonly expectedGeneration: string
   readonly fields: readonly SearchField[]
+}
+
+export function parseSearchFieldUpdate(value: unknown): SearchFieldUpdate {
+  const invalid = (): never => { throw new AppError('INVALID_REQUEST', '搜索增量请求无效。') }
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return invalid()
+  const update = value as Record<string, unknown>
+  const required = ['bookId', 'contentHash', 'expectedContentHash', 'expectedGeneration', 'fields']
+  if (Object.keys(update).length !== required.length || !required.every((key) => Object.hasOwn(update, key)) ||
+    !isSearchIdentifier(update.bookId) || !isSearchHash(update.contentHash) || !isSearchHash(update.expectedContentHash) ||
+    !isSearchIdentifier(update.expectedGeneration) || !Array.isArray(update.fields) || update.fields.length < 1 || update.fields.length > 8 ||
+    !update.fields.every(isSearchField) || new Set(update.fields).size !== update.fields.length ||
+    (update.contentHash !== update.expectedContentHash && !update.fields.includes('body'))) return invalid()
+  return Object.freeze({ bookId: update.bookId, contentHash: update.contentHash, expectedContentHash: update.expectedContentHash,
+    expectedGeneration: update.expectedGeneration, fields: Object.freeze([...update.fields]) })
 }
 
 interface SearchDocumentBase {

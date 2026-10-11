@@ -1,6 +1,7 @@
 import type { SearchDocument as LogicalDocument } from '../../formats/contracts'
 import type { SearchField } from '../../../shared/search'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
+import type { SearchFieldUpdate } from './contracts'
 
 export interface IndexWorkerInput {
   readonly schemaVersion: 1
@@ -11,6 +12,7 @@ export interface IndexWorkerInput {
   readonly contentHash: string
   readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }[]
   readonly cancellation: SharedArrayBuffer
+  readonly update?: SearchFieldUpdate
 }
 export type IndexWorkerMessage =
   | { readonly type: 'progress'; readonly completedUnits: number; readonly totalUnits: number }

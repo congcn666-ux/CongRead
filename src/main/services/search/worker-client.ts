@@ -7,8 +7,11 @@ export async function runIndexWorker(workerFile: string, input: Omit<IndexWorker
   if (signal.aborted) throw new AppError('CANCELLED', '索引任务已取消。')
   const cancellation = new SharedArrayBuffer(4), flag = new Int32Array(cancellation)
   await new Promise<void>((resolve, reject) => {
-    const worker = new Worker(workerFile, { workerData: { ...input, cancellation },
-      resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32 } })
+    let worker: Worker
+    try {
+      worker = new Worker(workerFile, { workerData: { ...input, cancellation },
+        resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32 } })
+    } catch { reject(new AppError('STORAGE_FAILED', '搜索索引构建失败，可稍后重试。')); return }
     let completed = false, failed = false, cancelling: ReturnType<typeof setTimeout> | undefined
     let last = 0, total: number | undefined
     const cancel = () => {
@@ -25,7 +28,7 @@ export async function runIndexWorker(workerFile: string, input: Omit<IndexWorker
         last = message.completedUnits; total = message.totalUnits
         try { reportProgress(last, total) } catch { fail() }
       } else if (message.type === 'complete') completed = true
-      else if (message.type === 'failed') failed = true
+      else failed = true
     })
     worker.once('exit', (code) => {
       clearTimeout(timeout); if (cancelling) clearTimeout(cancelling)
