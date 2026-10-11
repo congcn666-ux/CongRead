@@ -13,6 +13,7 @@ export interface IndexWorkerInput {
   readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }[]
   readonly cancellation: SharedArrayBuffer
   readonly update?: SearchFieldUpdate
+  readonly mode?: 'build' | 'integrity'
 }
 export type IndexWorkerMessage =
   | { readonly type: 'progress'; readonly completedUnits: number; readonly totalUnits: number }

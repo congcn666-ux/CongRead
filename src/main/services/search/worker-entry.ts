@@ -11,6 +11,7 @@ import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
 import { SearchRepository } from './repository'
 import { parseSearchFieldUpdate } from './contracts'
+import { assertSearchCacheIntegrity } from './integrity'
 import { chunkTxtDocument } from './txt-chunks'
 import type { IndexWorkerInput, IndexWorkerMessage } from './worker-protocol'
 
@@ -35,10 +36,13 @@ function inspect(input: IndexWorkerInput): void {
 }
 
 function run(input: IndexWorkerInput): void {
+  if (input?.mode !== undefined && input.mode !== 'build' && input.mode !== 'integrity') throw new Error('Invalid worker mode')
+  const verifying = input?.mode === 'integrity'
   const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
-    !Array.isArray(input.documents) || input.documents.length < (update ? 0 : 1) || input.documents.length > (update ? 65_536 : 16) ||
+    !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > (update ? 65_536 : 16) ||
+    (verifying && (update !== undefined || input.documents.length !== 0)) ||
     (update && (update.bookId !== input.bookId || update.contentHash !== input.contentHash))) throw new Error('Invalid worker input')
   const flag = new Int32Array(input.cancellation)
   const check = () => { if (Atomics.load(flag, 0) !== 0) throw new AppError('CANCELLED', '索引任务已取消。') }
@@ -53,7 +57,7 @@ function run(input: IndexWorkerInput): void {
       if (createHash('sha256').update(source.text, 'utf8').digest('hex') !== input.contentHash) throw new Error('Content changed')
     }
   }
-  if (bodies !== (update && !update.fields.includes('body') ? 0 : 1) || total > 2 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
+  if (bodies !== (verifying || update && !update.fields.includes('body') ? 0 : 1) || total > 2 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
   check(); inspect(input)
   const connection = new DatabaseConnection(input.filename, 1000, 'DELETE').open()
   let lastSent = -Infinity
@@ -62,23 +66,28 @@ function run(input: IndexWorkerInput): void {
     if (completedUnits === total || now - lastSent >= 50) { post({ type: 'progress', completedUnits, totalUnits: total }); lastSent = now }
   }
   try {
-    connection.database.exec(`PRAGMA cache_size=-8192; PRAGMA max_page_count=${Math.floor(MAX_SEARCH_CACHE_BYTES / 4096)}`)
-    const repository = new SearchRepository(connection, { readOnly: update !== undefined })
-    function *documents() {
-      let base = 0
-      for (const document of input.documents) {
-        for (const chunk of chunkTxtDocument(document.source, input.contentHash,
-          { field: document.field, reportProgress: (completed) => progress(base + completed) })) {
-          check()
-          yield chunk
+    if (verifying) {
+      assertSearchCacheIntegrity(connection, { id: input.bookId, contentHash: input.contentHash }, check,
+        (phase) => post({ type: 'progress', completedUnits: phase, totalUnits: 3 }))
+    } else {
+      connection.database.exec(`PRAGMA cache_size=-8192; PRAGMA max_page_count=${Math.floor(MAX_SEARCH_CACHE_BYTES / 4096)}`)
+      const repository = new SearchRepository(connection, { readOnly: update !== undefined })
+      function *documents() {
+        let base = 0
+        for (const document of input.documents) {
+          for (const chunk of chunkTxtDocument(document.source, input.contentHash,
+            { field: document.field, reportProgress: (completed) => progress(base + completed) })) {
+            check()
+            yield chunk
+          }
+          base += document.source.text.length
         }
-        base += document.source.text.length
+        check()
       }
+      if (update) repository.updateFields(update, documents())
+      else repository.replaceBook({ id: input.bookId, contentHash: input.contentHash }, documents())
       check()
     }
-    if (update) repository.updateFields(update, documents())
-    else repository.replaceBook({ id: input.bookId, contentHash: input.contentHash }, documents())
-    check()
   } finally { connection.close() }
   inspect(input)
 }

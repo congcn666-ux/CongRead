@@ -101,15 +101,20 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
       const terminal = await app.evaluate(async ({ app }, payload) => {
         const { Worker } = process.getBuiltinModule('node:worker_threads')
         const entry = process.getBuiltinModule('node:path').join(app.getAppPath(), '.vite/build/search-worker.js')
-        const worker = new Worker(entry, { workerData: { ...payload, cancellation: new SharedArrayBuffer(4) } })
-        return new Promise<IndexWorkerMessage>((resolve, reject) => {
-          let last: IndexWorkerMessage | undefined
-          worker.on('message', (value: IndexWorkerMessage) => { last = value })
-          worker.on('error', () => reject(new Error('Incremental worker failed')))
-          worker.once('exit', (code) => { if (code === 0 && last) resolve(last); else reject(new Error('Incremental worker failed')) })
-        })
+        const terminals: IndexWorkerMessage[] = []
+        for (const data of [payload, { ...payload, mode: 'integrity', update: undefined, documents: [] }]) {
+          const worker = new Worker(entry, { workerData: { ...data, cancellation: new SharedArrayBuffer(4) } })
+          terminals.push(await new Promise<IndexWorkerMessage>((resolve, reject) => {
+            let last: IndexWorkerMessage | undefined
+            worker.on('message', (value: IndexWorkerMessage) => { last = value })
+            worker.on('error', () => reject(new Error('Index worker failed')))
+            worker.once('exit', (code) => { if (code === 0 && last) resolve(last); else reject(new Error('Index worker failed')) })
+          }))
+        }
+        return terminals
       }, delta)
-      expect(isIndexWorkerMessage(terminal)).toBe(true); expect(terminal.type).toBe('complete')
+      expect(terminal).toHaveLength(2)
+      for (const result of terminal) { expect(isIndexWorkerMessage(result)).toBe(true); expect(result.type).toBe('complete') }
       const verify = new ReadOnlySearchConnection(working.filename)
       try {
         const repository = new SearchRepository(verify, { readOnly: true })
