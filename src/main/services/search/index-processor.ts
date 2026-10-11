@@ -16,7 +16,7 @@ import type { IndexWorkerInput } from './worker-protocol'
 function cancelled(signal: AbortSignal): void {
   if (signal.aborted) throw new AppError('CANCELLED', '索引任务已取消。')
 }
-async function readCanonical(userDataPath: string, book: Book, signal: AbortSignal): Promise<string> {
+export async function readCanonical(userDataPath: string, book: Book, signal: AbortSignal): Promise<string> {
   const directory = path.join(userDataPath, 'books', book.id)
   for (const name of [IMPORT_OWNER_FILE, IMPORT_INTENT_FILE]) {
     try { await lstat(path.join(directory, name)) } catch (error) {

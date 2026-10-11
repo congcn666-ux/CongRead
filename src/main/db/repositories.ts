@@ -21,6 +21,7 @@ import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
 import { validateSearchBookFacts, type SearchFactSnapshot, type SearchBookFacts } from '../services/search/query-book'
+import { createIndexFactSnapshot, type IndexFactSnapshot } from '../services/search/index-facts'
 
 const BOOK_ROW_KEYS = new Set([
   'id', 'format', 'title', 'author', 'description', 'contentHash', 'sourceEncoding', 'coverAssetId',
@@ -316,6 +317,15 @@ function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput):
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
 
+  getIndexFactSnapshot(bookId: string): IndexFactSnapshot {
+    return this.connection.run((database) => {
+      const row = database.prepare('SELECT id,format,title,content_hash,content_length,deleted_at FROM books WHERE id=?').get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      return createIndexFactSnapshot({ id: row.id, format: row.format, title: row.title, contentHash: row.content_hash,
+        contentLength: row.content_length, deletedAt: row.deleted_at })
+    })
+  }
+
   async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> {
     return this.connection.run((database) => {
       // One SQL statement gives a consistent, bounded summary even for soft-deleted/non-TXT books.
@@ -470,6 +480,7 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
   async list(): Promise<Book[]> { return sortBooksByRecent((await this.books.list()).map(toLegacyBook)) }
   async get(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId)) }
   async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> { return this.books.getSearchSnapshot(bookId) }
+  getIndexFactSnapshot(bookId: string): IndexFactSnapshot { return this.books.getIndexFactSnapshot(bookId) }
   async getForImportRecovery(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId, true)) }
   async findByHash(contentHash: string): Promise<Book | null> {
     const value = await this.books.findByHash(contentHash)

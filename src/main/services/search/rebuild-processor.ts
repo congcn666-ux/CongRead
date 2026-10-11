@@ -1,0 +1,53 @@
+import { AppError } from '../errors'
+import type { LibraryRepositoryContract } from '../repository-contracts'
+import type { PostImportProcessor } from '../import/post-processing-queue'
+import { IMPORT_DIRECTORY_ID } from '../import/workspace'
+import { SearchCacheFiles } from './cache-files'
+import { readCanonical } from './index-processor'
+import { runIndexWorker } from './worker-client'
+import type { IndexWorkerInput } from './worker-protocol'
+
+/** Rebuild current TXT body/title only. Feature modules extend sources and revision together as they are added. */
+export function createRebuildIndexProcessor(userData: string,
+  library: Pick<LibraryRepositoryContract, 'getForImportRecovery' | 'getIndexFactSnapshot'>, workerFile: string,
+  options: { readonly runWorker?: typeof runIndexWorker } = {}): PostImportProcessor {
+  const runWorker = options.runWorker ?? runIndexWorker
+  return async (job, context) => {
+    const cancelled = (): never => { throw new AppError('CANCELLED', '索引重建已取消或书籍事实已变化。') }
+    if (!IMPORT_DIRECTORY_ID.test(job.bookId)) throw new AppError('INVALID_REQUEST', '索引重建请求无效。')
+    if (context.signal.aborted) cancelled()
+    const facts = library.getIndexFactSnapshot(job.bookId)
+    if (facts.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引重建。')
+    if (facts.contentHash !== job.contentHash) cancelled()
+    const current = () => {
+      if (context.signal.aborted || library.getIndexFactSnapshot(facts.id).revision !== facts.revision) cancelled()
+    }
+    const progress = (completedUnits: number) => {
+      if (!context.reportProgress({ completedUnits, totalUnits: 6 })) cancelled()
+    }
+    progress(0)
+    const book = await library.getForImportRecovery(facts.id)
+    current()
+    if (book.contentHash !== facts.contentHash || book.title !== facts.title || book.contentLength !== facts.contentLength) cancelled()
+    const cache = await SearchCacheFiles.open(userData), previous = await cache.inspectRepairTarget(facts.id)
+    const text = await readCanonical(userData, book, context.signal)
+    current(); progress(1)
+    const workspace = await cache.create(book.id, book.contentHash)
+    try {
+      const reserved = await workspace.assertOwned()
+      const capability = { schemaVersion: 1 as const, filename: workspace.filename, dev: String(reserved.dev), ino: String(reserved.ino),
+        bookId: facts.id, contentHash: facts.contentHash }
+      const documents: IndexWorkerInput['documents'] = [
+        { field: 'body', source: { id: `${facts.id}:body`, bookId: facts.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
+        { field: 'title', source: { id: `${facts.id}:title`, bookId: facts.id, text: facts.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
+      ]
+      await runWorker(workerFile, { ...capability, documents }, context.signal, () => progress(1))
+      current(); progress(2)
+      await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [] }, context.signal, (phase) => progress(2 + phase))
+      current()
+      await workspace.publishRepair(() => { current(); return context.enterCommit() }, previous, context.signal)
+      progress(6)
+      if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引重建未完成。')
+    } finally { await workspace.cleanup() }
+  }
+}
