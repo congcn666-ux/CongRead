@@ -44,6 +44,20 @@ async function terminal(coordinator: TaskCoordinator, id: string, state: 'succee
 }
 
 describe.each(['json', 'sqlite'] as const)('%s 后处理分发与独立确认', (kind) => {
+  it('书架读取失败不阻断启动、不确认待办，存储恢复后可再次分发', async () => {
+    const { service, library, coordinator, queue } = setup(kind), book = await service.import(source)
+    const filename = path.join(userData, 'books', book.id, POST_IMPORT_FILE)
+    const pending = await files.readFile(filename), processor = vi.fn(async () => undefined)
+    queue.register('index', processor)
+    vi.spyOn(library, 'list').mockRejectedValueOnce(new Error('unavailable library'))
+    await expect(queue.resume()).resolves.toBeUndefined()
+    expect(processor).not.toHaveBeenCalled(); expect(coordinator.list()).toEqual([])
+    expect(await files.readFile(filename)).toEqual(pending)
+    await queue.resume()
+    await vi.waitFor(() => expect(coordinator.list()[0]?.state).toBe('succeeded'))
+    expect(processor).toHaveBeenCalledOnce()
+    expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
+  })
   it('没有处理器就保留待办，不伪造任务或成功状态', async () => {
     const { service, coordinator, queue } = setup(kind), book = await service.import(source)
     expect(await queue.dispatch(book)).toEqual([]); await queue.resume()

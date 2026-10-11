@@ -48,7 +48,11 @@ export class PostImportQueue {
 
   async resume(): Promise<void> {
     if (this.processors.size === 0) return
-    for (const book of await this.library.list()) {
+    // Rebuildable background work must not bypass the legacy UI's storage error path.
+    // Import recovery is a separate, strict startup barrier; no pending work is acknowledged here.
+    let books: Book[]
+    try { books = await this.library.list() } catch { return }
+    for (const book of books) {
       // One bad/rebuildable work manifest must not prevent other books or reading from opening.
       await this.dispatch(book).catch(() => undefined)
     }

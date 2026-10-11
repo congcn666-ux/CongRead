@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import mainConfig from '../../vite.main.config'
 import preloadConfig from '../../vite.preload.config'
+import workerConfig from '../../vite.search-worker.config'
+import rendererConfig from '../../vite.renderer.config'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 function entryFileName(config: typeof mainConfig): unknown {
   const output = config.build?.rollupOptions?.output
@@ -9,11 +13,25 @@ function entryFileName(config: typeof mainConfig): unknown {
 }
 
 describe('Electron 构建入口', () => {
+  it('Renderer 输出与 Main 的打包加载位置一致，不落入源码目录', () => {
+    expect(rendererConfig.root).toBe(path.resolve('src/renderer'))
+    expect(rendererConfig.base).toBe('./')
+    expect(rendererConfig.build?.outDir).toBe(path.resolve('.vite/renderer/main_window'))
+    expect(path.isAbsolute(rendererConfig.build?.outDir ?? '')).toBe(true)
+  })
   it('生成 package.json 所引用的主进程文件', () => {
     expect(entryFileName(mainConfig)).toBe('main.js')
   })
 
   it('生成 BrowserWindow 所引用的预加载文件', () => {
     expect(entryFileName(preloadConfig)).toBe('preload.js')
+  })
+  it('Forge 和独立构建均生成真实索引线程入口', () => {
+    expect(entryFileName(workerConfig)).toBe('search-worker.js')
+    const forge = readFileSync(path.resolve('forge.config.ts'), 'utf8')
+    expect(forge).toContain("entry: 'src/main/services/search/worker-entry.ts', config: 'vite.search-worker.config.ts'")
+    const standalone = readFileSync(path.resolve('scripts/build.mjs'), 'utf8')
+    expect(standalone).toContain("ssr: path.join(projectRoot, 'src/main/services/search/worker-entry.ts')")
+    expect(standalone).toContain("entryFileNames: 'search-worker.js'")
   })
 })
