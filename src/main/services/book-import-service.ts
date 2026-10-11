@@ -9,9 +9,17 @@ import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
 import { ImportWorkspace } from './import/workspace'
+import { checkTxtAbort } from '../formats/txt/stream'
 import type { BookImportRepositoryContract } from './repository-contracts'
 
 export { decodeText, type DecodedText } from '../formats/txt/decode'
+
+export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoot'> {
+  readonly signal?: AbortSignal
+  readonly reportProgress?: (progress: { phase: 'digest' | 'parse'; completedBytes: number; totalBytes: number }) => void
+  /** A task coordinator must atomically enter its non-cancellable commit phase here. */
+  readonly enterCommit?: () => boolean
+}
 
 export class BookImportService {
   private readonly booksRoot: string
@@ -25,22 +33,35 @@ export class BookImportService {
     this.adapters = new BookFormatAdapterRegistry([new TxtFormatAdapter({ read: (id) => this.read(id) })])
   }
 
-  async import(filePath: string, options: Pick<ImportSourceOptions, 'allowedRoot'> = {}): Promise<Book> {
+  async import(filePath: string, options: BookImportOptions = {}): Promise<Book> {
     const id = randomUUID()
     let workspace: ImportWorkspace | undefined, pendingBook: Book | undefined, recordAttempted = false
     let source: OpenedImportSource | undefined
     try {
-      source = await openImportSource(filePath, { ...options, formats: this.adapters.listFormats() })
+      const signal = options.signal ?? new AbortController().signal
+      if (!(signal instanceof AbortSignal)) throw new ImportError('INVALID_REQUEST')
+      checkTxtAbort(signal)
+      source = await openImportSource(filePath, { allowedRoot: options.allowedRoot, formats: this.adapters.listFormats() })
+      checkTxtAbort(signal)
       const adapter = this.adapters.get('txt')
       if (!(await adapter.probe(source)).matched) throw new ImportError('UNSUPPORTED_FORMAT')
-      const signal = new AbortController().signal
-      const digest = await digestTxtSource(source, signal)
+      let digestProgress = 0, parseProgress = 0
+      const totalBytes = source.byteLength
+      const digest = await digestTxtSource(source, signal, { onRawChunk: (_chunk, completedBytes) => {
+        digestProgress = Math.max(digestProgress, completedBytes)
+        options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
+      } })
       const contentHash = digest.contentHash
       if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
-      workspace = await ImportWorkspace.create(this.userDataPath, id)
+      checkTxtAbort(signal)
+      workspace = await ImportWorkspace.create(this.userDataPath, id, this.library.importBackend)
       const temporaryDirectory = workspace.temporaryDirectory
       const parsed = await adapter.import(source, { temporaryDirectory,
-        signal, reportProgress: () => undefined })
+        signal, reportProgress: (completedBytes) => {
+          parseProgress = Math.max(parseProgress, completedBytes)
+          options.reportProgress?.({ phase: 'parse', completedBytes: parseProgress, totalBytes })
+        } })
+      checkTxtAbort(signal)
       await workspace.validateAssets(parsed.assets)
       const produced = await digestCanonicalFile(path.join(temporaryDirectory, 'content.txt'), signal)
       if (parsed.format !== 'txt' || parsed.contentLength !== digest.contentLength ||
@@ -55,6 +76,8 @@ export class BookImportService {
       await source.assertUnchanged()
       await workspace.validateAssets(parsed.assets)
       await workspace.writeIntent(book)
+      checkTxtAbort(signal)
+      if (options.enterCommit && !options.enterCommit()) throw new ImportError('CANCELLED')
       pendingBook = book
       recordAttempted = true
       await this.library.add(book)

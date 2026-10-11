@@ -446,10 +446,12 @@ export class SqliteBookRepository {
 }
 
 export class SqliteLibraryRepository implements LibraryRepositoryContract {
+  readonly importBackend = 'sqlite' as const
   constructor(private readonly books: SqliteBookRepository) {}
 
   async list(): Promise<Book[]> { return sortBooksByRecent((await this.books.list()).map(toLegacyBook)) }
   async get(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId)) }
+  async getForImportRecovery(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId, true)) }
   async findByHash(contentHash: string): Promise<Book | null> {
     const value = await this.books.findByHash(contentHash)
     return value === null ? null : toLegacyBook(value)

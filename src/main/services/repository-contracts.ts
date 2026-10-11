@@ -1,8 +1,11 @@
 import type { Book, ReaderSettings } from '../../shared/models'
 
 export interface LibraryRepositoryContract {
+  readonly importBackend: 'legacy-json' | 'sqlite'
   list(): Promise<Book[]>
   get(bookId: string): Promise<Book>
+  /** Startup recovery must also protect records hidden by soft deletion. */
+  getForImportRecovery(bookId: string): Promise<Book>
   findByHash(contentHash: string): Promise<Book | null>
   add(book: Book): Promise<Book>
   /** Atomically discard only this untouched import; true also means the record is already absent. */
@@ -14,7 +17,7 @@ export interface LibraryRepositoryContract {
 
 export type BookImportRepositoryContract = Pick<
   LibraryRepositoryContract,
-  'get' | 'findByHash' | 'add' | 'remove' | 'discardImport'
+  'get' | 'getForImportRecovery' | 'findByHash' | 'add' | 'remove' | 'discardImport' | 'importBackend'
 >
 
 export interface SettingsRepositoryContract {

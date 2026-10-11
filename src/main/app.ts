@@ -9,6 +9,8 @@ import { TaskCoordinator } from './services/tasks/coordinator'
 import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycle'
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
+import { recoverImports } from './services/import/recovery'
+import { LibraryRepository } from './services/library-repository'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -112,7 +114,10 @@ app.whenReady().then(async () => {
   let disposeRepositories: () => void
   let disposeTasks: () => void
   const coordinator = new TaskCoordinator()
+  let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
+    await recoverImports(app.getPath('userData'), storage.repositories?.library ?? new LibraryRepository(app.getPath('userData')))
+    failureStage = 'ipc_registration'
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
     try {
       disposeTasks = registerTaskIpc(coordinator)
@@ -122,7 +127,7 @@ app.whenReady().then(async () => {
     }
   } catch {
     storage.close()
-    writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'ipc_registration' })
+    writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: failureStage })
     app.quit()
     return
   }

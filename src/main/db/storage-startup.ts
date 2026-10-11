@@ -25,7 +25,7 @@ export interface StorageLogRecord {
   readonly event: StorageLogEvent
   readonly result: StorageLogResult
   readonly reason?: string
-  readonly stage?: 'inspect' | 'repository_smoke' | 'ipc_registration' | 'stable_marker'
+  readonly stage?: 'inspect' | 'repository_smoke' | 'ipc_registration' | 'stable_marker' | 'import_recovery'
   readonly runId?: string
 }
 

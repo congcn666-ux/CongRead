@@ -7,7 +7,7 @@ import { DatabaseConnection } from '../../src/main/db/connection'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { LibraryRepository } from '../../src/main/services/library-repository'
-import { IMPORT_INTENT_FILE } from '../../src/main/services/import/workspace'
+import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../../src/main/services/import/workspace'
 import type { LibraryRepositoryContract } from '../../src/main/services/repository-contracts'
 import type { Book } from '../../src/shared/models'
 
@@ -58,7 +58,7 @@ describe.each(['json', 'sqlite'] as const)('%s 单项提交与补偿', (kind) =>
         const intent = JSON.parse(await files.readFile(path.join(String(from), IMPORT_INTENT_FILE), 'utf8')) as { book: Book }
         expect(intent.book.id).toBe(stored.id)
         await expect(files.lstat(to)).rejects.toMatchObject({ code: 'ENOENT' })
-        expect((await files.readdir(from)).sort()).toEqual(['content.txt', IMPORT_INTENT_FILE, 'source.bin'].sort())
+        expect((await files.readdir(from)).sort()).toEqual(['content.txt', IMPORT_INTENT_FILE, IMPORT_OWNER_FILE, 'source.bin'].sort())
         checked = true
       }
       await actualFiles.rename(from, to)

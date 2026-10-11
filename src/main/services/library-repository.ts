@@ -12,6 +12,7 @@ import type { LibraryRepositoryContract } from './repository-contracts'
 import { matchesPendingImport } from './import/ownership'
 
 export class LibraryRepository implements LibraryRepositoryContract {
+  readonly importBackend = 'legacy-json' as const
   private readonly filePath: string
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -48,6 +49,8 @@ export class LibraryRepository implements LibraryRepositoryContract {
       return book
     })
   }
+
+  getForImportRecovery(bookId: string): Promise<Book> { return this.get(bookId) }
 
   findByHash(contentHash: string): Promise<Book | null> {
     return this.enqueue(async () =>
