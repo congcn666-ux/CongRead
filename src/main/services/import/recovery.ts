@@ -60,6 +60,7 @@ export async function recoverImports(userDataPath: string, library: BookImportRe
     await workspace.validateAssets(TXT_ASSETS)
     const latest = await existing(library, id)
     if (!latest || !sameContent(latest, stored)) throw new ImportError('STORAGE_FAILED')
+    await workspace.queuePostProcessing(stored)
     if (!published) await workspace.publish()
     await workspace.complete()
     recovered += 1

@@ -75,6 +75,7 @@ export class BookImportService {
       }
       await source.assertUnchanged()
       await workspace.validateAssets(parsed.assets)
+      await workspace.queuePostProcessing(book)
       await workspace.writeIntent(book)
       checkTxtAbort(signal)
       if (options.enterCommit && !options.enterCommit()) throw new ImportError('CANCELLED')

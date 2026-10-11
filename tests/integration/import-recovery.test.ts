@@ -9,6 +9,7 @@ import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { digestCanonicalFile } from '../../src/main/services/import/digest'
 import { recoverImports } from '../../src/main/services/import/recovery'
+import { POST_IMPORT_FILE } from '../../src/main/services/import/post-processing'
 import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE, ImportWorkspace } from '../../src/main/services/import/workspace'
 import { LibraryRepository } from '../../src/main/services/library-repository'
 import type { LibraryRepositoryContract } from '../../src/main/services/repository-contracts'
@@ -48,7 +49,7 @@ async function stage(library: LibraryRepositoryContract, committed = true) {
 }
 async function expectReadable(library: LibraryRepositoryContract, book: Book) {
   expect((await new BookImportService(userData, library).read(book.id)).text).toBe('恢复正文\n第二行')
-  expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', 'source.bin'])
+  expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', POST_IMPORT_FILE, 'source.bin'].sort())
 }
 
 describe.each(['json', 'sqlite'] as const)('%s 重启恢复', (kind) => {
@@ -173,7 +174,7 @@ it('凭据删除失败不反转成功导入，下一次启动收尾且保持可�
     vi.mocked(files.unlink).mockRejectedValueOnce(new Error('owner unlink failed'))
   })
   const book = await new BookImportService(userData, library).import(source)
-  expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', IMPORT_OWNER_FILE, 'source.bin'].sort())
+  expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', IMPORT_OWNER_FILE, POST_IMPORT_FILE, 'source.bin'].sort())
   expect(await recoverImports(userData, repository('json'))).toEqual({ recovered: 1, cleaned: 0 })
   await expectReadable(library, book)
 })

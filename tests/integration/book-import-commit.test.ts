@@ -8,6 +8,7 @@ import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { LibraryRepository } from '../../src/main/services/library-repository'
 import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../../src/main/services/import/workspace'
+import { POST_IMPORT_FILE } from '../../src/main/services/import/post-processing'
 import type { LibraryRepositoryContract } from '../../src/main/services/repository-contracts'
 import type { Book } from '../../src/shared/models'
 
@@ -58,7 +59,7 @@ describe.each(['json', 'sqlite'] as const)('%s 单项提交与补偿', (kind) =>
         const intent = JSON.parse(await files.readFile(path.join(String(from), IMPORT_INTENT_FILE), 'utf8')) as { book: Book }
         expect(intent.book.id).toBe(stored.id)
         await expect(files.lstat(to)).rejects.toMatchObject({ code: 'ENOENT' })
-        expect((await files.readdir(from)).sort()).toEqual(['content.txt', IMPORT_INTENT_FILE, IMPORT_OWNER_FILE, 'source.bin'].sort())
+        expect((await files.readdir(from)).sort()).toEqual(['content.txt', IMPORT_INTENT_FILE, IMPORT_OWNER_FILE, POST_IMPORT_FILE, 'source.bin'].sort())
         checked = true
       }
       await actualFiles.rename(from, to)
@@ -66,7 +67,7 @@ describe.each(['json', 'sqlite'] as const)('%s 单项提交与补偿', (kind) =>
     const book = await service.import(filePath)
     expect(checked).toBe(true)
     expect((await service.read(book.id)).text).toBe('事务正文')
-    expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', 'source.bin'])
+    expect((await files.readdir(path.join(userData, 'books', book.id))).sort()).toEqual(['content.txt', POST_IMPORT_FILE, 'source.bin'].sort())
   })
 
   it('数据库写入故障不发布目录，且不留下记录、进度或临时资产', async () => {

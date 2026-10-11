@@ -8,6 +8,7 @@ import { ImportError } from './errors'
 import { inspectImportPath, normalizeImportPath } from './source'
 import { exactKeys, parseImportIntent, readImportControl, record } from './control'
 import type { BookImportRepositoryContract } from '../repository-contracts'
+import { createPostImportWork, parsePostImportWork, POST_IMPORT_FILE } from './post-processing'
 
 export const IMPORT_INTENT_FILE = 'import.pending.json'
 export const IMPORT_OWNER_FILE = 'import.owner.json'
@@ -46,6 +47,7 @@ export class ImportWorkspace {
   private readonly assetIdentities = new Map<string, Stats>()
   private intentIdentity: Stats | undefined
   private ownerIdentity: Stats | undefined
+  private processingIdentity: Stats | undefined
   readonly temporaryDirectory: string
   readonly bookDirectory: string
 
@@ -138,7 +140,9 @@ export class ImportWorkspace {
       this.assetIdentities.set(asset.relativePath, stats)
     }
     const entries = await readdir(this.published ? this.bookDirectory : this.temporaryDirectory)
-    if (entries.some((name) => !names.has(name) && name !== IMPORT_INTENT_FILE && name !== IMPORT_OWNER_FILE)) throw new ImportError('INVALID_CONTENT')
+    if (entries.some((name) => !names.has(name) && name !== IMPORT_INTENT_FILE && name !== IMPORT_OWNER_FILE && name !== POST_IMPORT_FILE)) {
+      throw new ImportError('INVALID_CONTENT')
+    }
     await this.assertOwned()
   }
 
@@ -155,9 +159,29 @@ export class ImportWorkspace {
     const entries = await readdir(this.temporaryDirectory)
     const owner = await inspectImportPath(path.join(this.temporaryDirectory, IMPORT_OWNER_FILE), 'file')
     if (!this.ownerIdentity || !sameFile(owner.stats, this.ownerIdentity) || owner.stats.nlink !== 1 ||
-      entries.length !== 4 || entries.some((name) => !this.assetIdentities.has(name) && name !== IMPORT_INTENT_FILE && name !== IMPORT_OWNER_FILE)) {
+      entries.length !== 4 + (this.processingIdentity ? 1 : 0) || entries.some((name) => !this.assetIdentities.has(name) &&
+        name !== IMPORT_INTENT_FILE && name !== IMPORT_OWNER_FILE && !(this.processingIdentity && name === POST_IMPORT_FILE))) {
       throw new ImportError('INVALID_CONTENT')
     }
+    if (this.processingIdentity) {
+      const processing = await inspectImportPath(path.join(this.temporaryDirectory, POST_IMPORT_FILE), 'file')
+      if (!sameFile(processing.stats, this.processingIdentity) || processing.stats.nlink !== 1) throw new ImportError('INVALID_CONTENT')
+    }
+  }
+
+  async queuePostProcessing(book: Book): Promise<void> {
+    await this.assertOwned()
+    if (book.id !== this.id) throw new ImportError('INVALID_REQUEST')
+    const directory = this.published ? this.bookDirectory : this.temporaryDirectory, filename = path.join(directory, POST_IMPORT_FILE)
+    let control = await readImportControl(filename, 1024)
+    if (!control) {
+      await createPostImportWork(directory, book)
+      control = await readImportControl(filename, 1024)
+    }
+    if (!control) throw new ImportError('STORAGE_FAILED')
+    parsePostImportWork(control.value, book)
+    this.processingIdentity = control.identity
+    await this.assertOwned()
   }
 
   async writeIntent(book: Book): Promise<void> {
