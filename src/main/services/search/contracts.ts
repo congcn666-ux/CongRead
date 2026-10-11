@@ -6,6 +6,15 @@ import { isSearchField, isSearchHash, isSearchIdentifier, isSearchLocator, isSea
 export const SEARCH_CHUNK_LENGTH = 4096
 export const SEARCH_CHUNK_OVERLAP = 128
 
+/** Internal optimistic update: replace complete affected fields, never patch overlapping chunks in place. */
+export interface SearchFieldUpdate {
+  readonly bookId: string
+  readonly contentHash: string
+  readonly expectedContentHash: string
+  readonly expectedGeneration: string
+  readonly fields: readonly SearchField[]
+}
+
 interface SearchDocumentBase {
   readonly schemaVersion: 1
   readonly indexVersion: typeof SEARCH_INDEX_VERSION
