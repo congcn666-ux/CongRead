@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
-import { isSearchHash, isSearchIdentifier, isSearchIndexStatus, SEARCH_INDEX_VERSION, type SearchIndexStatus } from '../../../shared/search'
+import { isSearchHash, isSearchIdentifier, isSearchIndexStatus, parseSearchQuery, SEARCH_INDEX_VERSION,
+  type SearchIndexStatus, type SearchPage } from '../../../shared/search'
 import { DatabaseConnection, StorageError } from '../../db/connection'
 import { AppError } from '../errors'
 import { isSearchDocument, type SearchDocument } from './contracts'
+import { invalidQuery, queryCachedBook, validateSearchBookFacts, type SearchBookFacts } from './query-book'
 
 export const SEARCH_CACHE_APPLICATION_ID = 0x43475349 // CGSI, not the fact database.
 export const MAX_SEARCH_CHUNKS_PER_BOOK = 65_536
@@ -74,6 +76,25 @@ export class SearchRepository {
   }
 
   getGeneration(): string { return this.connection.run(generation) }
+
+  queryBook(book: SearchBookFacts, input: unknown): SearchPage {
+    validateSearchBookFacts(book)
+    let query
+    try { query = parseSearchQuery(input) } catch { return invalidQuery() }
+    return this.connection.run((database) => {
+      // A read snapshot binds generation, counts and rows even if another connection replaces the cache.
+      if (database.isTransaction) invalidQuery()
+      database.exec('BEGIN')
+      try {
+        const result = queryCachedBook(database, book, query, this.getStatus(book), generation(database))
+        database.exec('COMMIT')
+        return result
+      } catch (error) {
+        try { database.exec('ROLLBACK') } catch { /* Keep the original safe error. */ }
+        throw error
+      }
+    })
+  }
 
   getStatus(book: IndexBook): SearchIndexStatus {
     validateBook(book)
