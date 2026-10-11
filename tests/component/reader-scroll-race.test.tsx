@@ -1,0 +1,70 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CongReadApi } from '../../src/shared/ipc-contract'
+import type { Book } from '../../src/shared/models'
+import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
+import { useAppStore } from '../../src/renderer/stores/app-store'
+
+const virtualizer = vi.hoisted(() => ({ scrollToIndex: vi.fn(), measure: vi.fn(), measureElement: vi.fn(),
+  getTotalSize: () => 2000, getVirtualItems: () => [{ index: 0, start: 0, end: 1000, key: 'first', size: 1000, lane: 0 }] }))
+vi.mock('@tanstack/react-virtual', () => ({ useVirtualizer: () => virtualizer }))
+const book: Book = { id: '11111111-1111-4111-8111-111111111111', title: '测试书', originalFileName: 'book.txt', originalPath: '',
+  sourceEncoding: 'utf-8', contentHash: 'a'.repeat(64), contentLength: 4, importedAt: '2026-10-11T00:00:00.000Z', lastReadAt: null,
+  progress: { anchorOffset: 0, percentage: 0, updatedAt: null } }
+const originalSetFontSize = useAppStore.getState().setFontSize
+let frames: Map<number, FrameRequestCallback>, nextFrame: number
+beforeEach(() => {
+  vi.clearAllMocks(); frames = new Map(); nextFrame = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { const id = ++nextFrame; frames.set(id, callback); return id })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  useAppStore.setState({ selectedBookId: book.id, fontSize: 20, error: null, books: [book],
+    setFontSize: async (fontSize) => { useAppStore.setState({ fontSize }) } })
+  window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '原始正文' } }),
+    updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }) } as unknown as CongReadApi
+})
+afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi.unstubAllGlobals() })
+async function open() {
+  render(<ReaderPage />)
+  await screen.findByRole('heading', { name: book.title })
+  const reader = screen.getByTestId('reader-scroll')
+  Object.defineProperties(reader, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 },
+    scrollTop: { configurable: true, writable: true, value: 0 } })
+  return reader
+}
+async function flushFrames() {
+  const callbacks = [...frames.values()]; frames.clear()
+  await act(async () => { for (const callback of callbacks) callback(0) })
+}
+function scroll(reader: HTMLElement) { reader.scrollTop = 400; fireEvent.scroll(reader) }
+describe('阅读定位回调不能覆盖更晚滚动', () => {
+  it('没有新滚动时仍恢复原定位', async () => {
+    await open(); await flushFrames()
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+  })
+  it('初始恢复帧执行前的新滚动使旧恢复失效', async () => {
+    const reader = await open(); scroll(reader); await flushFrames()
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+  })
+  it.each(['awaiting-settings', 'queued-frame'] as const)('字号 %s 期间的新滚动不被旧锚点覆盖，仍重新测量', async (phase) => {
+    const reader = await open(); await flushFrames(); virtualizer.scrollToIndex.mockClear()
+    let resolve!: () => void
+    const saving = new Promise<void>((done) => { resolve = done })
+    useAppStore.setState({ setFontSize: async (fontSize) => { useAppStore.setState({ fontSize }); await saving } })
+    fireEvent.click(screen.getByRole('button', { name: '增大字号' }))
+    if (phase === 'awaiting-settings') scroll(reader)
+    await act(async () => { resolve(); await saving })
+    if (phase === 'queued-frame') scroll(reader)
+    await flushFrames()
+    expect(virtualizer.measure).toHaveBeenCalledOnce()
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+  })
+  it('没有新滚动时字号变化仍按锚点恢复', async () => {
+    await open(); await flushFrames(); virtualizer.scrollToIndex.mockClear()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '增大字号' })) })
+    await flushFrames()
+    expect(virtualizer.measure).toHaveBeenCalledOnce()
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+  })
+})

@@ -24,6 +24,7 @@ export function ReaderPage() {
   const [readingPercentage, setReadingPercentage] = useState(0)
   const scrollElementRef = useRef<HTMLDivElement>(null)
   const pendingAnchorRef = useRef(0)
+  const scrollRevisionRef = useRef(0)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const blocks = useMemo(() => splitTextIntoBlocks(content?.text ?? ''), [content?.text])
@@ -78,7 +79,10 @@ export function ReaderPage() {
   useEffect(() => {
     if (!content || blocks.length === 0) return
     const index = findBlockIndexForOffset(blocks, content.book.progress.anchorOffset)
-    const frame = requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align: 'start' }))
+    const revision = scrollRevisionRef.current
+    const frame = requestAnimationFrame(() => {
+      if (scrollRevisionRef.current === revision) virtualizer.scrollToIndex(index, { align: 'start' })
+    })
     return () => cancelAnimationFrame(frame)
   }, [blocks, content, virtualizer])
 
@@ -98,6 +102,7 @@ export function ReaderPage() {
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
+    scrollRevisionRef.current += 1
     const scrollTop = scrollElement.scrollTop
     const scrollableDistance = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight)
     const isAtBottom = scrollableDistance > 0 && scrollTop >= scrollableDistance - 1
@@ -118,10 +123,13 @@ export function ReaderPage() {
 
   const changeFontSize = async (nextSize: number) => {
     const anchor = pendingAnchorRef.current
+    const revision = scrollRevisionRef.current
     await setFontSize(nextSize)
     requestAnimationFrame(() => {
       virtualizer.measure()
-      virtualizer.scrollToIndex(findBlockIndexForOffset(blocks, anchor), { align: 'start' })
+      if (scrollRevisionRef.current === revision) {
+        virtualizer.scrollToIndex(findBlockIndexForOffset(blocks, anchor), { align: 'start' })
+      }
     })
   }
 
