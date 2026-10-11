@@ -1,4 +1,5 @@
-import { constants, type Stats } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { constants, type BigIntStats, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { isBookFormat, type BookFormat } from '../../../shared/domain'
@@ -45,9 +46,9 @@ function inside(root: string, candidate: string): boolean {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
-function sameIdentity(left: Stats, right: Stats): boolean {
+function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size &&
-    left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs
+    left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
 }
 
 function fileSize(stats: Stats): void {
@@ -98,18 +99,23 @@ export async function openImportSource(filePath: string, options: ImportSourceOp
       if (!inside(allowedRoot, resolved)) throw new ImportError('PATH_NOT_ALLOWED')
       await inspectImportPath(allowedRoot, 'directory')
     }
-    const { stats: before, canonical } = await inspectImportPath(resolved, 'file')
-    fileSize(before)
+    const { stats, canonical } = await inspectImportPath(resolved, 'file')
+    fileSize(stats)
+    const before = await lstat(canonical, { bigint: true })
     const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
     handle = await open(canonical, flags)
-    const opened = await handle.stat(), ownedHandle = handle
+    const opened = await handle.stat({ bigint: true }), ownedHandle = handle
     if (!opened.isFile() || !sameIdentity(before, opened)) throw new ImportError('PATH_NOT_ALLOWED')
+    if (opened.size > BigInt(MAX_BOOK_BYTES)) throw new ImportError('CONTENT_TOO_LARGE')
+    if (opened.size === 0n) throw new ImportError('EMPTY_FILE')
+    const byteLength = Number(opened.size)
     let closed = false
-    const assertUnchanged = async (): Promise<void> => {
+    const assertIdentity = async (): Promise<void> => {
       if (closed) throw new ImportError('FILE_NOT_READABLE')
       try {
         if (allowedRoot !== undefined) await inspectImportPath(allowedRoot, 'directory')
-        const { stats: current } = await inspectImportPath(resolved, 'file'), actual = await ownedHandle.stat()
+        await inspectImportPath(resolved, 'file')
+        const current = await lstat(resolved, { bigint: true }), actual = await ownedHandle.stat({ bigint: true })
         if (!actual.isFile() || !sameIdentity(opened, current) || !sameIdentity(opened, actual)) {
           throw new ImportError('PATH_NOT_ALLOWED')
         }
@@ -117,36 +123,53 @@ export async function openImportSource(filePath: string, options: ImportSourceOp
         throw new ImportError('PATH_NOT_ALLOWED')
       }
     }
-    await assertUnchanged()
-    const header = Buffer.alloc(Math.min(opened.size, MAX_IMPORT_HEADER_BYTES))
-    let headerLength = 0
-    while (headerLength < header.length) {
-      const { bytesRead } = await ownedHandle.read(header, headerLength, header.length - headerLength, headerLength)
-      if (bytesRead === 0) throw new ImportError('FILE_NOT_READABLE')
-      headerLength += bytesRead
+    await assertIdentity()
+    const header = Buffer.alloc(Math.min(byteLength, MAX_IMPORT_HEADER_BYTES))
+    const digest = async (captureHeader = false): Promise<string> => {
+      const hash = createHash('sha256'), buffer = Buffer.alloc(64 * 1024)
+      let position = 0
+      while (position < byteLength) {
+        const { bytesRead } = await ownedHandle.read(buffer, 0, Math.min(buffer.length, byteLength - position), position)
+        if (bytesRead === 0) throw new ImportError('PATH_NOT_ALLOWED')
+        if (captureHeader && position < header.length) buffer.copy(header, position, 0, Math.min(bytesRead, header.length - position))
+        hash.update(buffer.subarray(0, bytesRead)); position += bytesRead
+      }
+      return hash.digest('hex')
     }
-    await assertUnchanged()
+    // Filesystems may report identical timestamps for fast same-length rewrites. Pin bytes as well as identity.
+    const openedDigest = await digest(true)
+    await assertIdentity()
+    const assertUnchanged = async (): Promise<void> => {
+      try {
+        await assertIdentity()
+        const currentDigest = await digest()
+        await assertIdentity()
+        if (currentDigest !== openedDigest) throw new ImportError('PATH_NOT_ALLOWED')
+      } catch (error) { throw sourceError(error) }
+    }
     const result: OpenedImportSource = Object.freeze({
-      filePath: canonical, fileName: path.basename(canonical), format, byteLength: opened.size,
-      header: header.subarray(0, headerLength), assertUnchanged,
+      filePath: canonical, fileName: path.basename(canonical), format, byteLength,
+      header, assertUnchanged,
       async *readChunks(signal: AbortSignal): AsyncIterable<Uint8Array> {
         let position = 0
+        const hash = createHash('sha256')
         try {
           if (signal.aborted) throw new ImportError('CANCELLED')
-          await assertUnchanged()
+          await assertIdentity()
           while (true) {
             if (signal.aborted) throw new ImportError('CANCELLED')
-            const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, opened.size - position + 1))
+            const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, byteLength - position + 1))
             const read = await ownedHandle.read(buffer, 0, buffer.length, position)
             if (signal.aborted) throw new ImportError('CANCELLED')
             if (read.bytesRead === 0) break
             position += read.bytesRead
             if (position > MAX_BOOK_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
-            if (position > opened.size) throw new ImportError('PATH_NOT_ALLOWED')
+            if (position > byteLength) throw new ImportError('PATH_NOT_ALLOWED')
+            hash.update(buffer.subarray(0, read.bytesRead))
             yield buffer.subarray(0, read.bytesRead)
           }
-          if (position !== opened.size) throw new ImportError('PATH_NOT_ALLOWED')
-          await assertUnchanged()
+          if (position !== byteLength || hash.digest('hex') !== openedDigest) throw new ImportError('PATH_NOT_ALLOWED')
+          await assertIdentity()
         } catch (error) {
           if (signal.aborted) throw new ImportError('CANCELLED')
           throw sourceError(error)

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import * as files from 'node:fs/promises'
+import type { BigIntStats, Stats } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -187,6 +188,35 @@ describe('导入源真实路径与只读句柄', () => {
     if (change === 'shrink') await files.truncate(filePath, 1)
     else if (change === 'grow') await files.appendFile(filePath, '增加')
     else await files.writeFile(filePath, Buffer.from('别的正文'))
+    await expect(read(source)).rejects.toMatchObject({ code: 'PATH_NOT_ALLOWED' })
+    await expect(source.assertUnchanged()).rejects.toMatchObject({ code: 'PATH_NOT_ALLOWED' })
+  })
+
+  it('相同大小和完全相同时间戳的尾部改写也不能复用旧正文摘要', async () => {
+    const original = Buffer.from('x'.repeat(9000) + '原始尾部')
+    await files.writeFile(filePath, original)
+    const pinned = await actualFiles.lstat(filePath, { bigint: true }), numeric = await actualFiles.lstat(filePath)
+    const fixed = <T extends BigIntStats | Stats>(stats: T): T => Object.assign(Object.create(stats) as T,
+      typeof stats.size === 'bigint' ? { mtimeMs: pinned.mtimeMs, ctimeMs: pinned.ctimeMs, mtimeNs: pinned.mtimeNs, ctimeNs: pinned.ctimeNs }
+        : { mtimeMs: numeric.mtimeMs, ctimeMs: numeric.ctimeMs })
+    vi.mocked(files.lstat).mockImplementation(async (candidate, options) => {
+      const stats = await actualFiles.lstat(candidate, options)
+      return String(candidate) === filePath ? fixed(stats) : stats
+    })
+    vi.mocked(files.open).mockImplementation(async (candidate, flags, mode) => {
+      const handle = await actualFiles.open(candidate, flags, mode)
+      if (String(candidate) === filePath) {
+        const stat = handle.stat.bind(handle)
+        vi.spyOn(handle, 'stat').mockImplementation(async (options) => {
+          const stats = await stat(options)
+          return fixed(stats)
+        })
+      }
+      return handle
+    })
+    const source = await acquire()
+    await files.writeFile(filePath, Buffer.from('x'.repeat(9000) + '改写尾部'))
+    expect((await files.readFile(filePath)).subarray(0, 4096)).toEqual(source.header)
     await expect(read(source)).rejects.toMatchObject({ code: 'PATH_NOT_ALLOWED' })
     await expect(source.assertUnchanged()).rejects.toMatchObject({ code: 'PATH_NOT_ALLOWED' })
   })
