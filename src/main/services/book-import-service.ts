@@ -11,6 +11,7 @@ import { openImportSource, type ImportSourceOptions, type OpenedImportSource } f
 import { ImportWorkspace } from './import/workspace'
 import { checkTxtAbort } from '../formats/txt/stream'
 import type { BookImportRepositoryContract } from './repository-contracts'
+import type { PostImportQueue } from './import/post-processing-queue'
 
 export { decodeText, type DecodedText } from '../formats/txt/decode'
 
@@ -28,6 +29,7 @@ export class BookImportService {
   constructor(
     private readonly userDataPath: string,
     private readonly library: BookImportRepositoryContract,
+    private readonly postImportQueue?: Pick<PostImportQueue, 'dispatch'>,
   ) {
     this.booksRoot = path.join(userDataPath, 'books')
     this.adapters = new BookFormatAdapterRegistry([new TxtFormatAdapter({ read: (id) => this.read(id) })])
@@ -84,6 +86,8 @@ export class BookImportService {
       await this.library.add(book)
       await workspace.publish()
       await workspace.complete()
+      // Scheduling is independent: a missing/failed worker must not roll back a readable book.
+      void Promise.resolve().then(() => this.postImportQueue?.dispatch(book)).catch(() => undefined)
       return book
     } catch (error) {
       let canClean = !recordAttempted

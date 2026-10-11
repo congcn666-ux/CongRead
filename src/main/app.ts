@@ -11,6 +11,7 @@ import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 import { recoverImports } from './services/import/recovery'
 import { LibraryRepository } from './services/library-repository'
+import { PostImportQueue } from './services/import/post-processing-queue'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -116,9 +117,12 @@ app.whenReady().then(async () => {
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
-    await recoverImports(app.getPath('userData'), storage.repositories?.library ?? new LibraryRepository(app.getPath('userData')))
+    const library = storage.repositories?.library ?? new LibraryRepository(app.getPath('userData'))
+    await recoverImports(app.getPath('userData'), library)
+    const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
+    await postImportQueue.resume()
     failureStage = 'ipc_registration'
-    disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories)
+    disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
     try {
       disposeTasks = registerTaskIpc(coordinator)
     } catch (error) {

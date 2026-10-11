@@ -9,6 +9,7 @@ import { LibraryRepository } from '../services/library-repository'
 import { SettingsRepository } from '../services/settings-repository'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
+import type { PostImportQueue } from '../services/import/post-processing-queue'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -38,10 +39,10 @@ function assertSettings(value: unknown): asserts value is ReaderSettings {
   }
 }
 
-export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext): () => void {
+export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue): () => void {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
-  const books = new BookImportService(userDataPath, library)
+  const books = new BookImportService(userDataPath, library, postImportQueue)
   const registeredChannels: string[] = []
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
     ipcMain.handle(channel, listener)
