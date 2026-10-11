@@ -68,9 +68,25 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     expect(isQueryWorkerMessage(messages.status)).toBe(true)
     if (messages.status.type !== 'status') throw new Error('Status worker failed')
     expect(messages.status.status.state).toBe('ready')
+    const ipc = await page.evaluate(async (id) => ({
+      status: await window.congRead.search.status({ schemaVersion: 1, bookId: id }),
+      page: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId: id }, keyword: '第一章', pageSize: 1 }),
+      invalid: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'library' }, keyword: '第一章' }),
+    }), bookId)
+    expect(ipc.status).toMatchObject({ ok: true, value: { bookId, state: 'ready' } })
+    expect(ipc.page.ok).toBe(true)
+    if (!ipc.page.ok) throw new Error('Search IPC failed')
+    expect(ipc.page.value.items).toHaveLength(1)
+    expect(ipc.page.value.items[0]!.bookId).toBe(bookId)
+    expect(ipc.page.value.items[0]!.snippet.text).toContain('第一章')
+    expect(ipc.invalid).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
     await app.close()
     ;({ app, page } = await launch(userData))
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    const restored = await page.evaluate((id) => window.congRead.search.query({
+      schemaVersion: 1, scope: { kind: 'book', bookId: id }, keyword: '第一章',
+    }), bookId)
+    expect(restored).toMatchObject({ ok: true, value: { state: 'ready', total: ipc.page.value.total } })
     expect((await files.stat(filename)).ino).toBe(identity.ino)
     expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
   } finally { await app.close() }
@@ -93,6 +109,18 @@ test('缓存目录不可用只使索引失败，窗口和书籍阅读仍正常',
       })
     }))
     expect(state).toBe('failed')
+    const search = await page.evaluate(async () => {
+      const books = await window.congRead.listBooks()
+      if (!books.ok) throw new Error('Fixture unavailable')
+      const bookId = books.value[0]!.id
+      return {
+        status: await window.congRead.search.status({ schemaVersion: 1, bookId }),
+        page: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '第一章' }),
+      }
+    })
+    expect(search.status).toMatchObject({ ok: true, value: { state: 'failed' } })
+    expect(search.page).toMatchObject({ ok: true, value: { state: 'unavailable', total: null, items: [], coverage: { failedBooks: 1 } } })
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
     expect(await files.readFile(blocked, 'utf8')).toBe('preserve unknown file')
   } finally { await app.close() }
 })

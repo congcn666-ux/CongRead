@@ -8,6 +8,7 @@ export interface TaskShutdownSource {
 }
 
 export interface ApplicationResources {
+  readonly closeSearch?: () => void
   readonly closeTaskIpc: () => void
   readonly closeRepositories: () => void
   readonly closeStorage: () => void
@@ -19,6 +20,7 @@ export function installTaskShutdownLifecycle(app: ShutdownApp, coordinator: Task
   let resourcesClosed = false
   let quitRequested = false
   let disposed = false
+  let searchClosed = false
 
   const closeResources = (): void => {
     if (resourcesClosed) return
@@ -33,6 +35,10 @@ export function installTaskShutdownLifecycle(app: ShutdownApp, coordinator: Task
     event.preventDefault()
     if (shutdownStarted) return
     shutdownStarted = true
+    if (!searchClosed) {
+      searchClosed = true
+      try { resources.closeSearch?.() } catch { /* Read-only search cannot block durable shutdown. */ }
+    }
     let shutdown: Promise<TaskShutdownReport>
     try {
       shutdown = coordinator.beginShutdown()

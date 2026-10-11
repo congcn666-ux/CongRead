@@ -23,11 +23,16 @@ import {
   type TaskCancelResponse,
   type UpdatesCheckRequest,
   type UpdatesCheckResponse,
+  type SearchQueryRequest,
+  type SearchQueryResponse,
+  type SearchStatusRequest,
+  type SearchStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
 import type { ReaderSettings } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
+  parseBookSearchRequest,
   type V1IpcChannel,
   validateV1IpcRequest,
   validateV1IpcResponse,
@@ -44,8 +49,14 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
     return ipcFailure('INVALID_REQUEST', '请求参数无效。') as TResponse
   }
   try {
+    if (channel === V1_IPC_CHANNELS.search.query) {
+      const { sort: _sort, ...normalized } = parseBookSearchRequest(request)
+      request = normalized
+    } else if (channel === V1_IPC_CHANNELS.search.status) {
+      request = { schemaVersion: 1, bookId: (request as SearchStatusRequest).bookId }
+    }
     const response: unknown = await ipcRenderer.invoke(channel, request)
-    if (!validateV1IpcResponse(channel, response)) {
+    if (!validateV1IpcResponse(channel, response, request)) {
       return ipcFailure('INTERNAL_ERROR', '主进程返回了无效响应。') as TResponse
     }
     return response as TResponse
@@ -136,6 +147,12 @@ const v1Api: CongReadV1Api = Object.freeze({
     cancel: (request: TaskCancelRequest): Promise<TaskCancelResponse> =>
       invokeV1<TaskCancelResponse>(V1_IPC_CHANNELS.tasks.cancel, request),
     subscribe: subscribeToTasks,
+  }),
+  search: Object.freeze({
+    query: (request: SearchQueryRequest): Promise<SearchQueryResponse> =>
+      invokeV1<SearchQueryResponse>(V1_IPC_CHANNELS.search.query, request),
+    status: (request: SearchStatusRequest): Promise<SearchStatusResponse> =>
+      invokeV1<SearchStatusResponse>(V1_IPC_CHANNELS.search.status, request),
   }),
 })
 

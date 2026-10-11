@@ -24,4 +24,8 @@ export const V1_IPC_CHANNELS = {
     unsubscribe: 'tasks:v1:unsubscribe',
     snapshots: 'tasks:v1:snapshots',
   },
+  search: {
+    query: 'search:v1:query',
+    status: 'search:v1:status',
+  },
 } as const

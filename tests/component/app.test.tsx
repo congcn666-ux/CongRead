@@ -46,6 +46,10 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       cancel: vi.fn().mockResolvedValue(unavailable),
       subscribe: vi.fn(() => () => undefined),
     },
+    search: {
+      query: vi.fn().mockResolvedValue(unavailable),
+      status: vi.fn().mockResolvedValue(unavailable),
+    },
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
     chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),

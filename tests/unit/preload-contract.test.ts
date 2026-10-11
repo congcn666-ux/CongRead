@@ -44,7 +44,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
       'getSettings', 'library', 'listBooks', 'onBeforeClose', 'readBook', 'reader',
-      'tasks', 'updateProgress', 'updateSettings', 'updates',
+      'tasks', 'search', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
@@ -52,8 +52,9 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
     expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])
+    expect(Object.keys(api.search).sort()).toEqual(['query', 'status'])
     expect([
-      api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks,
+      api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks, api.search,
     ].every(Object.isFrozen)).toBe(true)
   })
 

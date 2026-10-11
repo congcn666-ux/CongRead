@@ -4,6 +4,7 @@ import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
+import { registerSearchIpc } from './ipc/register-search-ipc'
 import { trustIpcWebContents } from './ipc/trusted-sender'
 import { TaskCoordinator } from './services/tasks/coordinator'
 import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycle'
@@ -14,6 +15,7 @@ import { LibraryRepository } from './services/library-repository'
 import { PostImportQueue } from './services/import/post-processing-queue'
 import { writeSearchSpikeResult } from './services/search/fts-spike'
 import { createIndexProcessor } from './services/search/index-processor'
+import { SearchService } from './services/search/service'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -127,6 +129,7 @@ app.whenReady().then(async () => {
   const storage = await prepareApplicationStorage(app.getPath('userData'), { logger: writeStorageLog })
   let disposeRepositories: () => void
   let disposeTasks: () => void
+  let closeSearch = (): void => undefined
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
@@ -139,6 +142,13 @@ app.whenReady().then(async () => {
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
     try {
       disposeTasks = registerTaskIpc(coordinator)
+      try {
+        const search = new SearchService(app.getPath('userData'), library, path.join(__dirname, 'query-worker.js'), postImportQueue)
+        try {
+          const disposeSearchIpc = registerSearchIpc(search)
+          closeSearch = () => { search.dispose(); disposeSearchIpc() }
+        } catch (error) { search.dispose(); throw error }
+      } catch (error) { disposeTasks(); throw error }
     } catch (error) {
       disposeRepositories()
       throw error
@@ -150,6 +160,7 @@ app.whenReady().then(async () => {
     return
   }
   installTaskShutdownLifecycle(app, coordinator, {
+    closeSearch,
     closeTaskIpc: disposeTasks,
     closeRepositories: disposeRepositories,
     closeStorage: storage.close,

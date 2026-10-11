@@ -26,8 +26,10 @@ function beforeQuit(app: ReturnType<typeof fakeApp>) {
 describe('Task shutdown application lifecycle', () => {
   it('首次退出同步阻止并共享 shutdown，安全完成后按序关闭且只真正退出一次', async () => {
     const app = fakeApp(), gate = deferredShutdown(), order: string[] = []
-    const coordinator = { beginShutdown: vi.fn(() => gate.promise) }
+    const coordinator = { beginShutdown: vi.fn(() => { order.push('shutdown'); return gate.promise }) }
+    const closeSearch = vi.fn(() => { order.push('search') })
     installTaskShutdownLifecycle(app as never, coordinator, {
+      closeSearch,
       closeTaskIpc: vi.fn(() => { order.push('task-ipc') }),
       closeRepositories: vi.fn(() => { order.push('repositories') }),
       closeStorage: vi.fn(() => { order.push('storage') }),
@@ -37,17 +39,19 @@ describe('Task shutdown application lifecycle', () => {
     expect(first.preventDefault).toHaveBeenCalledOnce()
     expect(concurrent.preventDefault).toHaveBeenCalledOnce()
     expect(coordinator.beginShutdown).toHaveBeenCalledOnce()
+    expect(closeSearch).toHaveBeenCalledOnce()
+    expect(order).toEqual(['search', 'shutdown'])
     expect(app.quit).not.toHaveBeenCalled()
 
     gate.resolve({ status: 'completed', snapshots: [] })
     await flush()
-    expect(order).toEqual(['task-ipc', 'repositories', 'storage'])
+    expect(order).toEqual(['search', 'shutdown', 'task-ipc', 'repositories', 'storage'])
     expect(app.quit).toHaveBeenCalledOnce()
     expect(app.listenerCount('before-quit')).toBe(0)
 
     const reentry = beforeQuit(app)
     expect(reentry.preventDefault).not.toHaveBeenCalled()
-    expect(order).toEqual(['task-ipc', 'repositories', 'storage'])
+    expect(order).toEqual(['search', 'shutdown', 'task-ipc', 'repositories', 'storage'])
     expect(coordinator.beginShutdown).toHaveBeenCalledOnce()
   })
 
@@ -57,12 +61,13 @@ describe('Task shutdown application lifecycle', () => {
       status: 'completed' as const, snapshots: [],
     })) }
     installTaskShutdownLifecycle(app as never, coordinator, {
+      closeSearch: vi.fn(() => { order.push('search'); throw new Error('private search failure') }),
       closeTaskIpc: vi.fn(() => { order.push('task-ipc'); throw new Error('private ipc failure') }),
       closeRepositories: vi.fn(() => { order.push('repositories'); throw new Error('private db failure') }),
       closeStorage: vi.fn(() => { order.push('storage') }),
     })
     beforeQuit(app); await flush()
-    expect(order).toEqual(['task-ipc', 'repositories', 'storage'])
+    expect(order).toEqual(['search', 'task-ipc', 'repositories', 'storage'])
     expect(app.quit).toHaveBeenCalledOnce()
     expect(app.listenerCount('before-quit')).toBe(0)
   })

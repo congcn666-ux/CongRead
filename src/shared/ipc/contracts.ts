@@ -1,6 +1,7 @@
 import type { BookRecord, TaskSnapshot } from '../domain'
 import type { Locator } from '../locator'
 import type { IpcResult } from './result'
+import type { SearchIndexStatus, SearchPage, SearchQueryInput } from '../search'
 
 export interface PageRequest {
   cursor: string | null
@@ -128,3 +129,11 @@ export interface TaskSnapshotsEvent {
   subscriptionId: string
   snapshots: readonly TaskSnapshot[]
 }
+
+export type SearchQueryRequest = SearchQueryInput
+export type SearchQueryResponse = IpcResult<SearchPage>
+export interface SearchStatusRequest {
+  readonly schemaVersion: 1
+  readonly bookId: string
+}
+export type SearchStatusResponse = IpcResult<SearchIndexStatus>

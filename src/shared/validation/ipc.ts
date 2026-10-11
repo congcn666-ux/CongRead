@@ -2,6 +2,7 @@ import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
 import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
+import { isSearchIndexStatus, isSearchPage, parseSearchQuery, type SearchQuery } from '../search'
 import type {
   AnnotationCreateRequest,
   AnnotationRecord,
@@ -19,6 +20,7 @@ import type {
   TaskCancelRequest,
   TaskSnapshotsEvent,
   TaskSubscriptionRequest,
+  SearchStatusRequest,
 } from '../ipc/contracts'
 import type { IpcError, IpcErrorCode } from '../ipc/result'
 
@@ -32,6 +34,7 @@ export const MAX_IMAGE_PIXELS = 64 * 1024 * 1024
 export const MAX_IMAGE_BYTE_LENGTH = MAX_BOOK_BYTES
 export const MAX_TASK_SNAPSHOT_COUNT = 1_000
 export const MAX_TASK_SNAPSHOTS_EVENT_BYTES = 256 * 1024
+export const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024
 const MAX_CURSOR_LENGTH = 512
 const MAX_PATH_LENGTH = 32_768
 const MAX_IMPORT_PATHS = 1_000
@@ -51,6 +54,8 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
   | typeof V1_IPC_CHANNELS.tasks.cancel
+  | typeof V1_IPC_CHANNELS.search.query
+  | typeof V1_IPC_CHANNELS.search.status
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set([
   'INVALID_REQUEST',
@@ -184,6 +189,33 @@ function isResult(value: unknown, isSuccessValue: (candidate: unknown) => boolea
   return hasExactKeys(value, ['ok', 'error']) && isIpcError(value.error)
 }
 
+export function isSearchBookId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+}
+
+/** IPC only exposes one canonical book; library aggregation is a separate feature. */
+export function parseBookSearchRequest(value: unknown): SearchQuery {
+  const query = parseSearchQuery(value)
+  if (query.scope.kind !== 'book' || !isSearchBookId(query.scope.bookId)) throw new TypeError('Invalid search request')
+  return query
+}
+
+function boundedSearchResponse(value: unknown): boolean {
+  try { return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_SEARCH_RESPONSE_BYTES } catch { return false }
+}
+
+function searchPageMatches(value: unknown, request: unknown): boolean {
+  if (!isSearchPage(value)) return false
+  const query = parseBookSearchRequest(request)
+  const coverage = value.coverage
+  if (coverage.indexedBooks + coverage.pendingBooks + coverage.failedBooks + coverage.unsupportedBooks > 1 || value.state === 'partial') return false
+  const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+  return value.items.length <= query.pageSize && value.items.every((item) =>
+    query.scope.kind === 'book' && item.bookId === query.scope.bookId && query.filters.fields.includes(item.field) &&
+    query.filters.formats.includes(item.locator.format) && item.matchLength === query.keyword.length &&
+    fold(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) === fold(query.keyword))
+}
+
 export function isTaskSubscriptionRequest(value: unknown): value is TaskSubscriptionRequest {
   return isRecord(value) && hasExactKeys(value, ['subscriptionId']) && isTaskId(value.subscriptionId)
 }
@@ -237,10 +269,14 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, ['initiatedBy']) && (value.initiatedBy === 'user' || value.initiatedBy === 'startup')
     case V1_IPC_CHANNELS.tasks.cancel:
       return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
+    case V1_IPC_CHANNELS.search.query:
+      try { parseBookSearchRequest(value); return true } catch { return false }
+    case V1_IPC_CHANNELS.search.status:
+      return hasExactKeys(value, ['schemaVersion', 'bookId']) && value.schemaVersion === 1 && isSearchBookId(value.bookId)
   }
 }
 
-export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown): boolean {
+export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, request?: unknown): boolean {
   switch (channel) {
     case V1_IPC_CHANNELS.library.list:
       return isResult(value, (candidate) => isPageResponse(candidate, isLibraryBookSummary))
@@ -276,6 +312,15 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown): bo
     case V1_IPC_CHANNELS.tasks.cancel:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['accepted']) &&
         candidate.accepted === true)
+    case V1_IPC_CHANNELS.search.query:
+      try {
+        return validateV1IpcRequest(channel, request) && isResult(value, (candidate) => searchPageMatches(candidate, request)) && boundedSearchResponse(value)
+      } catch { return false }
+    case V1_IPC_CHANNELS.search.status:
+      try {
+        return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
+          isSearchIndexStatus(candidate) && candidate.bookId === (request as SearchStatusRequest).bookId) && boundedSearchResponse(value)
+      } catch { return false }
   }
 }
 

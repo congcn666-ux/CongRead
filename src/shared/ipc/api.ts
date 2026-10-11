@@ -19,6 +19,10 @@ import type {
   UpdatesCheckResponse,
   TaskCancelRequest,
   TaskCancelResponse,
+  SearchQueryRequest,
+  SearchQueryResponse,
+  SearchStatusRequest,
+  SearchStatusResponse,
 } from './contracts'
 import type { TaskSnapshot } from '../domain'
 
@@ -45,5 +49,9 @@ export interface CongReadV1Api {
   readonly tasks: {
     cancel(request: TaskCancelRequest): Promise<TaskCancelResponse>
     subscribe(listener: (snapshots: readonly TaskSnapshot[]) => void): () => void
+  }
+  readonly search: {
+    query(request: SearchQueryRequest): Promise<SearchQueryResponse>
+    status(request: SearchStatusRequest): Promise<SearchStatusResponse>
   }
 }
