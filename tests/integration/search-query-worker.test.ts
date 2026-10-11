@@ -68,7 +68,9 @@ describe('真实只读查询线程', () => {
     let ticks = 0
     const timer = setInterval(() => { ticks++ }, 5)
     try { expect((await run(file, { ...query, keyword: '阅' })).page.total).toBeGreaterThan(0) } finally { clearInterval(timer) }
-    expect(ticks).toBeGreaterThan(5)
+    // Assert a heartbeat while the real worker is pending, not a minimum query duration.
+    // A fast query can finish within six 5-ms ticks and must not fail for being faster.
+    expect(ticks).toBeGreaterThan(0)
     const controller = new AbortController(), task = runSearchQueryWorker(workerFile, file, book, query, { signal: controller.signal })
     controller.abort()
     await expect(task).rejects.toMatchObject({ code: 'CANCELLED' })

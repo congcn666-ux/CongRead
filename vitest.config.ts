@@ -8,6 +8,8 @@ export default defineConfig({
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.{test,spec}.{ts,tsx}'],
     exclude: ['tests/e2e/**'],
+    // SQLite/FTS fixtures do substantial disk work; unlimited CPU-sized concurrency starves them.
+    maxWorkers: 4,
     coverage: {
       reporter: ['text', 'html'],
     },

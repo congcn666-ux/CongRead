@@ -4,6 +4,7 @@ import preloadConfig from '../../vite.preload.config'
 import workerConfig from '../../vite.search-worker.config'
 import queryWorkerConfig from '../../vite.query-worker.config'
 import rendererConfig from '../../vite.renderer.config'
+import testConfig from '../../vitest.config'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -14,6 +15,9 @@ function entryFileName(config: typeof mainConfig): unknown {
 }
 
 describe('Electron 构建入口', () => {
+  it('完整回归限制测试进程并发，避免大索引夹具互相挤占资源', () => {
+    expect(testConfig.test?.maxWorkers).toBe(4)
+  })
   it('Renderer 输出与 Main 的打包加载位置一致，不落入源码目录', () => {
     expect(rendererConfig.root).toBe(path.resolve('src/renderer'))
     expect(rendererConfig.base).toBe('./')

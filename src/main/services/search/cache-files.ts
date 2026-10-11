@@ -12,12 +12,33 @@ import { SEARCH_CACHE_APPLICATION_ID } from './repository'
 
 export const MAX_SEARCH_CACHE_BYTES = 512 * 1024 * 1024
 export interface CacheFile { readonly filename: string; readonly identity: BigIntStats }
-function identity(left: BigIntStats, right: BigIntStats): boolean { return left.dev === right.dev && left.ino === right.ino }
-function unchanged(left: BigIntStats, right: BigIntStats): boolean {
+type FileStamp = Pick<BigIntStats, 'dev' | 'ino' | 'size' | 'ctimeNs' | 'mtimeNs'>
+function stamp(stats: BigIntStats): Readonly<FileStamp> {
+  return Object.freeze({ dev: stats.dev, ino: stats.ino, size: stats.size, ctimeNs: stats.ctimeNs, mtimeNs: stats.mtimeNs })
+}
+function identity(left: FileStamp, right: FileStamp): boolean { return left.dev === right.dev && left.ino === right.ino }
+function unchanged(left: FileStamp, right: FileStamp): boolean {
   return identity(left, right) && left.size === right.size && left.ctimeNs === right.ctimeNs && left.mtimeNs === right.mtimeNs
 }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' }
 function reject(): never { throw new StorageError('FAILED') }
+function checkCancellation(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new AppError('CANCELLED', '索引任务已取消。')
+}
+const publications = new Map<string, Promise<void>>()
+async function serializePublication<T>(filename: string, action: () => Promise<T>): Promise<T> {
+  const key = process.platform === 'win32' ? filename.toLowerCase() : filename
+  const previous = publications.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const tail = previous.then(() => gate)
+  publications.set(key, tail)
+  await previous
+  try { return await action() } finally {
+    release()
+    if (publications.get(key) === tail) publications.delete(key)
+  }
+}
 function validateBookId(id: string): void {
   if (typeof id !== 'string' || !IMPORT_DIRECTORY_ID.test(id)) throw new AppError('INVALID_REQUEST', '搜索缓存标识无效。')
 }
@@ -133,7 +154,58 @@ export class SearchCacheWorkspace {
     return current
   }
 
-  async publish(enterCommit: () => boolean): Promise<void> {
+  /** Copy bytes through pinned handles, retaining our reserved inode; never write the published file. */
+  async seedFrom(previous: CacheFile, signal?: AbortSignal): Promise<void> {
+    const sourceName = previous.filename, expected = stamp(previous.identity)
+    if (sourceName !== path.join(this.owner.directory, `${this.bookId}.sqlite`)) reject()
+    checkCancellation(signal)
+    const current = await this.owner.inspectPublished(this.bookId)
+    if (!current || !unchanged(current.identity, expected)) reject()
+    const owned = await this.assertOwned()
+    if (owned.size !== 0n || this.published) reject()
+    const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK
+    const source = await open(sourceName, constants.O_RDONLY | noFollow)
+    try {
+      if (!unchanged(await source.stat({ bigint: true }), expected)) reject()
+      const target = await open(this.filename, constants.O_RDWR | noFollow)
+      try {
+        const targetStart = await target.stat({ bigint: true })
+        if (!unchanged(targetStart, owned) || targetStart.nlink !== 1n) reject()
+        await this.assertOwned(); checkCancellation(signal)
+        const bytes = Buffer.alloc(64 * 1024), size = Number(expected.size)
+        let position = 0
+        while (position < size) {
+          checkCancellation(signal)
+          const read = await source.read(bytes, 0, Math.min(bytes.length, size - position), position)
+          if (read.bytesRead <= 0) reject()
+          let written = 0
+          while (written < read.bytesRead) {
+            checkCancellation(signal)
+            const result = await target.write(bytes, written, read.bytesRead - written, position + written)
+            if (result.bytesWritten <= 0) reject()
+            written += result.bytesWritten
+          }
+          position += read.bytesRead
+        }
+        checkCancellation(signal)
+        await target.sync()
+        const end = await target.stat({ bigint: true }), actual = await this.assertOwned()
+        const latest = await this.owner.inspectPublished(this.bookId)
+        if (!unchanged(end, actual) || end.size !== expected.size || !unchanged(await source.stat({ bigint: true }), expected) ||
+          !latest || !unchanged(latest.identity, expected)) reject()
+        checkCancellation(signal)
+      } finally { await target.close() }
+    } finally { await source.close() }
+  }
+
+  async publish(enterCommit: () => boolean, expectedPrevious?: CacheFile): Promise<void> {
+    this.assertNamespace()
+    const expected = expectedPrevious ? Object.freeze({ filename: expectedPrevious.filename, identity: stamp(expectedPrevious.identity) }) : undefined
+    await serializePublication(path.join(this.owner.directory, `${this.bookId}.sqlite`), () => this.publishLocked(enterCommit, expected))
+  }
+
+  private async publishLocked(enterCommit: () => boolean, expected?: { readonly filename: string; readonly identity: FileStamp }): Promise<void> {
+    if (expected && expected.filename !== path.join(this.owner.directory, `${this.bookId}.sqlite`)) reject()
     const prepared = await this.assertOwned()
     const inspected = await header(this.filename)
     if (!unchanged(prepared, inspected) || JSON.stringify((await readdir(this.directory)).sort()) !== '["index.sqlite"]') reject()
@@ -145,6 +217,7 @@ export class SearchCacheWorkspace {
       if (books.length !== 1 || books[0].book_id !== this.bookId || books[0].content_hash !== this.contentHash || books[0].index_version !== 1) reject()
     } finally { database.close() }
     const previous = await this.owner.inspectPublished(this.bookId)
+    if (expected && (!previous || !unchanged(previous.identity, expected.identity))) reject()
     const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
     const current = await this.assertOwned()
     if (!unchanged(prepared, current)) reject()
