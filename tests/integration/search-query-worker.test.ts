@@ -10,7 +10,7 @@ import { DATABASE_MIGRATIONS } from '../../src/main/db/schema'
 import { SearchCacheFiles, type CacheFile } from '../../src/main/services/search/cache-files'
 import { SearchRepository } from '../../src/main/services/search/repository'
 import { ReadOnlySearchConnection } from '../../src/main/services/search/read-only-connection'
-import { runSearchQueryWorker } from '../../src/main/services/search/query-worker-client'
+import { runSearchQueryWorker, runSearchStatusWorker } from '../../src/main/services/search/query-worker-client'
 import { isQueryWorkerMessage } from '../../src/main/services/search/query-worker-protocol'
 import { createSpikeSample } from '../../src/main/services/search/fts-spike'
 import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
@@ -46,6 +46,7 @@ describe('真实只读查询线程', () => {
   it('返回有界片段及状态，分页正确，发布文件字节及目录内容不变', async () => {
     const { cache, file } = await publish(), before = await files.readFile(file.filename)
     const result = await run(file)
+    expect((await runSearchStatusWorker(workerFile, file, book)).state).toBe('ready')
     expect(result.status.state).toBe('ready'); expect(result.page.total).toBe(2)
     expect(result.page.items[0].locator).toEqual({ schemaVersion: 1, format: 'txt', offset: 0 })
     const next = await run(file, { ...query, cursor: result.page.nextCursor })

@@ -1,0 +1,230 @@
+// @vitest-environment node
+import * as files from 'node:fs/promises'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { build } from 'vite'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DatabaseConnection } from '../../src/main/db/connection'
+import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
+import { LibraryRepository } from '../../src/main/services/library-repository'
+import type { LibraryRepositoryContract } from '../../src/main/services/repository-contracts'
+import { BookImportService } from '../../src/main/services/book-import-service'
+import { PostImportQueue } from '../../src/main/services/import/post-processing-queue'
+import { readPostImportWork } from '../../src/main/services/import/post-processing'
+import { TaskCoordinator } from '../../src/main/services/tasks/coordinator'
+import { createIndexProcessor } from '../../src/main/services/search/index-processor'
+import { runSearchQueryWorker } from '../../src/main/services/search/query-worker-client'
+import { SearchService } from '../../src/main/services/search/service'
+import { isSearchIndexStatus, isSearchPage } from '../../src/shared/search'
+
+const directory = path.resolve('.vite/test-search-service'), indexWorker = path.join(directory, 'index.cjs'), queryWorker = path.join(directory, 'query.cjs')
+beforeAll(async () => {
+  for (const [entry, filename, empty] of [['worker-entry', 'index.cjs', true], ['query-worker-entry', 'query.cjs', false]] as const) {
+    await build({ configFile: false, logLevel: 'silent', build: { ssr: path.resolve(`src/main/services/search/${entry}.ts`),
+      outDir: directory, emptyOutDir: empty, rollupOptions: { output: { format: 'cjs', entryFileNames: filename } } } })
+  }
+}, 30_000)
+let root: string, userData: string, source: string, connection: DatabaseConnection | undefined
+const coordinators: TaskCoordinator[] = [], services: SearchService[] = []
+const releaseGates: (() => void)[] = []
+beforeEach(async () => {
+  root = await files.mkdtemp(path.join(tmpdir(), 'congread-search-service-')); userData = path.join(root, 'data'); source = path.join(root, 'source.txt')
+  await files.writeFile(source, '第一章\n阅读星河🚀\n阅读星河\n第二章')
+})
+afterEach(async () => {
+  for (const service of services.splice(0)) service.dispose()
+  for (const release of releaseGates.splice(0)) release()
+  for (const tasks of coordinators.splice(0)) { tasks.beginShutdown(); await tasks.waitForShutdown() }
+  connection?.close(); connection = undefined
+  await files.rm(root, { recursive: true, force: true })
+})
+function setup(kind: 'json' | 'sqlite', registered = true) {
+  let library: LibraryRepositoryContract
+  if (kind === 'json') library = new LibraryRepository(userData)
+  else {
+    connection = new DatabaseConnection(path.join(root, 'facts.sqlite')).open()
+    library = createSqliteRepositoryContext(connection).library
+  }
+  const tasks = new TaskCoordinator(); coordinators.push(tasks)
+  const queue = new PostImportQueue(userData, library, tasks)
+  if (registered) queue.register('index', createIndexProcessor(userData, library, indexWorker))
+  const search = new SearchService(userData, library, queryWorker, queue); services.push(search)
+  return { library, tasks, queue, search, importService: new BookImportService(userData, library, queue) }
+}
+function query(bookId: string, extra: object = {}) { return { schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '阅读星', ...extra } }
+async function terminal(tasks: TaskCoordinator, state = 'succeeded') {
+  await vi.waitFor(() => expect(tasks.list().find((task) => task.type === 'index')?.state).toBe(state), { timeout: 20_000 })
+}
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  releaseGates.push(resolve)
+  return { resolve, promise }
+}
+
+describe.each(['json', 'sqlite'] as const)('%s 当前事实与真实线程搜索', (kind) => {
+  it('无索引不是零命中，真实后台完成后可查、可重启，不修改事实或源文件', async () => {
+    const { library, tasks, queue, search, importService } = setup(kind, false), original = await files.readFile(source)
+    const book = await importService.import(source), before = await library.get(book.id)
+    expect((await search.getStatus(book.id)).state).toBe('unindexed')
+    expect(await search.query(query(book.id))).toMatchObject({ state: 'unavailable', total: null, coverage: { pendingBooks: 1 } })
+    queue.register('index', createIndexProcessor(userData, library, indexWorker)); await queue.resume(); await terminal(tasks)
+    const status = await search.getStatus(book.id), page = await search.query(query(book.id, { pageSize: 1 }))
+    expect(isSearchIndexStatus(status)).toBe(true); expect(status.state).toBe('ready')
+    expect(isSearchPage(page)).toBe(true); expect(page.total).toBe(2); expect(page.nextCursor).not.toBeNull()
+    const restarted = new SearchService(userData, library, queryWorker); services.push(restarted)
+    const text = (await importService.read(book.id)).text
+    expect((await restarted.query(query(book.id, { pageSize: 1, cursor: page.nextCursor }))).items[0].matchOffset)
+      .toBe(text.indexOf('阅读星', text.indexOf('阅读星') + 1))
+    expect(await library.get(book.id)).toEqual(before); expect(await files.readFile(source)).toEqual(original)
+    expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
+  })
+
+  it('真实任务排队、计算和失败保持关联，取消不会伪装成已建索引', async () => {
+    const { tasks, queue, search, importService } = setup(kind, false), occupy = deferred(), compute = deferred()
+    tasks.enqueue({ id: 'occupy', type: 'backup', execute: () => occupy.promise })
+    queue.register('index', async () => { await compute.promise; throw new Error('private failure') })
+    const book = await importService.import(source), job = { bookId: book.id, contentHash: book.contentHash }
+    const queued = await search.getStatus(book.id)
+    expect(queued.state).toBe('queued'); expect(queued.taskId).toBe(queue.getTask(job, 'index')?.id)
+    occupy.resolve()
+    await vi.waitFor(() => expect(tasks.list().find((task) => task.type === 'index')?.state).toBe('running'))
+    expect((await search.getStatus(book.id)).state).toBe('indexing')
+    compute.resolve(); await terminal(tasks, 'failed')
+    const failed = await search.getStatus(book.id)
+    expect(failed).toMatchObject({ state: 'failed', taskId: null, errorCode: 'WORKER_FAILED' })
+    expect(isSearchIndexStatus(failed)).toBe(true)
+    expect(await search.query(query(book.id))).toMatchObject({ state: 'unavailable', total: null, coverage: { failedBooks: 1 } })
+    expect((await importService.read(book.id)).text).toContain('阅读星河')
+    expect(queue.getTask({ ...job, contentHash: 'b'.repeat(64) }, 'index')).toBeNull()
+  })
+
+  it('缓存目录故障不改写未知文件、不改事实，可读书籍仍存在', async () => {
+    const { library, search, importService } = setup(kind, false), book = await importService.import(source)
+    const filename = path.join(userData, 'search-cache'); await files.writeFile(filename, 'preserve')
+    expect((await search.getStatus(book.id)).state).toBe('failed')
+    expect(await search.query(query(book.id))).toMatchObject({ state: 'unavailable', coverage: { failedBooks: 1 } })
+    expect(await files.readFile(filename, 'utf8')).toBe('preserve')
+    expect((await library.get(book.id)).contentHash).toBe(book.contentHash)
+    expect((await importService.read(book.id)).text).toContain('第一章')
+  })
+})
+
+it('SQLite 摘要保留真实状态、标签和回收站字段，默认排除回收站，标签为 AND', async () => {
+  const { library, tasks, search, importService } = setup('sqlite'), book = await importService.import(source)
+  await terminal(tasks)
+  const now = '2026-10-11T00:00:00.000Z', database = connection!.database
+  for (const tag of ['tag-a', 'tag-b']) {
+    database.prepare('INSERT INTO tags VALUES (?,?,?,?)').run(tag, tag, now, now)
+    database.prepare('INSERT INTO book_tags VALUES (?,?,?)').run(book.id, tag, now)
+  }
+  database.prepare('UPDATE books SET status=?, deleted_at=? WHERE id=?').run('finished', now, book.id)
+  const snapshot = await library.getSearchSnapshot(book.id)
+  expect(snapshot.book).toMatchObject({ status: 'finished', deletedAt: now, tagIds: ['tag-a', 'tag-b'] })
+  expect(JSON.stringify(snapshot)).not.toContain('originalPath')
+  expect(await search.query(query(book.id))).toMatchObject({ state: 'ready', total: 0, coverage: { indexedBooks: 0 } })
+  expect((await search.query(query(book.id, { filters: { includeDeleted: true, statuses: ['finished'], tagIds: ['tag-a', 'tag-b'] } }))).total).toBe(2)
+  expect((await search.query(query(book.id, { filters: { includeDeleted: true, tagIds: ['tag-a', 'missing'] } }))).total).toBe(0)
+  await expect(library.get(book.id)).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+})
+
+it('不支持的格式有明确状态；正文 hash 过期不使用旧索引', async () => {
+  const { library, tasks, search, importService } = setup('sqlite'), book = await importService.import(source)
+  await terminal(tasks)
+  connection!.database.prepare('UPDATE books SET content_hash=? WHERE id=?').run('c'.repeat(64), book.id)
+  expect(await search.getStatus(book.id)).toMatchObject({ state: 'stale', staleReason: 'content-changed' })
+  expect(await search.query(query(book.id))).toMatchObject({ state: 'unavailable', total: null, coverage: { pendingBooks: 1 } })
+  const snapshot = await library.getSearchSnapshot(book.id)
+  const unsupported = new SearchService(userData, { getSearchSnapshot: async () => ({ ...snapshot, book: { ...snapshot.book, format: 'pdf' } }) }, queryWorker)
+  services.push(unsupported)
+  expect(await unsupported.getStatus(book.id)).toMatchObject({ state: 'unsupported' })
+  expect(await unsupported.query(query(book.id))).toMatchObject({ state: 'unavailable', coverage: { unsupportedBooks: 1 } })
+})
+
+it('已排队索引取消后保留待办，不把终态取消映射为失败或完成', async () => {
+  const { tasks, queue, search, importService } = setup('json', false), occupy = deferred()
+  tasks.enqueue({ id: 'occupy', type: 'backup', execute: () => occupy.promise })
+  queue.register('index', async () => undefined)
+  const book = await importService.import(source), job = { bookId: book.id, contentHash: book.contentHash }
+  await vi.waitFor(() => expect(queue.getTask(job, 'index')?.state).toBe('queued'))
+  const task = queue.getTask(job, 'index')!
+  expect(task.state).toBe('queued'); expect(tasks.cancel(task.id)).toBe(true)
+  expect(queue.getTask(job, 'index')?.state).toBe('cancelled')
+  expect((await search.getStatus(book.id)).state).toBe('unindexed')
+  expect((await readPostImportWork(userData, book))?.pending).toContain('index')
+  occupy.resolve()
+})
+
+it('发布后确认失败不丢已完成缓存，状态报告失败但旧快照仍能查询', async () => {
+  const { library, tasks, queue, search, importService } = setup('json', false)
+  const processor = createIndexProcessor(userData, library, indexWorker)
+  queue.register('index', async (job, context) => { await processor(job, context); throw new Error('after publication failure') })
+  const book = await importService.import(source); await terminal(tasks, 'failed')
+  expect((await search.getStatus(book.id)).state).toBe('failed')
+  expect(await search.query(query(book.id))).toMatchObject({ state: 'ready', total: 2, coverage: { indexedBooks: 1, failedBooks: 0 } })
+  expect((await readPostImportWork(userData, book))?.pending).toContain('index')
+})
+
+it('线程返回期间事实改变或书籍删除时拒绝旧结果，不交付已删除书籍的片段', async () => {
+  const { library, tasks, importService } = setup('sqlite'), book = await importService.import(source)
+  await terminal(tasks)
+  const changed = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    const result = await runSearchQueryWorker(...args)
+    connection!.database.prepare('UPDATE books SET status=? WHERE id=?').run('finished', book.id)
+    return result
+  } }); services.push(changed)
+  await expect(changed.query(query(book.id))).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  const removed = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    const result = await runSearchQueryWorker(...args); await library.remove(book.id); return result
+  } }); services.push(removed)
+  await expect(removed.query(query(book.id))).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+})
+
+it('线程返回期间原子重建缓存时拒绝混合代次，重试可得到新快照', async () => {
+  const { library, tasks, search, importService } = setup('json'), book = await importService.import(source)
+  await terminal(tasks)
+  const rebuilding = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    const result = await runSearchQueryWorker(...args), coordinator = new TaskCoordinator(); coordinators.push(coordinator)
+    coordinator.enqueue({ id: 'forced-rebuild', type: 'index', execute: (context) =>
+      createIndexProcessor(userData, library, indexWorker, { force: true })({ bookId: book.id, contentHash: book.contentHash }, context) })
+    await terminal(coordinator); return result
+  } }); services.push(rebuilding)
+  await expect(rebuilding.query(query(book.id))).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  expect((await search.query(query(book.id))).total).toBe(2)
+})
+
+it('并发有上限，关闭会取消进行中的查询并拒绝后续访问', async () => {
+  const { library, tasks, importService } = setup('json'), book = await importService.import(source)
+  await terminal(tasks)
+  const release = deferred(), entered: number[] = []
+  const search = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    entered.push(1); await release.promise; return runSearchQueryWorker(...args)
+  } }); services.push(search)
+  const first = search.query(query(book.id)), second = search.query(query(book.id))
+  const results = Promise.allSettled([first, second])
+  await vi.waitFor(() => expect(entered).toHaveLength(2))
+  await expect(search.query(query(book.id))).rejects.toMatchObject({ code: 'STORAGE_FAILED', message: '搜索正在进行，请稍后重试。' })
+  search.dispose(); release.resolve()
+  for (const result of await results) expect(result).toMatchObject({ status: 'rejected', reason: { code: 'CANCELLED' } })
+  await expect(search.getStatus(book.id)).rejects.toMatchObject({ code: 'CANCELLED' })
+})
+
+it('线程不可用或定位超过当前正文边界时明确失败，恢复查询后清除失败状态', async () => {
+  const { library, tasks, importService } = setup('json'), book = await importService.import(source)
+  await terminal(tasks)
+  const unavailable = new SearchService(userData, library, path.join(root, 'missing.cjs')); services.push(unavailable)
+  expect(await unavailable.query(query(book.id))).toMatchObject({ state: 'unavailable', coverage: { failedBooks: 1 } })
+  expect((await unavailable.getStatus(book.id)).state).toBe('failed')
+  let broken = true
+  const search = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    const result = await runSearchQueryWorker(...args)
+    if (broken) return { ...result, page: { ...result.page, items: result.page.items.map((item) =>
+      ({ ...item, locator: { schemaVersion: 1, format: 'txt', offset: book.contentLength + 1 } })) } }
+    return result
+  } }); services.push(search)
+  expect(await search.query(query(book.id))).toMatchObject({ state: 'unavailable', coverage: { failedBooks: 1 } })
+  expect((await search.getStatus(book.id)).state).toBe('failed')
+  broken = false
+  expect((await search.query(query(book.id))).total).toBe(2)
+  expect((await search.getStatus(book.id)).state).toBe('ready')
+})

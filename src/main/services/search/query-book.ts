@@ -16,6 +16,10 @@ export interface SearchBookFacts {
   readonly deletedAt: string | null
   readonly tagIds: readonly string[]
 }
+export interface SearchFactSnapshot {
+  readonly book: SearchBookFacts
+  readonly contentLength: number
+}
 export function invalidQuery(): never { throw new AppError('INVALID_REQUEST', '搜索请求无效或分页已过期，请重新搜索。') }
 export function validateSearchBookFacts(book: SearchBookFacts): void {
   if (!book || !isSearchIdentifier(book.id) || !isSearchHash(book.contentHash) || !isBookFormat(book.format) ||

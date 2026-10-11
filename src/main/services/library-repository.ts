@@ -10,6 +10,7 @@ import { AppError } from './errors'
 import { readJsonFile, writeJsonAtomically } from './atomic-json'
 import type { LibraryRepositoryContract } from './repository-contracts'
 import { matchesPendingImport } from './import/ownership'
+import type { SearchFactSnapshot } from './search/query-book'
 
 export class LibraryRepository implements LibraryRepositoryContract {
   readonly importBackend = 'legacy-json' as const
@@ -51,6 +52,14 @@ export class LibraryRepository implements LibraryRepositoryContract {
   }
 
   getForImportRecovery(bookId: string): Promise<Book> { return this.get(bookId) }
+
+  async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> {
+    const book = await this.get(bookId)
+    const status = book.progress.percentage >= 100 ? 'finished'
+      : book.progress.anchorOffset > 0 || book.lastReadAt !== null ? 'reading' : 'unread'
+    return Object.freeze({ contentLength: book.contentLength, book: Object.freeze({ id: book.id, contentHash: book.contentHash,
+      format: 'txt', status, deletedAt: null, tagIds: Object.freeze([]) }) })
+  }
 
   findByHash(contentHash: string): Promise<Book | null> {
     return this.enqueue(async () =>

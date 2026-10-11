@@ -61,7 +61,7 @@ export class SearchRepository {
   constructor(private readonly connection: Pick<DatabaseConnection, 'run' | 'transaction'>, options: { readonly readOnly?: boolean } = {}) {
     const inspect = (database: DatabaseSync) => {
       const applicationId = database.prepare('PRAGMA application_id').get()?.application_id
-      const objects = database.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%'").all()
+      const objects = database.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%' LIMIT 9").all()
       if (objects.length === 0 && applicationId === 0) {
         if (options.readOnly) throw new StorageError('CORRUPT')
         database.exec(SCHEMA)

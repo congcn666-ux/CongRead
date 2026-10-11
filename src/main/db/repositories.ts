@@ -20,6 +20,7 @@ import { matchesPendingImport } from '../services/import/ownership'
 import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
+import { validateSearchBookFacts, type SearchFactSnapshot, type SearchBookFacts } from '../services/search/query-book'
 
 const BOOK_ROW_KEYS = new Set([
   'id', 'format', 'title', 'author', 'description', 'contentHash', 'sourceEncoding', 'coverAssetId',
@@ -315,6 +316,23 @@ function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput):
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
 
+  async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> {
+    return this.connection.run((database) => {
+      // One SQL statement gives a consistent, bounded summary even for soft-deleted/non-TXT books.
+      const row = database.prepare(`SELECT b.id, b.format, b.content_hash, b.status, b.deleted_at, b.content_length,
+        (SELECT json_group_array(tag_id) FROM (SELECT tag_id FROM book_tags WHERE book_id=b.id ORDER BY tag_id LIMIT 101)) AS tags
+        FROM books b WHERE b.id=?`).get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      let tags: unknown
+      try { tags = JSON.parse(typeof row.tags === 'string' ? row.tags : '') } catch { return corrupt() }
+      const book = { id: row.id, contentHash: row.content_hash, format: row.format, status: row.status,
+        deletedAt: row.deleted_at, tagIds: tags } as SearchBookFacts
+      try { validateSearchBookFacts(book) } catch { return corrupt() }
+      if (typeof row.content_length !== 'number' || !Number.isSafeInteger(row.content_length) || row.content_length < 0) return corrupt()
+      return Object.freeze({ contentLength: row.content_length, book: Object.freeze({ ...book, tagIds: Object.freeze([...book.tagIds]) }) })
+    })
+  }
+
   async list(includeDeleted = false): Promise<StoredBook[]> {
     return this.connection.run((database) => {
       const where = includeDeleted ? '' : ' WHERE b.deleted_at IS NULL'
@@ -451,6 +469,7 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
 
   async list(): Promise<Book[]> { return sortBooksByRecent((await this.books.list()).map(toLegacyBook)) }
   async get(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId)) }
+  async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> { return this.books.getSearchSnapshot(bookId) }
   async getForImportRecovery(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId, true)) }
   async findByHash(contentHash: string): Promise<Book | null> {
     const value = await this.books.findByHash(contentHash)

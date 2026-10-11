@@ -1,9 +1,12 @@
 import type { Book, ReaderSettings } from '../../shared/models'
+import type { SearchFactSnapshot } from './search/query-book'
 
 export interface LibraryRepositoryContract {
   readonly importBackend: 'legacy-json' | 'sqlite'
   list(): Promise<Book[]>
   get(bookId: string): Promise<Book>
+  /** Small current facts, including soft-deleted books; never a cached inference or original path. */
+  getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot>
   /** Startup recovery must also protect records hidden by soft deletion. */
   getForImportRecovery(bookId: string): Promise<Book>
   findByHash(contentHash: string): Promise<Book | null>

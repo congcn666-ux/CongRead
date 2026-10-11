@@ -1,0 +1,155 @@
+import { createHash } from 'node:crypto'
+import type { BookFormat } from '../../../shared/domain'
+import { isSearchIndexStatus, isSearchPage, parseSearchQuery, type SearchIndexStatus, type SearchPage, type SearchQuery } from '../../../shared/search'
+import { AppError } from '../errors'
+import type { LibraryRepositoryContract } from '../repository-contracts'
+import type { PostImportQueue } from '../import/post-processing-queue'
+import { IMPORT_DIRECTORY_ID } from '../import/workspace'
+import { SearchCacheFiles, type CacheFile } from './cache-files'
+import { foldSearchEnglish, invalidQuery, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
+import { runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
+
+interface CacheView { readonly owner: SearchCacheFiles | null; readonly file: CacheFile | null; readonly status: SearchIndexStatus | null }
+export interface SearchServiceOptions {
+  readonly supportedFormats?: readonly BookFormat[]
+  readonly queryRunner?: typeof runSearchQueryWorker
+}
+function sameFile(left: CacheFile, right: CacheFile): boolean {
+  return left.filename === right.filename && (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'] as const).every((key) =>
+    left.identity[key] === right.identity[key])
+}
+function fileKey(file: CacheFile): string { return `${file.identity.dev}:${file.identity.ino}:${file.identity.mtimeNs}:${file.identity.ctimeNs}` }
+function checkedStatus(status: SearchIndexStatus): SearchIndexStatus {
+  if (!isSearchIndexStatus(status)) throw new AppError('STORAGE_FAILED', '索引状态暂不可用。')
+  return Object.freeze(status)
+}
+function baseStatus(snapshot: SearchFactSnapshot): SearchIndexStatus {
+  return { schemaVersion: 1, bookId: snapshot.book.id, contentHash: snapshot.book.contentHash, state: 'unindexed', staleReason: null,
+    indexedContentHash: null, indexVersion: null, updatedAt: null, taskId: null, errorCode: null }
+}
+function unavailable(status: SearchIndexStatus): SearchPage {
+  return Object.freeze({ schemaVersion: 1, state: 'unavailable', total: null, items: Object.freeze([]), nextCursor: null, indexGeneration: null,
+    coverage: Object.freeze({ indexedBooks: 0, pendingBooks: status.state !== 'failed' && status.state !== 'unsupported' ? 1 : 0,
+      failedBooks: status.state === 'failed' ? 1 : 0, unsupportedBooks: status.state === 'unsupported' ? 1 : 0 }) })
+}
+function includes(snapshot: SearchFactSnapshot, query: SearchQuery): boolean {
+  return query.filters.formats.includes(snapshot.book.format) && query.filters.statuses.includes(snapshot.book.status) &&
+    (query.filters.includeDeleted || snapshot.book.deletedAt === null) && query.filters.tagIds.every((id) => snapshot.book.tagIds.includes(id))
+}
+
+/** Current facts + immutable cache capability + real worker. No cached metadata becomes fact. */
+export class SearchService {
+  private readonly active = new Set<AbortController>()
+  private readonly failures = new Map<string, string>()
+  private readonly runner: typeof runSearchQueryWorker
+  private disposed = false
+  constructor(private readonly userData: string, private readonly library: Pick<LibraryRepositoryContract, 'getSearchSnapshot'>,
+    private readonly workerFile: string, private readonly tasks?: Pick<PostImportQueue, 'getTask'>, private readonly options: SearchServiceOptions = {}) {
+    this.runner = options.queryRunner ?? runSearchQueryWorker
+  }
+  private check(signal?: AbortSignal): void {
+    if (this.disposed || signal?.aborted) throw new AppError('CANCELLED', '搜索已取消。')
+  }
+  private async snapshot(id: string): Promise<SearchFactSnapshot> {
+    this.check()
+    if (typeof id !== 'string' || !IMPORT_DIRECTORY_ID.test(id)) invalidQuery()
+    const value = await this.library.getSearchSnapshot(id)
+    this.check(); validateSearchBookFacts(value.book)
+    if (value.book.id !== id || !Number.isSafeInteger(value.contentLength) || value.contentLength < 0) invalidQuery()
+    return Object.freeze({ contentLength: value.contentLength, book: Object.freeze({ ...value.book, tagIds: Object.freeze([...value.book.tagIds].sort()) }) })
+  }
+  private overlay(snapshot: SearchFactSnapshot, status: SearchIndexStatus, file: CacheFile | null): SearchIndexStatus {
+    if (status.state === 'unsupported') return checkedStatus(status)
+    const task = this.tasks?.getTask({ bookId: snapshot.book.id, contentHash: snapshot.book.contentHash }, 'index')
+    if (task && ['queued', 'running', 'cancelling'].includes(task.state)) return checkedStatus({ ...status,
+      state: task.state === 'queued' ? 'queued' : 'indexing', staleReason: null, taskId: task.id, errorCode: null })
+    if (task?.state === 'failed') return checkedStatus({ ...status, state: 'failed', staleReason: null, taskId: null, errorCode: task.errorCode ?? 'WORKER_FAILED' })
+    const failed = this.failures.get(`${snapshot.book.id}:${snapshot.book.contentHash}`)
+    if (failed && file && failed === fileKey(file)) return checkedStatus({ ...status, state: 'failed', staleReason: null,
+      taskId: null, errorCode: 'STORAGE_FAILED' })
+    return checkedStatus(status)
+  }
+  private async cache(snapshot: SearchFactSnapshot, signal?: AbortSignal, readStatus = true): Promise<CacheView> {
+    const empty = baseStatus(snapshot)
+    if (!(this.options.supportedFormats ?? ['txt']).includes(snapshot.book.format)) return { owner: null, file: null,
+      status: checkedStatus({ ...empty, state: 'unsupported' }) }
+    try {
+      const owner = await SearchCacheFiles.open(this.userData), file = await owner.inspectPublished(snapshot.book.id)
+      if (!file) return { owner, file: null, status: checkedStatus(empty) }
+      // A query worker returns status with its page; do not start a redundant metadata-only worker.
+      if (!readStatus) return { owner, file, status: null }
+      const status = await runSearchStatusWorker(this.workerFile, file, snapshot.book, { signal })
+      const after = await owner.inspectPublished(snapshot.book.id)
+      if (!after || !sameFile(file, after)) throw new AppError('STORAGE_FAILED', '索引快照已变更。')
+      return { owner, file, status }
+    } catch (error) {
+      this.check(signal)
+      if (error instanceof AppError && error.code === 'CANCELLED') throw error
+      return { owner: null, file: null, status: checkedStatus({ ...empty, state: 'failed', errorCode: 'STORAGE_FAILED' }) }
+    }
+  }
+  async getStatus(bookId: string): Promise<SearchIndexStatus> {
+    this.check()
+    if (this.active.size >= 2) throw new AppError('STORAGE_FAILED', '搜索正在进行，请稍后重试。')
+    const controller = new AbortController(); this.active.add(controller)
+    try {
+      const snapshot = await this.snapshot(bookId), cache = await this.cache(snapshot, controller.signal)
+      const latest = await this.snapshot(bookId)
+      if (JSON.stringify(latest) !== JSON.stringify(snapshot)) invalidQuery()
+      return this.overlay(snapshot, cache.status ?? baseStatus(snapshot), cache.file)
+    } finally { this.active.delete(controller) }
+  }
+  async query(input: unknown, options: { readonly signal?: AbortSignal } = {}): Promise<SearchPage> {
+    let query: SearchQuery
+    try { query = parseSearchQuery(input) } catch { return invalidQuery() }
+    if (query.scope.kind !== 'book') invalidQuery()
+    this.check(options.signal)
+    if (this.active.size >= 2) throw new AppError('STORAGE_FAILED', '搜索正在进行，请稍后重试。')
+    const controller = new AbortController(), abort = () => controller.abort()
+    this.active.add(controller); options.signal?.addEventListener('abort', abort, { once: true })
+    if (options.signal?.aborted) abort()
+    try {
+      const snapshot = await this.snapshot(query.scope.bookId)
+      this.check(controller.signal)
+      if (!includes(snapshot, query)) {
+        if (query.cursor !== null) invalidQuery()
+        return Object.freeze({ schemaVersion: 1, state: 'ready', items: Object.freeze([]), total: 0, nextCursor: null,
+          indexGeneration: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'),
+          coverage: Object.freeze({ indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 }) })
+      }
+      const cache = await this.cache(snapshot, controller.signal, false)
+      this.check(controller.signal)
+      if (JSON.stringify(await this.snapshot(snapshot.book.id)) !== JSON.stringify(snapshot)) invalidQuery()
+      if (!cache.file || !cache.owner) {
+        if (query.cursor !== null) invalidQuery()
+        return unavailable(this.overlay(snapshot, cache.status ?? baseStatus(snapshot), cache.file))
+      }
+      try {
+        const { sort: _sort, ...request } = query
+        const result = await this.runner(this.workerFile, cache.file, snapshot.book, request, { signal: controller.signal })
+        this.check(controller.signal)
+        const latest = await this.snapshot(snapshot.book.id), after = await cache.owner.inspectPublished(snapshot.book.id)
+        if (JSON.stringify(latest) !== JSON.stringify(snapshot) || !after || !sameFile(cache.file, after)) invalidQuery()
+        if (!isSearchIndexStatus(result.status) || result.status.bookId !== snapshot.book.id || result.status.contentHash !== snapshot.book.contentHash ||
+          !isSearchPage(result.page) || result.page.items.length > query.pageSize || result.page.items.some((item) =>
+            item.bookId !== snapshot.book.id || item.locator.format !== snapshot.book.format || item.matchLength !== query.keyword.length ||
+            !query.filters.fields.includes(item.field) ||
+            foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword) ||
+            (item.locator.format === 'txt' && item.locator.offset > snapshot.contentLength))) {
+          throw new AppError('STORAGE_FAILED', '搜索结果暂不可用。')
+        }
+        this.failures.delete(`${snapshot.book.id}:${snapshot.book.contentHash}`)
+        if (result.page.state === 'unavailable') return unavailable(this.overlay(snapshot, result.status, cache.file))
+        return result.page
+      } catch (error) {
+        if (error instanceof AppError && (error.code === 'INVALID_REQUEST' || error.code === 'CANCELLED' || error.code === 'BOOK_NOT_FOUND')) throw error
+        const key = `${snapshot.book.id}:${snapshot.book.contentHash}`
+        this.failures.delete(key); this.failures.set(key, fileKey(cache.file))
+        while (this.failures.size > 100) this.failures.delete(this.failures.keys().next().value!)
+        return unavailable(checkedStatus({ ...(cache.status ?? baseStatus(snapshot)), state: 'failed', staleReason: null,
+          errorCode: 'STORAGE_FAILED', taskId: null }))
+      }
+    } finally { options.signal?.removeEventListener('abort', abort); this.active.delete(controller) }
+  }
+  dispose(): void { this.disposed = true; for (const controller of this.active) controller.abort() }
+}

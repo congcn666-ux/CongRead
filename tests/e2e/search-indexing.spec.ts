@@ -45,21 +45,29 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
       book: { id: book.id, contentHash: book.contentHash, format: 'txt', status: 'unread', deletedAt: null, tagIds: [] },
       query: { schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '第一章' } }
     // Exercise the actual Electron worker runtime and, in packaged mode, the actual ASAR entry.
-    const message = await app.evaluate(async ({ app }, payload: QueryWorkerInput) => {
+    const messages = await app.evaluate(async ({ app }, payload: QueryWorkerInput) => {
       const { Worker } = process.getBuiltinModule('node:worker_threads')
       const workerPath = process.getBuiltinModule('node:path').join(app.getAppPath(), '.vite/build/query-worker.js')
-      const worker = new Worker(workerPath, { workerData: payload })
-      return new Promise<QueryWorkerMessage>((resolve, reject) => {
-        let result: QueryWorkerMessage | undefined
-        worker.on('message', (value: QueryWorkerMessage) => { result = value })
-        worker.on('error', () => reject(new Error('Query worker failed')))
-        worker.once('exit', (code) => { if (code === 0 && result) resolve(result); else reject(new Error('Query worker failed')) })
-      })
+      const execute = (data: QueryWorkerInput) => {
+        const worker = new Worker(workerPath, { workerData: data })
+        return new Promise<QueryWorkerMessage>((resolve, reject) => {
+          let result: QueryWorkerMessage | undefined
+          worker.on('message', (value: QueryWorkerMessage) => { result = value })
+          worker.on('error', () => reject(new Error('Query worker failed')))
+          worker.once('exit', (code) => { if (code === 0 && result) resolve(result); else reject(new Error('Query worker failed')) })
+        })
+      }
+      return { query: await execute(payload), status: await execute({ schemaVersion: 1, filename: payload.filename,
+        dev: payload.dev, ino: payload.ino, book: payload.book, mode: 'status' }) }
     }, input)
+    const message = messages.query
     expect(isQueryWorkerMessage(message)).toBe(true)
     if (message.type !== 'result') throw new Error('Query worker failed')
     expect(message.status.state).toBe('ready')
     expect(message.page.items[0].snippet.text).toContain('第一章')
+    expect(isQueryWorkerMessage(messages.status)).toBe(true)
+    if (messages.status.type !== 'status') throw new Error('Status worker failed')
+    expect(messages.status.status.state).toBe('ready')
     await app.close()
     ;({ app, page } = await launch(userData))
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()

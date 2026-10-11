@@ -38,6 +38,31 @@ function legacyBook(overrides: Partial<Book> = {}): Book {
   }
 }
 
+describe('搜索事实摘要', () => {
+  it('真实非 TXT/回收站书籍仍可读取摘要，不经过旧 TXT 模型转换', async () => {
+    const { context } = setup(), input = storedBook({ format: 'pdf', deletedAt: now })
+    await context.books.create({ ...input, progress: { locator: { schemaVersion: 1, format: 'pdf', pageIndex: 2 }, percentage: 0, updatedAt: null } })
+    const snapshot = await context.library.getSearchSnapshot(input.book.id)
+    expect(snapshot.book).toMatchObject({ id: input.book.id, format: 'pdf', deletedAt: now, status: 'unread', tagIds: [] })
+    expect(snapshot.contentLength).toBe(input.contentLength)
+    expect(JSON.stringify(snapshot)).not.toContain('originalPath')
+    expect(Object.isFrozen(snapshot.book.tagIds)).toBe(true)
+    await expect(context.library.getSearchSnapshot('missing')).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+  })
+
+  it('标签超过受控摘要上限时明确失败，不截断事实并错误放行过滤', async () => {
+    const { context, fixture } = setup(), input = storedBook()
+    await context.books.create(input)
+    for (let index = 0; index < 101; index++) {
+      const id = `tag-${index}`
+      fixture.connection.database.prepare('INSERT INTO tags VALUES (?,?,?,?)').run(id, id, now, now)
+      fixture.connection.database.prepare('INSERT INTO book_tags VALUES (?,?,?)').run(input.book.id, id, now)
+    }
+    await expect(context.library.getSearchSnapshot(input.book.id)).rejects.toMatchObject({ code: 'STORAGE_FAILED', reason: 'CORRUPT' })
+    expect(fixture.connection.database.prepare('SELECT count(*) AS n FROM book_tags').get()?.n).toBe(101)
+  })
+})
+
 function storedBook(overrides: Partial<BookRecord> = {}): CreateStoredBookInput {
   const book: BookRecord = {
     id: '22222222-2222-4222-8222-222222222222',

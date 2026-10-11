@@ -37,15 +37,19 @@ function inspect(input: QueryWorkerInput): void {
 function run(input: QueryWorkerInput): QueryWorkerMessage {
   if (!input || input.schemaVersion !== 1) invalidQuery()
   validateSearchBookFacts(input.book)
-  let query
-  try { query = parseSearchQuery(input.query) } catch { return invalidQuery() }
-  if (query.scope.kind !== 'book' || query.scope.bookId !== input.book.id) invalidQuery()
+  if (input.mode !== undefined && input.mode !== 'query' && input.mode !== 'status') invalidQuery()
+  if (input.mode !== 'status') {
+    let query
+    try { query = parseSearchQuery(input.query) } catch { return invalidQuery() }
+    if (query.scope.kind !== 'book' || query.scope.bookId !== input.book.id) invalidQuery()
+  }
   inspect(input)
   const connection = new ReadOnlySearchConnection(input.filename)
   let result: QueryWorkerMessage
   try {
     const repository = new SearchRepository(connection, { readOnly: true })
-    result = { type: 'result', page: repository.queryBook(input.book, input.query), status: repository.getStatus(input.book) }
+    result = input.mode === 'status' ? { type: 'status', status: repository.getStatus(input.book) }
+      : { type: 'result', page: repository.queryBook(input.book, input.query), status: repository.getStatus(input.book) }
   } finally { connection.close() }
   inspect(input)
   return result

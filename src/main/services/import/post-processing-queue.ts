@@ -4,7 +4,8 @@ import { lstat, open, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book } from '../../../shared/models'
 import type { LibraryRepositoryContract } from '../repository-contracts'
-import { TaskCoordinator, type TaskExecutionContext } from '../tasks/coordinator'
+import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, type TaskExecutionContext } from '../tasks/coordinator'
+import type { TaskSnapshot } from '../../../shared/domain'
 import { readImportControl } from './control'
 import { ImportError } from './errors'
 import { parsePostImportWork, POST_IMPORT_FILE, readPostImportWork, type PostImportType } from './post-processing'
@@ -31,6 +32,7 @@ async function settledDirectory(directory: string): Promise<boolean> {
 export class PostImportQueue {
   private readonly processors = new Map<PostImportType, PostImportProcessor>()
   private readonly claims = new Map<string, string>()
+  private readonly latestTasks = new Map<string, string>()
   private acknowledgements: Promise<unknown> = Promise.resolve()
   private readonly booksRoot: string
 
@@ -44,6 +46,12 @@ export class PostImportQueue {
       throw new ImportError('INVALID_REQUEST')
     }
     this.processors.set(type, processor)
+  }
+
+  /** Read-only association; terminal failures remain visible without retaining unbounded history. */
+  getTask(job: PostImportJob, type: PostImportType): TaskSnapshot | null {
+    const id = this.latestTasks.get(`${job.bookId}:${job.contentHash}:${type}`)
+    return id ? this.coordinator.get(id) : null
   }
 
   async resume(): Promise<void> {
@@ -80,6 +88,8 @@ export class PostImportQueue {
             await this.acknowledge(current, type)
           } finally { if (this.claims.get(key) === id) this.claims.delete(key) }
         } })
+        this.latestTasks.delete(key); this.latestTasks.set(key, id)
+        while (this.latestTasks.size > MAX_RETAINED_TASK_SNAPSHOTS) this.latestTasks.delete(this.latestTasks.keys().next().value!)
         scheduled.push(id)
       } catch {
         this.claims.delete(key)
