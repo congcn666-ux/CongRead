@@ -4,7 +4,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parentPort, workerData } from 'node:worker_threads'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
-import { isSearchField, isSearchHash, isSearchIdentifier } from '../../../shared/search'
+import { isSearchField, isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { DatabaseConnection } from '../../db/connection'
 import { AppError } from '../errors'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
@@ -38,6 +38,12 @@ function inspect(input: IndexWorkerInput): void {
 function run(input: IndexWorkerInput): void {
   if (input?.mode !== undefined && input.mode !== 'build' && input.mode !== 'integrity') throw new Error('Invalid worker mode')
   const verifying = input?.mode === 'integrity'
+  const facts = input?.expectedFacts
+  if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
+    Object.keys(facts).length !== 2 || typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||
+    !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_BOOK_BYTES)) {
+    throw new Error('Invalid expected facts')
+  }
   const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
@@ -67,7 +73,7 @@ function run(input: IndexWorkerInput): void {
   }
   try {
     if (verifying) {
-      assertSearchCacheIntegrity(connection, { id: input.bookId, contentHash: input.contentHash }, check,
+      assertSearchCacheIntegrity(connection, { id: input.bookId, contentHash: input.contentHash, ...facts }, check,
         (phase) => post({ type: 'progress', completedUnits: phase, totalUnits: 3 }))
     } else {
       connection.database.exec(`PRAGMA cache_size=-8192; PRAGMA max_page_count=${Math.floor(MAX_SEARCH_CACHE_BYTES / 4096)}`)

@@ -181,4 +181,31 @@ describe('SEARCH-CORE-06A 私有副本深度检查', () => {
       }
     } finally { await working.cleanup() }
   })
+  it.each(['title', 'length', 'missing-title'] as const)('缓存内部自洽但当前 %s 事实不符仍拒绝，原缓存字节保留', async (mode) => {
+    const text = '实际正文', f = await fixture(text)
+    if (mode === 'missing-title') f.mutate((db) => {
+      db.exec("DELETE FROM search_chunks WHERE field='title'; UPDATE search_books SET chunk_count=(SELECT count(*) FROM search_chunks); INSERT INTO search_fts(search_fts) VALUES('rebuild')")
+    })
+    const before = await files.readFile(f.file.filename)
+    // The unqualified structural check still passes; current-fact comparison is a separate obligation.
+    expect(await f.verify()).not.toBeNull()
+    await expect(verifyPublishedSearchCache(userData, workerFile, { ...f.book,
+      title: mode === 'title' ? '更新后的标题' : '样书', contentLength: text.length + (mode === 'length' ? 1 : 0) },
+    new AbortController().signal)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    expect(await files.readFile(f.file.filename)).toEqual(before)
+    expect(await files.readdir(f.cache.directory)).toEqual([`${f.book.id}.sqlite`])
+  })
+  it.each([null, {}, { title: '样书' }, { title: '', contentLength: 1 }, { title: 'x'.repeat(1001), contentLength: 1 },
+    { title: '\ud800', contentLength: 1 }, { title: '样书', contentLength: -1 }, { title: '样书', contentLength: 0.5 },
+    { title: '样书', contentLength: 20 * 1024 * 1024 + 1 }, { title: '样书', contentLength: 1, extra: true }])(
+    '真实线程拒绝无效 expectedFacts %#', async (expectedFacts) => {
+      const f = await fixture('正文'), working = await f.cache.create(f.book.id, f.book.contentHash)
+      await working.seedFrom(f.file)
+      try {
+        const reserved = await working.assertOwned()
+        await expect(runIndexWorker(workerFile, { schemaVersion: 1, filename: working.filename, dev: String(reserved.dev), ino: String(reserved.ino),
+          bookId: f.book.id, contentHash: f.book.contentHash, documents: [], mode: 'integrity', expectedFacts } as never,
+        new AbortController().signal, () => undefined)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+      } finally { await working.cleanup() }
+    })
 })

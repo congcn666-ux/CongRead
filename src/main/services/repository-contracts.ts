@@ -10,6 +10,8 @@ export interface LibraryRepositoryContract {
   getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot>
   /** Main-only synchronous committed facts, for the final index publication gate. Never writes. */
   getIndexFactSnapshot(bookId: string): IndexFactSnapshot
+  /** Main-only bounded keyset enumeration, including soft-deleted and unsupported formats. */
+  listIndexBookIds(afterId: string | null, limit: number): Promise<readonly string[]>
   /** Startup recovery must also protect records hidden by soft deletion. */
   getForImportRecovery(bookId: string): Promise<Book>
   findByHash(contentHash: string): Promise<Book | null>

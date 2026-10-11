@@ -43,7 +43,8 @@ export function createRebuildIndexProcessor(userData: string,
       ]
       await runWorker(workerFile, { ...capability, documents }, context.signal, () => progress(1))
       current(); progress(2)
-      await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [] }, context.signal, (phase) => progress(2 + phase))
+      await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [],
+        expectedFacts: { title: facts.title, contentLength: facts.contentLength } }, context.signal, (phase) => progress(2 + phase))
       current()
       await workspace.publishRepair(() => { current(); return context.enterCommit() }, previous, context.signal)
       progress(6)

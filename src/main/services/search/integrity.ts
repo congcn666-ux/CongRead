@@ -9,7 +9,7 @@ function corrupt(): never { throw new StorageError('CORRUPT') }
 
 /** Only for an owned writable copy. FTS integrity-check is an INSERT command; never run on a published file. */
 export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 'run' | 'transaction'>,
-  book: { readonly id: string; readonly contentHash: string }, check: () => void = () => undefined,
+  book: { readonly id: string; readonly contentHash: string; readonly title?: string; readonly contentLength?: number }, check: () => void = () => undefined,
   progress: (phase: number) => void = () => undefined): void {
   check(); progress(0)
   const repository = new SearchRepository(connection, { readOnly: true })
@@ -33,6 +33,7 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       check(); progress(1)
       let count = 0, units = 0, key: string | undefined, previous: SearchDocument | undefined
       let bodySource: string | undefined, bodyLength = 0, bodyBytes = 0, maximumLocator = 0
+      let title: string | undefined
       const digest = createHash('sha256')
       for (const row of database.prepare('SELECT * FROM search_chunks ORDER BY field,source_id,chunk_index,id').iterate()) {
         check()
@@ -61,10 +62,16 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
           bodyLength += text.length; bodyBytes += Buffer.byteLength(text, 'utf8'); digest.update(text, 'utf8')
           if (bodyLength > MAX_BOOK_BYTES || bodyBytes > MAX_BOOK_BYTES) corrupt()
         }
+        if (book.title !== undefined && chunk.field === 'title') {
+          // Current titles are <=1000 units: exactly one complete logical document is expected.
+          if (title !== undefined || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength || chunk.locator.offset !== 0) corrupt()
+          title = chunk.text
+        }
         previous = chunk
       }
       if ((previous && previous.text.length !== previous.ownedLength) || count !== books[0]!.chunk_count ||
-        maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash) corrupt()
+        maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
+        (book.title !== undefined && title !== book.title) || (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
       check(); progress(2)
       // rank=1 also compares external content, detecting silently missing or stale postings.
       database.exec("INSERT INTO search_fts(search_fts,rank) VALUES('integrity-check',1)")

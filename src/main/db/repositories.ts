@@ -21,7 +21,7 @@ import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
 import { validateSearchBookFacts, type SearchFactSnapshot, type SearchBookFacts } from '../services/search/query-book'
-import { createIndexFactSnapshot, type IndexFactSnapshot } from '../services/search/index-facts'
+import { createIndexFactSnapshot, validateIndexBookPage, type IndexFactSnapshot } from '../services/search/index-facts'
 
 const BOOK_ROW_KEYS = new Set([
   'id', 'format', 'title', 'author', 'description', 'contentHash', 'sourceEncoding', 'coverAssetId',
@@ -317,6 +317,15 @@ function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput):
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
 
+  async listIndexBookIds(afterId: string | null, limit: number): Promise<readonly string[]> {
+    validateIndexBookPage(afterId, limit)
+    return this.connection.run((database) => Object.freeze(database.prepare(
+      'SELECT id FROM books WHERE id > ? ORDER BY id LIMIT ?').all(afterId ?? '', limit).map((row) => {
+        if (typeof row.id !== 'string') return corrupt()
+        return row.id
+      })))
+  }
+
   getIndexFactSnapshot(bookId: string): IndexFactSnapshot {
     return this.connection.run((database) => {
       const row = database.prepare('SELECT id,format,title,content_hash,content_length,deleted_at FROM books WHERE id=?').get(bookId)
@@ -481,6 +490,7 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
   async get(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId)) }
   async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> { return this.books.getSearchSnapshot(bookId) }
   getIndexFactSnapshot(bookId: string): IndexFactSnapshot { return this.books.getIndexFactSnapshot(bookId) }
+  listIndexBookIds(afterId: string | null, limit: number): Promise<readonly string[]> { return this.books.listIndexBookIds(afterId, limit) }
   async getForImportRecovery(bookId: string): Promise<Book> { return toLegacyBook(await this.books.get(bookId, true)) }
   async findByHash(contentHash: string): Promise<Book | null> {
     const value = await this.books.findByHash(contentHash)

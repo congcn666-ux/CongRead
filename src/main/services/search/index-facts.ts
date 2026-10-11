@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { isBookFormat, type BookFormat } from '../../../shared/domain'
-import { MAX_BOOK_BYTES, parseLibraryData } from '../../../shared/models'
+import { MAX_BOOK_BYTES, parseLibraryData, type LibraryData } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { AppError } from '../errors'
 import { normalizeImportPath } from '../import/source'
+import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 
 export interface IndexFactSnapshot {
   readonly id: string
@@ -32,12 +33,18 @@ export function createIndexFactSnapshot(value: {
 }
 
 export const MAX_LEGACY_INDEX_FACT_BYTES = 16 * 1024 * 1024
+export const MAX_INDEX_BOOK_PAGE = 128
+export function validateIndexBookPage(afterId: string | null, limit: number): void {
+  if ((afterId !== null && (typeof afterId !== 'string' || !IMPORT_DIRECTORY_ID.test(afterId))) ||
+    !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_INDEX_BOOK_PAGE) {
+    throw new AppError('INVALID_REQUEST', '索引书籍分页请求无效。')
+  }
+}
 function same(left: BigIntStats, right: BigIntStats): boolean {
   return (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'] as const).every((key) => left[key] === right[key])
 }
 /** Compatibility only. Normal SQLite uses a small SELECT; never scan book bodies at a publication gate. */
-export function readLegacyIndexFactSnapshot(userData: string, bookId: string): IndexFactSnapshot {
-  if (!isSearchIdentifier(bookId)) throw new AppError('INVALID_REQUEST', '书籍标识无效。')
+function readLegacyIndexLibrary(userData: string): LibraryData {
   let handle: number | undefined
   try {
     const filename = path.join(normalizeImportPath(userData), 'library.json'), root = path.parse(filename).root
@@ -63,11 +70,21 @@ export function readLegacyIndexFactSnapshot(userData: string, bookId: string): I
     if (!same(before, fstatSync(handle, { bigint: true })) || !same(before, lstatSync(filename, { bigint: true }))) corrupt()
     const library = parseLibraryData(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
     if (!library) corrupt()
-    const book = library.books.find((candidate) => candidate.id === bookId)
-    if (!book) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
-    return createIndexFactSnapshot({ ...book, format: 'txt', deletedAt: null })
+    return library
   } catch (error) {
     if (error instanceof AppError) throw error
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { schemaVersion: 1, books: [] }
     return corrupt()
   } finally { if (handle !== undefined) closeSync(handle) }
+}
+export function readLegacyIndexFactSnapshot(userData: string, bookId: string): IndexFactSnapshot {
+  if (!isSearchIdentifier(bookId)) throw new AppError('INVALID_REQUEST', '书籍标识无效。')
+  const book = readLegacyIndexLibrary(userData).books.find((candidate) => candidate.id === bookId)
+  if (!book) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+  return createIndexFactSnapshot({ ...book, format: 'txt', deletedAt: null })
+}
+export function readLegacyIndexBookIds(userData: string, afterId: string | null, limit: number): readonly string[] {
+  validateIndexBookPage(afterId, limit)
+  return Object.freeze(readLegacyIndexLibrary(userData).books.map((book) => book.id).sort()
+    .filter((id) => afterId === null || id > afterId).slice(0, limit))
 }

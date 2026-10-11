@@ -3,7 +3,7 @@ import * as files from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createIndexFactSnapshot, MAX_LEGACY_INDEX_FACT_BYTES } from '../../src/main/services/search/index-facts'
+import { createIndexFactSnapshot, MAX_LEGACY_INDEX_FACT_BYTES, MAX_INDEX_BOOK_PAGE } from '../../src/main/services/search/index-facts'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { DatabaseConnection } from '../../src/main/db/connection'
 import { LibraryRepository } from '../../src/main/services/library-repository'
@@ -47,6 +47,26 @@ describe.each(['json', 'sqlite'] as const)('%s 只读同步索引事实', (kind)
     expect(await files.readFile(f.factFile)).toEqual(before)
     expect(() => f.library.getIndexFactSnapshot('missing')).toThrow('这本书已不在书架中')
   })
+  it('分页枚举只返回稳定排序的 ID，不受阅读排序影响，不写事实文件', async () => {
+    const f = await fixture(kind), ids = [f.book.id]
+    for (let index = 0; index < 3; index++) {
+      const filename = path.join(root, `extra-${index}.txt`); await files.writeFile(filename, `独立正文${index}`)
+      ids.push((await new BookImportService(f.userData, f.library).import(filename)).id)
+    }
+    await f.library.updateProgress(ids[0]!, 2)
+    const before = await files.readFile(f.factFile), sorted = ids.sort()
+    expect(await f.library.listIndexBookIds(null, 2)).toEqual(sorted.slice(0, 2))
+    expect(await f.library.listIndexBookIds(sorted[1]!, 2)).toEqual(sorted.slice(2))
+    expect(await f.library.listIndexBookIds(sorted[3]!, 2)).toEqual([])
+    expect(Object.isFrozen(await f.library.listIndexBookIds(null, MAX_INDEX_BOOK_PAGE))).toBe(true)
+    expect(await files.readFile(f.factFile)).toEqual(before)
+  })
+  it.each([[null, 0], [null, -1], [null, NaN], [null, 1.5], [null, MAX_INDEX_BOOK_PAGE + 1], ['../escape', 1]] as const)(
+    '拒绝分页边界 %s/%s，不写入事实', async (after, limit) => {
+      const f = await fixture(kind), before = await files.readFile(f.factFile)
+      await expect(f.library.listIndexBookIds(after, limit)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+      expect(await files.readFile(f.factFile)).toEqual(before)
+    })
 })
 describe('索引事实后端边界', () => {
   it('SQLite 同步读取当前已提交标题/删除/格式事实，不把已删除书籍当作缺失', async () => {
@@ -59,6 +79,7 @@ describe('索引事实后端边界', () => {
     const current = f.library.getIndexFactSnapshot(f.book.id)
     expect(current.revision).not.toBe(before.revision)
     expect(current).toMatchObject({ title: '新标题', format: 'pdf', deletedAt: '2026-10-11T00:00:00.000Z' })
+    expect(await f.library.listIndexBookIds(null, 1)).toEqual([f.book.id])
   })
   it.each(['damaged', 'oversize', 'hardlink', 'junction'] as const)('旧 JSON %s 只使检查失败，文件不被修复/删除', async (mode) => {
     const f = await fixture('json'), saved = path.join(root, 'saved')
@@ -69,7 +90,14 @@ describe('索引事实后端边界', () => {
     const target = mode === 'junction' ? path.join(saved, 'library.json') : f.factFile
     const stat = await files.lstat(target)
     await expect(async () => f.library.getIndexFactSnapshot(f.book.id)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    await expect(f.library.listIndexBookIds(null, 1)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
     expect((await files.lstat(target)).size).toBe(stat.size)
     if (mode === 'damaged') expect(await files.readFile(target, 'utf8')).toBe('invalid JSON')
+  })
+  it('空的旧 JSON 书架可枚举，不创建事实文件', async () => {
+    const library = new LibraryRepository(root)
+    expect(await library.listIndexBookIds(null, 1)).toEqual([])
+    expect(await files.readdir(root)).toEqual([])
+    expect(() => library.getIndexFactSnapshot('missing')).toThrow('这本书已不在书架中')
   })
 })

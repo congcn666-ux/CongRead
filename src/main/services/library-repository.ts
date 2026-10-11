@@ -11,7 +11,7 @@ import { readJsonFile, writeJsonAtomically } from './atomic-json'
 import type { LibraryRepositoryContract } from './repository-contracts'
 import { matchesPendingImport } from './import/ownership'
 import type { SearchFactSnapshot } from './search/query-book'
-import { readLegacyIndexFactSnapshot, type IndexFactSnapshot } from './search/index-facts'
+import { readLegacyIndexBookIds, readLegacyIndexFactSnapshot, type IndexFactSnapshot } from './search/index-facts'
 
 export class LibraryRepository implements LibraryRepositoryContract {
   readonly importBackend = 'legacy-json' as const
@@ -54,6 +54,9 @@ export class LibraryRepository implements LibraryRepositoryContract {
 
   getForImportRecovery(bookId: string): Promise<Book> { return this.get(bookId) }
   getIndexFactSnapshot(bookId: string): IndexFactSnapshot { return readLegacyIndexFactSnapshot(this.userDataPath, bookId) }
+  async listIndexBookIds(afterId: string | null, limit: number): Promise<readonly string[]> {
+    return readLegacyIndexBookIds(this.userDataPath, afterId, limit)
+  }
 
   async getSearchSnapshot(bookId: string): Promise<SearchFactSnapshot> {
     const book = await this.get(bookId)
