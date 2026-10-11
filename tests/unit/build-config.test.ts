@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import mainConfig from '../../vite.main.config'
 import preloadConfig from '../../vite.preload.config'
 import workerConfig from '../../vite.search-worker.config'
+import queryWorkerConfig from '../../vite.query-worker.config'
 import rendererConfig from '../../vite.renderer.config'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -33,5 +34,13 @@ describe('Electron 构建入口', () => {
     const standalone = readFileSync(path.resolve('scripts/build.mjs'), 'utf8')
     expect(standalone).toContain("ssr: path.join(projectRoot, 'src/main/services/search/worker-entry.ts')")
     expect(standalone).toContain("entryFileNames: 'search-worker.js'")
+  })
+  it('Forge 和独立构建均输出隔离查询线程，不与索引入口覆盖', () => {
+    expect(entryFileName(queryWorkerConfig)).toBe('query-worker.js')
+    const forge = readFileSync(path.resolve('forge.config.ts'), 'utf8')
+    expect(forge).toContain("entry: 'src/main/services/search/query-worker-entry.ts', config: 'vite.query-worker.config.ts'")
+    const standalone = readFileSync(path.resolve('scripts/build.mjs'), 'utf8')
+    expect(standalone).toContain("ssr: path.join(projectRoot, 'src/main/services/search/query-worker-entry.ts')")
+    expect(standalone).toContain("entryFileNames: 'query-worker.js'")
   })
 })

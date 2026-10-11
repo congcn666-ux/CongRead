@@ -2,6 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseConnection } from '../../src/main/db/connection'
+import { isQueryWorkerMessage, type QueryWorkerInput, type QueryWorkerMessage } from '../../src/main/services/search/query-worker-protocol'
 
 const projectRoot = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
@@ -24,11 +25,12 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     await page.getByRole('button', { name: '选择 TXT 文件' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     await page.getByRole('button', { name: '打开《长夜样书》' }).click()
-    const bookId = await page.evaluate(async () => {
+    const book = await page.evaluate(async () => {
       const result = await window.congRead.listBooks()
       if (!result.ok) throw new Error('Cannot read fixture library')
-      return result.value[0].id
+      return result.value[0]
     })
+    const bookId = book.id
     const manifest = path.join(userData, 'books', bookId, 'processing.pending.json')
     await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
     const filename = path.join(userData, 'search-cache', `${bookId}.sqlite`)
@@ -38,6 +40,26 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
       expect(database.database.prepare('SELECT content_hash FROM search_books WHERE book_id=?').get(bookId)).toBeDefined()
       expect(database.database.prepare('SELECT count(*) AS n FROM search_chunks WHERE field=?').get('body')?.n).toBeGreaterThan(0)
     } finally { database.close() }
+    const exact = await files.stat(filename, { bigint: true })
+    const input: QueryWorkerInput = { schemaVersion: 1, filename, dev: String(exact.dev), ino: String(exact.ino),
+      book: { id: book.id, contentHash: book.contentHash, format: 'txt', status: 'unread', deletedAt: null, tagIds: [] },
+      query: { schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '第一章' } }
+    // Exercise the actual Electron worker runtime and, in packaged mode, the actual ASAR entry.
+    const message = await app.evaluate(async ({ app }, payload: QueryWorkerInput) => {
+      const { Worker } = process.getBuiltinModule('node:worker_threads')
+      const workerPath = process.getBuiltinModule('node:path').join(app.getAppPath(), '.vite/build/query-worker.js')
+      const worker = new Worker(workerPath, { workerData: payload })
+      return new Promise<QueryWorkerMessage>((resolve, reject) => {
+        let result: QueryWorkerMessage | undefined
+        worker.on('message', (value: QueryWorkerMessage) => { result = value })
+        worker.on('error', () => reject(new Error('Query worker failed')))
+        worker.once('exit', (code) => { if (code === 0 && result) resolve(result); else reject(new Error('Query worker failed')) })
+      })
+    }, input)
+    expect(isQueryWorkerMessage(message)).toBe(true)
+    if (message.type !== 'result') throw new Error('Query worker failed')
+    expect(message.status.state).toBe('ready')
+    expect(message.page.items[0].snippet.text).toContain('第一章')
     await app.close()
     ;({ app, page } = await launch(userData))
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()

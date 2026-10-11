@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { constants, type Stats } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,10 +11,10 @@ import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { SEARCH_CACHE_APPLICATION_ID } from './repository'
 
 export const MAX_SEARCH_CACHE_BYTES = 512 * 1024 * 1024
-export interface CacheFile { readonly filename: string; readonly identity: Stats }
-function identity(left: Stats, right: Stats): boolean { return left.dev === right.dev && left.ino === right.ino }
-function unchanged(left: Stats, right: Stats): boolean {
-  return identity(left, right) && left.size === right.size && left.ctimeMs === right.ctimeMs && left.mtimeMs === right.mtimeMs
+export interface CacheFile { readonly filename: string; readonly identity: BigIntStats }
+function identity(left: BigIntStats, right: BigIntStats): boolean { return left.dev === right.dev && left.ino === right.ino }
+function unchanged(left: BigIntStats, right: BigIntStats): boolean {
+  return identity(left, right) && left.size === right.size && left.ctimeNs === right.ctimeNs && left.mtimeNs === right.mtimeNs
 }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' }
 function reject(): never { throw new StorageError('FAILED') }
@@ -25,19 +25,26 @@ async function absent(filename: string): Promise<void> {
   try { await lstat(filename) } catch (error) { if (missing(error)) return; throw error }
   reject()
 }
-async function file(filename: string): Promise<Stats> {
-  const { stats } = await inspectImportPath(filename, 'file')
-  if (stats.nlink !== 1 || stats.size > MAX_SEARCH_CACHE_BYTES) reject()
+async function inspect(filename: string, kind: 'file' | 'directory'): Promise<BigIntStats> {
+  await inspectImportPath(filename, kind)
+  // NTFS IDs can exceed Number.MAX_SAFE_INTEGER. Never round an identity used as a capability.
+  const stats = await lstat(filename, { bigint: true })
+  if (stats.isSymbolicLink() || !(kind === 'file' ? stats.isFile() : stats.isDirectory())) reject()
+  return stats
+}
+async function file(filename: string): Promise<BigIntStats> {
+  const stats = await inspect(filename, 'file')
+  if (stats.nlink !== 1n || stats.size > BigInt(MAX_SEARCH_CACHE_BYTES)) reject()
   return stats
 }
 /** Bounded header read through one verified read-only capability; not arbitrary SQLite opening. */
-async function header(filename: string): Promise<Stats> {
+async function header(filename: string): Promise<BigIntStats> {
   const before = await file(filename)
-  if (before.size < 100) reject()
+  if (before.size < 100n) reject()
   const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
   const handle = await open(filename, flags)
   try {
-    if (!unchanged(before, await handle.stat())) reject()
+    if (!unchanged(before, await handle.stat({ bigint: true }))) reject()
     const bytes = Buffer.alloc(100)
     let offset = 0
     while (offset < bytes.length) {
@@ -46,7 +53,7 @@ async function header(filename: string): Promise<Stats> {
       offset += result.bytesRead
     }
     if (bytes.subarray(0, 16).toString('binary') !== 'SQLite format 3\0' || bytes.readUInt32BE(68) !== SEARCH_CACHE_APPLICATION_ID ||
-      !unchanged(before, await handle.stat()) || !unchanged(before, await file(filename))) reject()
+      !unchanged(before, await handle.stat({ bigint: true })) || !unchanged(before, await file(filename))) reject()
     return before
   } finally { await handle.close() }
 }
@@ -54,24 +61,24 @@ async function header(filename: string): Promise<Stats> {
 /** One controlled cache root, independent of books and the fact database. */
 export class SearchCacheFiles {
   private constructor(readonly directory: string, private readonly userData: string,
-    private readonly root: Stats, private readonly parent: Stats) {}
+    private readonly root: BigIntStats, private readonly parent: BigIntStats) {}
 
   static async open(userDataPath: string): Promise<SearchCacheFiles> {
     const userData = normalizeImportPath(userDataPath)
-    const parent = (await inspectImportPath(userData, 'directory')).stats
+    const parent = await inspect(userData, 'directory')
     const directory = path.join(userData, 'search-cache')
     try { await mkdir(directory, { mode: 0o700 }) } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
     }
-    const root = (await inspectImportPath(directory, 'directory')).stats
+    const root = await inspect(directory, 'directory')
     const result = new SearchCacheFiles(directory, userData, root, parent)
     await result.assertRoot()
     return result
   }
 
   async assertRoot(): Promise<void> {
-    const parent = (await inspectImportPath(this.userData, 'directory')).stats
-    const root = (await inspectImportPath(this.directory, 'directory')).stats
+    const parent = await inspect(this.userData, 'directory')
+    const root = await inspect(this.directory, 'directory')
     if (!identity(parent, this.parent) || !identity(root, this.root)) reject()
   }
 
@@ -80,7 +87,7 @@ export class SearchCacheFiles {
     await this.assertRoot()
     const filename = path.join(this.directory, `${bookId}.sqlite`)
     for (const suffix of ['-journal', '-wal', '-shm']) await absent(filename + suffix)
-    let current: Stats
+    let current: BigIntStats
     try { current = await header(filename) } catch (error) { if (missing(error)) return null; throw error }
     await this.assertRoot()
     return Object.freeze({ filename, identity: current })
@@ -92,11 +99,11 @@ export class SearchCacheFiles {
     await this.assertRoot()
     const directory = path.join(this.directory, `${randomUUID()}.tmp`)
     await mkdir(directory, { mode: 0o700 })
-    const folder = (await inspectImportPath(directory, 'directory')).stats
+    const folder = await inspect(directory, 'directory')
     const filename = path.join(directory, 'index.sqlite')
     const handle = await open(filename, 'wx', 0o600)
-    let owned: Stats
-    try { owned = await handle.stat() } finally { await handle.close() }
+    let owned: BigIntStats
+    try { owned = await handle.stat({ bigint: true }) } finally { await handle.close() }
     const workspace = new SearchCacheWorkspace(this, bookId, contentHash, directory, filename, folder, owned)
     try { await workspace.assertOwned() } catch (error) { await workspace.cleanup(); throw error }
     return workspace
@@ -107,7 +114,7 @@ export class SearchCacheFiles {
 export class SearchCacheWorkspace {
   private published = false
   constructor(private readonly owner: SearchCacheFiles, readonly bookId: string, readonly contentHash: string,
-    readonly directory: string, readonly filename: string, private readonly folder: Stats, private readonly reserved: Stats) {}
+    readonly directory: string, readonly filename: string, private readonly folder: BigIntStats, private readonly reserved: BigIntStats) {}
 
   private assertNamespace(): void {
     validateBookId(this.bookId)
@@ -117,10 +124,10 @@ export class SearchCacheWorkspace {
       !IMPORT_DIRECTORY_ID.test(name.slice(0, -4)) || this.filename !== path.join(this.directory, 'index.sqlite')) reject()
   }
 
-  async assertOwned(): Promise<Stats> {
+  async assertOwned(): Promise<BigIntStats> {
     this.assertNamespace()
     await this.owner.assertRoot()
-    const folder = (await inspectImportPath(this.directory, 'directory')).stats
+    const folder = await inspect(this.directory, 'directory')
     const current = await file(this.filename)
     if (!identity(folder, this.folder) || !identity(current, this.reserved)) reject()
     return current
@@ -157,7 +164,7 @@ export class SearchCacheWorkspace {
     try {
       this.assertNamespace()
       await this.owner.assertRoot()
-      const folder = (await inspectImportPath(this.directory, 'directory')).stats
+      const folder = await inspect(this.directory, 'directory')
       if (!identity(folder, this.folder)) return false
       const entries = await readdir(this.directory)
       if (entries.some((entry) => entry !== 'index.sqlite')) return false

@@ -28,9 +28,9 @@ function inspect(input: IndexWorkerInput): void {
   const canonical = realpathSync(input.filename)
   if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
     (process.platform === 'win32' ? input.filename.toLowerCase() : input.filename)) throw new Error('Invalid worker capability')
-  const file = lstatSync(input.filename)
-  if (!file.isFile() || file.nlink !== 1 || String(file.dev) !== input.dev || String(file.ino) !== input.ino ||
-    file.size > MAX_SEARCH_CACHE_BYTES) throw new Error('Invalid worker capability')
+  const file = lstatSync(input.filename, { bigint: true })
+  if (!file.isFile() || file.nlink !== 1n || String(file.dev) !== input.dev || String(file.ino) !== input.ino ||
+    file.size > BigInt(MAX_SEARCH_CACHE_BYTES)) throw new Error('Invalid worker capability')
 }
 
 function run(input: IndexWorkerInput): void {

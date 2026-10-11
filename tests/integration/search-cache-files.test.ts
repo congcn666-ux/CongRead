@@ -44,6 +44,7 @@ describe('SEARCH-CORE-03B2 安全缓存发布', () => {
     build(first)
     const commit = vi.fn(() => true)
     await first.publish(commit)
+    expect(typeof (await store.inspectPublished(book.id))?.identity.ino).toBe('bigint')
     expect(commit).toHaveBeenCalledOnce()
     expect(await readText(store)).toBe('阅读星河')
     expect(await first.cleanup()).toBe(true)

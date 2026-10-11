@@ -1,0 +1,21 @@
+// Synthetic protocol faults only. No filesystem access or user data.
+const { parentPort, workerData } = require('node:worker_threads')
+const { book, query } = workerData
+const mode = query.keyword
+const makeHit = (index) => ({ id: `hit-${index}`, bookId: book.id, sourceId: 'body', field: 'body',
+  locator: { schemaVersion: 1, format: 'txt', offset: index }, matchOffset: index, matchLength: mode.length,
+  snippet: { text: mode, highlight: { start: 0, end: mode.length } } })
+const result = { type: 'result', status: { schemaVersion: 1, bookId: book.id, state: 'ready', staleReason: null,
+  contentHash: book.contentHash, indexedContentHash: book.contentHash, indexVersion: 1,
+  updatedAt: '2026-10-11T00:00:00.000Z', taskId: null, errorCode: null },
+page: { schemaVersion: 1, state: 'ready', items: [makeHit(0)], total: 3, nextCursor: null, indexGeneration: 'generation-1',
+  coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } } }
+if (mode === 'wrong-book') result.page.items[0].bookId = 'foreign-book'
+if (mode === 'wrong-status') result.status.contentHash = result.status.indexedContentHash = 'b'.repeat(64)
+if (mode === 'wrong-highlight') result.page.items[0].snippet.text = 'x'.repeat(mode.length)
+if (mode === 'wrong-field') result.page.items[0].field = 'note'
+if (mode === 'oversize-page') result.page.items.push(makeHit(1))
+if (mode === 'extra-text') result.body = 'unrequested payload'
+if (mode !== 'no-result') parentPort.postMessage(result)
+if (mode === 'duplicate') parentPort.postMessage(result)
+parentPort.close()

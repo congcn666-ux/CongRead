@@ -18,6 +18,7 @@ const config: ForgeConfig = {
       build: [
         { entry: 'src/main/app.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/main/services/search/worker-entry.ts', config: 'vite.search-worker.config.ts', target: 'main' },
+        { entry: 'src/main/services/search/query-worker-entry.ts', config: 'vite.query-worker.config.ts', target: 'main' },
         { entry: 'src/preload/index.ts', config: 'vite.preload.config.ts', target: 'preload' },
       ],
       renderer: [

@@ -58,11 +58,12 @@ function removeBook(database: DatabaseSync, bookId: string): boolean {
 
 /** Dedicated rebuildable cache. The caller owns/validates its connection/path and closes it. */
 export class SearchRepository {
-  constructor(private readonly connection: DatabaseConnection) {
-    connection.transaction((database) => {
+  constructor(private readonly connection: Pick<DatabaseConnection, 'run' | 'transaction'>, options: { readonly readOnly?: boolean } = {}) {
+    const inspect = (database: DatabaseSync) => {
       const applicationId = database.prepare('PRAGMA application_id').get()?.application_id
       const objects = database.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%'").all()
       if (objects.length === 0 && applicationId === 0) {
+        if (options.readOnly) throw new StorageError('CORRUPT')
         database.exec(SCHEMA)
         database.prepare('INSERT INTO search_meta(id,version,generation) VALUES (1,1,?)').run(randomUUID())
         database.exec(`PRAGMA application_id=${SEARCH_CACHE_APPLICATION_ID}`)
@@ -72,7 +73,9 @@ export class SearchRepository {
         throw new StorageError('CORRUPT')
       }
       generation(database)
-    })
+    }
+    if (options.readOnly) connection.run(inspect)
+    else connection.transaction(inspect)
   }
 
   getGeneration(): string { return this.connection.run(generation) }
