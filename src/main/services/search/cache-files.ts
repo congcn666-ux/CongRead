@@ -1,0 +1,173 @@
+import { randomUUID } from 'node:crypto'
+import { constants, type Stats } from 'node:fs'
+import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { isSearchHash } from '../../../shared/search'
+import { StorageError } from '../../db/connection'
+import { AppError } from '../errors'
+import { inspectImportPath, normalizeImportPath } from '../import/source'
+import { IMPORT_DIRECTORY_ID } from '../import/workspace'
+import { SEARCH_CACHE_APPLICATION_ID } from './repository'
+
+export const MAX_SEARCH_CACHE_BYTES = 512 * 1024 * 1024
+export interface CacheFile { readonly filename: string; readonly identity: Stats }
+function identity(left: Stats, right: Stats): boolean { return left.dev === right.dev && left.ino === right.ino }
+function unchanged(left: Stats, right: Stats): boolean {
+  return identity(left, right) && left.size === right.size && left.ctimeMs === right.ctimeMs && left.mtimeMs === right.mtimeMs
+}
+function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' }
+function reject(): never { throw new StorageError('FAILED') }
+function validateBookId(id: string): void {
+  if (typeof id !== 'string' || !IMPORT_DIRECTORY_ID.test(id)) throw new AppError('INVALID_REQUEST', '搜索缓存标识无效。')
+}
+async function absent(filename: string): Promise<void> {
+  try { await lstat(filename) } catch (error) { if (missing(error)) return; throw error }
+  reject()
+}
+async function file(filename: string): Promise<Stats> {
+  const { stats } = await inspectImportPath(filename, 'file')
+  if (stats.nlink !== 1 || stats.size > MAX_SEARCH_CACHE_BYTES) reject()
+  return stats
+}
+/** Bounded header read through one verified read-only capability; not arbitrary SQLite opening. */
+async function header(filename: string): Promise<Stats> {
+  const before = await file(filename)
+  if (before.size < 100) reject()
+  const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const handle = await open(filename, flags)
+  try {
+    if (!unchanged(before, await handle.stat())) reject()
+    const bytes = Buffer.alloc(100)
+    let offset = 0
+    while (offset < bytes.length) {
+      const result = await handle.read(bytes, offset, bytes.length - offset, offset)
+      if (!result.bytesRead) reject()
+      offset += result.bytesRead
+    }
+    if (bytes.subarray(0, 16).toString('binary') !== 'SQLite format 3\0' || bytes.readUInt32BE(68) !== SEARCH_CACHE_APPLICATION_ID ||
+      !unchanged(before, await handle.stat()) || !unchanged(before, await file(filename))) reject()
+    return before
+  } finally { await handle.close() }
+}
+
+/** One controlled cache root, independent of books and the fact database. */
+export class SearchCacheFiles {
+  private constructor(readonly directory: string, private readonly userData: string,
+    private readonly root: Stats, private readonly parent: Stats) {}
+
+  static async open(userDataPath: string): Promise<SearchCacheFiles> {
+    const userData = normalizeImportPath(userDataPath)
+    const parent = (await inspectImportPath(userData, 'directory')).stats
+    const directory = path.join(userData, 'search-cache')
+    try { await mkdir(directory, { mode: 0o700 }) } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
+    }
+    const root = (await inspectImportPath(directory, 'directory')).stats
+    const result = new SearchCacheFiles(directory, userData, root, parent)
+    await result.assertRoot()
+    return result
+  }
+
+  async assertRoot(): Promise<void> {
+    const parent = (await inspectImportPath(this.userData, 'directory')).stats
+    const root = (await inspectImportPath(this.directory, 'directory')).stats
+    if (!identity(parent, this.parent) || !identity(root, this.root)) reject()
+  }
+
+  async inspectPublished(bookId: string): Promise<CacheFile | null> {
+    validateBookId(bookId)
+    await this.assertRoot()
+    const filename = path.join(this.directory, `${bookId}.sqlite`)
+    for (const suffix of ['-journal', '-wal', '-shm']) await absent(filename + suffix)
+    let current: Stats
+    try { current = await header(filename) } catch (error) { if (missing(error)) return null; throw error }
+    await this.assertRoot()
+    return Object.freeze({ filename, identity: current })
+  }
+
+  async create(bookId: string, contentHash: string): Promise<SearchCacheWorkspace> {
+    validateBookId(bookId)
+    if (!isSearchHash(contentHash)) throw new AppError('INVALID_REQUEST', '搜索缓存输入无效。')
+    await this.assertRoot()
+    const directory = path.join(this.directory, `${randomUUID()}.tmp`)
+    await mkdir(directory, { mode: 0o700 })
+    const folder = (await inspectImportPath(directory, 'directory')).stats
+    const filename = path.join(directory, 'index.sqlite')
+    const handle = await open(filename, 'wx', 0o600)
+    let owned: Stats
+    try { owned = await handle.stat() } finally { await handle.close() }
+    const workspace = new SearchCacheWorkspace(this, bookId, contentHash, directory, filename, folder, owned)
+    try { await workspace.assertOwned() } catch (error) { await workspace.cleanup(); throw error }
+    return workspace
+  }
+}
+
+/** The worker may modify only the reserved file; publication is owned by Main after worker exit. */
+export class SearchCacheWorkspace {
+  private published = false
+  constructor(private readonly owner: SearchCacheFiles, readonly bookId: string, readonly contentHash: string,
+    readonly directory: string, readonly filename: string, private readonly folder: Stats, private readonly reserved: Stats) {}
+
+  private assertNamespace(): void {
+    validateBookId(this.bookId)
+    if (!isSearchHash(this.contentHash)) reject()
+    const name = path.basename(this.directory)
+    if (path.dirname(this.directory) !== this.owner.directory || !name.endsWith('.tmp') ||
+      !IMPORT_DIRECTORY_ID.test(name.slice(0, -4)) || this.filename !== path.join(this.directory, 'index.sqlite')) reject()
+  }
+
+  async assertOwned(): Promise<Stats> {
+    this.assertNamespace()
+    await this.owner.assertRoot()
+    const folder = (await inspectImportPath(this.directory, 'directory')).stats
+    const current = await file(this.filename)
+    if (!identity(folder, this.folder) || !identity(current, this.reserved)) reject()
+    return current
+  }
+
+  async publish(enterCommit: () => boolean): Promise<void> {
+    const prepared = await this.assertOwned()
+    const inspected = await header(this.filename)
+    if (!unchanged(prepared, inspected) || JSON.stringify((await readdir(this.directory)).sort()) !== '["index.sqlite"]') reject()
+    const database = new DatabaseSync(this.filename, { readOnly: true, allowExtension: false, defensive: true,
+      enableDoubleQuotedStringLiterals: false })
+    try {
+      database.exec('PRAGMA trusted_schema=OFF')
+      const books = database.prepare('SELECT book_id, content_hash, index_version FROM search_books LIMIT 2').all()
+      if (books.length !== 1 || books[0].book_id !== this.bookId || books[0].content_hash !== this.contentHash || books[0].index_version !== 1) reject()
+    } finally { database.close() }
+    const previous = await this.owner.inspectPublished(this.bookId)
+    const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
+    const current = await this.assertOwned()
+    if (!unchanged(prepared, current)) reject()
+    const latest = await this.owner.inspectPublished(this.bookId)
+    if (previous ? !latest || !unchanged(previous.identity, latest.identity) : latest !== null) reject()
+    if (!enterCommit()) throw new AppError('CANCELLED', '索引任务已取消。')
+    try { await rename(this.filename, destination) } catch (error) {
+      // A rename may take effect before its caller receives an error. Recognize only our own inode.
+      const actual = await this.owner.inspectPublished(this.bookId).catch(() => null)
+      if (!actual || !identity(prepared, actual.identity)) throw error
+    }
+    this.published = true
+  }
+
+  /** Nonrecursive and ownership checked; unknown journal/files and replaced parents are preserved. */
+  async cleanup(): Promise<boolean> {
+    try {
+      this.assertNamespace()
+      await this.owner.assertRoot()
+      const folder = (await inspectImportPath(this.directory, 'directory')).stats
+      if (!identity(folder, this.folder)) return false
+      const entries = await readdir(this.directory)
+      if (entries.some((entry) => entry !== 'index.sqlite')) return false
+      if (entries.includes('index.sqlite')) {
+        if (this.published) return false
+        await this.assertOwned()
+        await unlink(this.filename)
+      }
+      await rmdir(this.directory)
+      return true
+    } catch { return false }
+  }
+}
