@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { isBookFormat, isTaskId, type BookFormat } from '../../shared/domain'
+import { MAX_BOOK_BYTES } from '../../shared/models'
+import { createTxtLocator, type TxtLocator } from '../../shared/locator'
+import { AppError } from '../services/errors'
+import { MAX_TXT_CHAPTERS, type TxtChapterOutline } from '../services/chapters/outline'
+import { TXT_CHAPTER_RULE_VERSION } from '../services/chapters/scoring'
+import { chapterInteger, chapterKeys, chapterRecord, isChapterGeneration, isChapterHash, isChapterLocator, isChapterTitle,
+  parseTxtChapterOutline } from '../services/chapters/outline-validation'
+import { DatabaseConnection, StorageError } from './connection'
+
+export const MAX_CHAPTER_PAGE_SIZE = 128
+export interface ChapterAnalysisState {
+  readonly contentHash: string; readonly contentLength: number; readonly ruleVersion: number
+  readonly generation: string; readonly chapterCount: number; readonly updatedAt: string
+}
+export interface ChapterBookSnapshot {
+  readonly bookId: string; readonly format: BookFormat; readonly contentHash: string
+  readonly contentLength: number; readonly deletedAt: string | null
+  readonly analysis: ChapterAnalysisState | null
+  readonly state: 'unanalysed' | 'ready' | 'stale' | 'unsupported'
+}
+export interface StoredTxtChapter {
+  readonly id: string; readonly bookId: string; readonly parentId: string | null; readonly title: string
+  readonly level: 0 | 1; readonly order: number; readonly start: TxtLocator; readonly end: TxtLocator
+  readonly ruleVersion: number; readonly hidden: boolean
+}
+export interface ChapterPageRequest {
+  readonly afterOrder: number | null; readonly limit: number; readonly includeHidden: boolean
+  readonly expectedGeneration: string | null
+}
+export interface ChapterPage {
+  readonly generation: string | null; readonly items: readonly StoredTxtChapter[]; readonly nextOrder: number | null
+}
+export interface ReplaceTxtChaptersInput {
+  readonly bookId: string; readonly contentHash: string; readonly expectedGeneration: string | null
+  readonly generation: string; readonly outline: TxtChapterOutline
+}
+
+function invalid(): never { throw new AppError('INVALID_REQUEST', '章节存储请求无效。') }
+function corrupt(): never { throw new StorageError('CORRUPT') }
+function conflict(): never { throw new AppError('STORAGE_FAILED', '章节事实或代次已变更，请重新分析。') }
+function identifier(value: unknown): value is string { return isTaskId(value) && value.length <= 128 && value.trim() === value }
+function timestamp(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 32 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
+}
+function nullableGeneration(value: unknown): value is string | null { return value === null || isChapterGeneration(value) }
+const STATE_SELECT = `SELECT locator_format AS format, content_hash AS contentHash, content_length AS contentLength,
+  rule_version AS ruleVersion, generation, chapter_count AS chapterCount, updated_at AS updatedAt
+  FROM chapter_analyses WHERE book_id = ?`
+
+function analysisState(row: unknown): ChapterAnalysisState | null {
+  if (row === undefined) return null
+  if (!chapterRecord(row) || !chapterKeys(row, ['format', 'contentHash', 'contentLength', 'ruleVersion', 'generation', 'chapterCount', 'updatedAt']) ||
+    row.format !== 'txt' || !isChapterHash(row.contentHash) || !chapterInteger(row.contentLength, MAX_BOOK_BYTES * 2) ||
+    !chapterInteger(row.ruleVersion, 0x7fffffff, 1) || !isChapterGeneration(row.generation) ||
+    !chapterInteger(row.chapterCount, MAX_TXT_CHAPTERS) || !timestamp(row.updatedAt)) corrupt()
+  return Object.freeze({ contentHash: row.contentHash, contentLength: row.contentLength, ruleVersion: row.ruleVersion,
+    generation: row.generation, chapterCount: row.chapterCount, updatedAt: row.updatedAt })
+}
+function snapshot(database: DatabaseSync, bookId: string): ChapterBookSnapshot {
+  const row = database.prepare('SELECT id, format, content_hash AS contentHash, content_length AS contentLength, deleted_at AS deletedAt FROM books WHERE id = ?').get(bookId)
+  if (row === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+  if (!isBookFormat(row.format) || row.id !== bookId || !isChapterHash(row.contentHash) ||
+    !chapterInteger(row.contentLength, MAX_BOOK_BYTES * 2) || !(row.deletedAt === null || timestamp(row.deletedAt))) corrupt()
+  const analysis = analysisState(database.prepare(STATE_SELECT).get(bookId))
+  if (row.format !== 'txt' && analysis !== null) corrupt()
+  if (analysis) {
+    const count = database.prepare('SELECT count(*) AS n FROM (SELECT 1 FROM chapters WHERE book_id = ? LIMIT ?)')
+      .get(bookId, MAX_TXT_CHAPTERS + 1)?.n
+    if (count !== analysis.chapterCount) corrupt()
+  }
+  const state = row.format !== 'txt' || row.deletedAt !== null ? 'unsupported' : analysis === null ? 'unanalysed'
+    : analysis.contentHash !== row.contentHash || analysis.contentLength !== row.contentLength || analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION ? 'stale' : 'ready'
+  return Object.freeze({ bookId, format: row.format, contentHash: row.contentHash, contentLength: row.contentLength,
+    deletedAt: row.deletedAt, analysis, state })
+}
+/** Same content and start position retain identity across rule/title/parent/order changes. */
+export function createTxtChapterId(bookId: string, contentHash: string, offset: number): string {
+  if (!identifier(bookId) || !isChapterHash(contentHash) || !chapterInteger(offset, MAX_BOOK_BYTES * 2)) invalid()
+  return 'chapter:' + createHash('sha256').update(JSON.stringify([bookId, contentHash, offset])).digest('hex')
+}
+
+function storedChapter(row: unknown, book: ChapterBookSnapshot): StoredTxtChapter {
+  const analysis = book.analysis
+  if (!analysis || !chapterRecord(row) ||
+    !chapterKeys(row, ['id', 'parentId', 'title', 'level', 'order', 'schemaVersion', 'format', 'startJson', 'endJson', 'ruleVersion', 'hidden', 'parentValid']) ||
+    !identifier(row.id) || !isChapterTitle(row.title) || !chapterInteger(row.order, MAX_TXT_CHAPTERS - 1) ||
+    !((row.level === 0 && row.parentId === null) || (row.level === 1 && identifier(row.parentId))) ||
+    row.schemaVersion !== 1 || row.format !== 'txt' || row.ruleVersion !== analysis.ruleVersion ||
+    !(row.hidden === 0 || row.hidden === 1) || row.parentValid !== 1 ||
+    typeof row.startJson !== 'string' || row.startJson.length > 128 || typeof row.endJson !== 'string' || row.endJson.length > 128) corrupt()
+  let start: unknown, end: unknown
+  try { start = JSON.parse(row.startJson); end = JSON.parse(row.endJson) } catch { return corrupt() }
+  if (!isChapterLocator(start, analysis.contentLength) || !isChapterLocator(end, analysis.contentLength) || end.offset <= start.offset ||
+    row.id !== createTxtChapterId(book.bookId, analysis.contentHash, start.offset)) corrupt()
+  return Object.freeze({ id: row.id, bookId: book.bookId, parentId: row.parentId, title: row.title, level: row.level,
+    order: row.order, start: Object.freeze(createTxtLocator(start.offset, analysis.contentLength)),
+    end: Object.freeze(createTxtLocator(end.offset, analysis.contentLength)), ruleVersion: analysis.ruleVersion, hidden: row.hidden === 1 })
+}
+
+export class SqliteChaptersRepository {
+  constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  getSnapshot(bookId: string): ChapterBookSnapshot {
+    if (!identifier(bookId)) invalid()
+    return this.connection.run((db) => snapshot(db, bookId))
+  }
+
+  getPage(bookId: string, request: ChapterPageRequest): ChapterPage {
+    if (!identifier(bookId) || !chapterRecord(request) || !chapterKeys(request, ['afterOrder', 'limit', 'includeHidden', 'expectedGeneration']) ||
+      !(request.afterOrder === null || chapterInteger(request.afterOrder, MAX_TXT_CHAPTERS - 1)) ||
+      !chapterInteger(request.limit, MAX_CHAPTER_PAGE_SIZE, 1) || typeof request.includeHidden !== 'boolean' ||
+      !nullableGeneration(request.expectedGeneration)) invalid()
+    return this.connection.run((db) => {
+      const book = snapshot(db, bookId), analysis = book.analysis
+      if ((analysis?.generation ?? null) !== request.expectedGeneration) conflict()
+      if (!analysis || book.state === 'unsupported' || analysis.contentHash !== book.contentHash || analysis.contentLength !== book.contentLength) {
+        return Object.freeze({ generation: analysis?.generation ?? null, items: Object.freeze([]), nextOrder: null })
+      }
+      const rows = db.prepare(`SELECT c.id, c.parent_id AS parentId, c.title, c.level, c.sort_order AS "order",
+        c.locator_schema_version AS schemaVersion, c.locator_format AS format,
+        CASE WHEN length(c.start_locator_json) <= 128 THEN c.start_locator_json END AS startJson,
+        CASE WHEN length(c.end_locator_json) <= 128 THEN c.end_locator_json END AS endJson,
+        c.rule_version AS ruleVersion, c.hidden,
+        CASE WHEN c.parent_id IS NULL THEN 1 ELSE EXISTS (SELECT 1 FROM chapters p
+          WHERE p.id = c.parent_id AND p.book_id = c.book_id AND p.level = 0 AND p.sort_order < c.sort_order
+            AND json_extract(p.start_locator_json, '$.offset') <= json_extract(c.start_locator_json, '$.offset')
+            AND json_extract(p.end_locator_json, '$.offset') >= json_extract(c.end_locator_json, '$.offset')) END AS parentValid
+        FROM chapters c WHERE c.book_id = ? AND c.sort_order > ? AND (? = 1 OR c.hidden = 0)
+        ORDER BY c.sort_order LIMIT ?`).all(bookId, request.afterOrder ?? -1, request.includeHidden ? 1 : 0, request.limit + 1)
+      const parsed = rows.map((row) => storedChapter(row, book))
+      const items = Object.freeze(parsed.slice(0, request.limit))
+      return Object.freeze({ generation: analysis.generation, items, nextOrder: parsed.length > request.limit ? items.at(-1)!.order : null })
+    })
+  }
+
+  /** Synchronous Main transaction: no await, worker work, filesystem reads, or partial publication. */
+  replace(input: ReplaceTxtChaptersInput): ChapterAnalysisState {
+    if (!chapterRecord(input) || !chapterKeys(input, ['bookId', 'contentHash', 'expectedGeneration', 'generation', 'outline']) ||
+      !identifier(input.bookId) || !isChapterHash(input.contentHash) || !nullableGeneration(input.expectedGeneration) ||
+      !isChapterGeneration(input.generation) || input.generation === input.expectedGeneration) invalid()
+    const { bookId, contentHash, expectedGeneration, generation } = input
+    const outline = parseTxtChapterOutline(input.outline), updatedAt = this.now()
+    if (!timestamp(updatedAt)) throw new StorageError('FAILED')
+    return this.connection.transaction((db) => {
+      const book = snapshot(db, bookId)
+      if (book.format !== 'txt' || book.deletedAt !== null || book.contentHash !== contentHash || book.contentLength !== outline.contentLength ||
+        (book.analysis?.generation ?? null) !== expectedGeneration || (book.analysis && book.analysis.ruleVersion > outline.ruleVersion)) conflict()
+      const previous = db.prepare('SELECT sort_order AS "order" FROM chapters WHERE book_id = ? LIMIT ?').all(bookId, MAX_TXT_CHAPTERS + 1)
+      if (previous.length > MAX_TXT_CHAPTERS || previous.some((row) => !chapterInteger(row.order, MAX_TXT_CHAPTERS - 1)) ||
+        (book.analysis && previous.length !== book.analysis.chapterCount)) corrupt()
+      // Move old positions aside, then upsert stable identities. Deleting first would
+      // irreversibly SET NULL existing annotation references even if the ID is reinserted.
+      db.prepare('UPDATE chapters SET sort_order = sort_order + ? WHERE book_id = ?').run(MAX_TXT_CHAPTERS, bookId)
+      const ids = outline.chapters.map((entry) => createTxtChapterId(bookId, contentHash, entry.start.offset))
+      const upsert = db.prepare(`INSERT INTO chapters (id, book_id, parent_id, title, level, sort_order,
+        locator_schema_version, locator_format, start_locator_json, end_locator_json, rule_version)
+        VALUES (?, ?, ?, ?, ?, ?, 1, 'txt', ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, title = excluded.title, level = excluded.level,
+          sort_order = excluded.sort_order, locator_schema_version = excluded.locator_schema_version,
+          locator_format = excluded.locator_format, start_locator_json = excluded.start_locator_json,
+          end_locator_json = excluded.end_locator_json, rule_version = excluded.rule_version
+        WHERE chapters.book_id = excluded.book_id`)
+      for (const entry of outline.chapters) {
+        if (upsert.run(ids[entry.order], bookId, entry.parentOrder === null ? null : ids[entry.parentOrder], entry.title,
+          entry.level, entry.order, JSON.stringify(entry.start), JSON.stringify(entry.end), outline.ruleVersion).changes !== 1) conflict()
+      }
+      // Removed headings lose only the obsolete relation, never the annotation or its display title.
+      db.prepare(`UPDATE annotations SET chapter_title = coalesce(chapter_title, (SELECT title FROM chapters WHERE id = annotations.chapter_id))
+        WHERE book_id = ? AND chapter_id IN (SELECT id FROM chapters WHERE book_id = ? AND sort_order >= ?)`)
+        .run(bookId, bookId, MAX_TXT_CHAPTERS)
+      db.prepare('DELETE FROM chapters WHERE book_id = ? AND sort_order >= ?').run(bookId, MAX_TXT_CHAPTERS)
+      db.prepare(`INSERT INTO chapter_analyses VALUES (?, 'txt', ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(book_id) DO UPDATE SET locator_format = excluded.locator_format, content_hash = excluded.content_hash,
+          content_length = excluded.content_length, rule_version = excluded.rule_version, generation = excluded.generation,
+          chapter_count = excluded.chapter_count, updated_at = excluded.updated_at`)
+        .run(bookId, contentHash, outline.contentLength, outline.ruleVersion, generation, outline.chapters.length, updatedAt)
+      return Object.freeze({ contentHash, contentLength: outline.contentLength, ruleVersion: outline.ruleVersion,
+        generation, chapterCount: outline.chapters.length, updatedAt })
+    })
+  }
+}

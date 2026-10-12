@@ -20,6 +20,7 @@ import { matchesPendingImport } from '../services/import/ownership'
 import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
+import { SqliteChaptersRepository } from './chapters-repository'
 import { validateSearchBookFacts, type SearchFactSnapshot, type SearchBookFacts } from '../services/search/query-book'
 import { createIndexFactSnapshot, validateIndexBookPage, type IndexFactSnapshot } from '../services/search/index-facts'
 
@@ -591,6 +592,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 export interface SqliteRepositoryContext extends RepositoryContext {
   readonly books: SqliteBookRepository
   readonly readerSettings: SqliteReaderSettingsRepository
+  readonly chapters: SqliteChaptersRepository
 }
 
 export function createSqliteRepositoryContext(
@@ -601,5 +603,6 @@ export function createSqliteRepositoryContext(
   const books = new SqliteBookRepository(connection, now)
   const readerSettings = new SqliteReaderSettingsRepository(connection, now)
   const library = new SqliteLibraryRepository(books)
-  return Object.freeze({ books, readerSettings, library, settings: readerSettings, close: () => connection.close() })
+  const chapters = new SqliteChaptersRepository(connection, now)
+  return Object.freeze({ books, readerSettings, chapters, library, settings: readerSettings, close: () => connection.close() })
 }

@@ -30,7 +30,8 @@ const chapterAnalysisPath = path.join(repositoryRoot, 'docs', 'chapter-analysis.
 if (!existsSync(chapterAnalysisPath)) throw new Error('缺少章节分析说明')
 const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
 for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts',
-  'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08']) {
+  'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08',
+  'F01-05B', 'SqliteChaptersRepository', '128', '预期分析代次', 'upsert', 'F01-05C—08']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 
