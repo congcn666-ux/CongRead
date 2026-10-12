@@ -10,6 +10,16 @@ const enhancedTechnicalDesignPath = path.join(repositoryRoot, 'docs', 'V1_TECHNI
 const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'tasks')
 const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
 const vibeCodingPromptPath = path.join(repositoryRoot, 'docs', 'prompt.md')
+const searchPerformancePath = path.join(repositoryRoot, 'docs', 'search-performance.md')
+if (!existsSync(searchPerformancePath)) throw new Error('缺少 docs/search-performance.md')
+const searchPerformance = readFileSync(searchPerformancePath, 'utf8')
+for (const requiredText of ['300 ms', '10 MiB', 'Renderer', 'F02', 'npm run test:search-benchmark', '--packaged', '不清除 OS 文件缓存']) {
+  if (!searchPerformance.includes(requiredText)) throw new Error(`搜索性能说明缺少必要内容：${requiredText}`)
+}
+const packageScripts = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).scripts
+if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.mjs' || !packageScripts.verify.endsWith('&& npm run test:search-benchmark')) {
+  throw new Error('正式搜索性能门禁未接入 verify')
+}
 
 const v1TaskModules = [
   '00-domain-locator-ipc.md',
