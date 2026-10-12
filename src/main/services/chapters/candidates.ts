@@ -3,6 +3,12 @@ import { MAX_BOOK_BYTES } from '../../../shared/models'
 import { AppError } from '../errors'
 
 export const MAX_CHAPTER_CANDIDATE_UNITS = 256
+export const CHAPTER_PROGRESS_STEP_UNITS = 64 * 1024
+export interface ChapterAnalysisOptions {
+  /** A real AbortSignal or a read-only shared-atomic probe supplied inside a worker. */
+  readonly signal?: Pick<AbortSignal, 'aborted'>
+  readonly reportProgress?: (completedUnits: number, totalUnits: number) => void
+}
 const MAX_LINE_UNITS = 1024
 export type ChapterHeadingKind = 'chapter' | 'episode' | 'volume'
 export type ChapterNumberStyle = 'arabic' | 'fullwidth' | 'chinese' | 'roman'
@@ -34,17 +40,26 @@ function lineAt(text: string, start: number): Line | null {
   const raw = end - start <= MAX_LINE_UNITS ? text.slice(start, end) : null
   return { start, end, title: raw?.trim() ?? '', indent: raw ? raw.length - raw.trimStart().length : 0, blank: raw !== null && raw.trim().length === 0 }
 }
-function abort(signal?: AbortSignal): void {
+export function assertChapterAnalysisNotCancelled(signal?: ChapterAnalysisOptions['signal']): void {
   if (signal?.aborted) throw new AppError('CANCELLED', '章节分析已取消。')
 }
 /** Candidate extraction only, not scoring or navigation. Input offsets are never normalized here. */
-export function* scanTxtChapterCandidates(text: string, options: { readonly signal?: AbortSignal } = {}): IterableIterator<TxtChapterCandidate> {
+export function* scanTxtChapterCandidates(text: string, options: ChapterAnalysisOptions = {}): IterableIterator<TxtChapterCandidate> {
   if (typeof text !== 'string') throw new AppError('INVALID_REQUEST', '章节分析输入无效。')
   if (text.length > 2 * MAX_BOOK_BYTES) throw new AppError('FILE_TOO_LARGE', '章节分析文本超过大小限制。')
-  abort(options.signal)
+  if (options.reportProgress !== undefined && typeof options.reportProgress !== 'function') throw new AppError('INVALID_REQUEST', '章节分析进度回调无效。')
+  assertChapterAnalysisNotCancelled(options.signal)
+  let lastReported = -1
+  const progress = (completed: number) => {
+    if (options.reportProgress && completed !== lastReported &&
+      (lastReported < 0 || completed === text.length || completed - lastReported >= CHAPTER_PROGRESS_STEP_UNITS)) {
+      options.reportProgress(completed, text.length); lastReported = completed
+    }
+  }
+  progress(0)
   let previous: Line | null = null, current = lineAt(text, 0), lineNumber = 1
   while (current) {
-    abort(options.signal)
+    assertChapterAnalysisNotCancelled(options.signal)
     const next = lineAt(text, current.end + 1), { title } = current
     if (title.length > 0 && title.length <= MAX_CHAPTER_CANDIDATE_UNITS) {
       const zh = chinese.exec(title), vol = zh ? null : volume.exec(title), en = zh || vol ? null : english.exec(title)
@@ -60,6 +75,8 @@ export function* scanTxtChapterCandidates(text: string, options: { readonly sign
             hasDelimiter: /^[\s:：.．—-]/.test(tail), blankBefore: previous?.blank ?? true, blankAfter: next?.blank ?? true }) })
       }
     }
+    progress(Math.min(current.end + 1, text.length))
     previous = current; current = next; lineNumber++
   }
+  assertChapterAnalysisNotCancelled(options.signal)
 }

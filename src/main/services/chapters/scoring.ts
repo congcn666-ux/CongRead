@@ -1,4 +1,4 @@
-import { scanTxtChapterCandidates, type ChapterNumberStyle, type TxtChapterCandidate } from './candidates'
+import { scanTxtChapterCandidates, type ChapterAnalysisOptions, type ChapterNumberStyle, type TxtChapterCandidate } from './candidates'
 
 export const TXT_CHAPTER_RULE_VERSION = 1
 export const TXT_CHAPTER_SCORE_THRESHOLD = 6
@@ -68,7 +68,7 @@ export function scoreTxtChapterCandidate(candidate: TxtChapterCandidate) {
   return Object.freeze({ number, score, accepted: score >= TXT_CHAPTER_SCORE_THRESHOLD })
 }
 /** No persistence/UI here; rejected candidates are not silently turned into navigation roots. */
-export function* selectTxtChapterCandidates(text: string, options: { readonly signal?: AbortSignal } = {}): IterableIterator<QualifiedTxtChapterCandidate> {
+export function* selectTxtChapterCandidates(text: string, options: ChapterAnalysisOptions = {}): IterableIterator<QualifiedTxtChapterCandidate> {
   for (const candidate of scanTxtChapterCandidates(text, options)) {
     const result = scoreTxtChapterCandidate(candidate)
     if (result.accepted && result.number !== null) yield Object.freeze({ candidate, number: result.number, score: result.score })

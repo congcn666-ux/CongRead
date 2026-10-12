@@ -1,6 +1,6 @@
 import { createTxtLocator, type TxtLocator } from '../../../shared/locator'
 import { AppError } from '../errors'
-import type { ChapterHeadingKind } from './candidates'
+import { assertChapterAnalysisNotCancelled, type ChapterAnalysisOptions, type ChapterHeadingKind } from './candidates'
 import { selectTxtChapterCandidates, TXT_CHAPTER_RULE_VERSION } from './scoring'
 
 export const MAX_TXT_CHAPTERS = 20_000
@@ -22,7 +22,7 @@ export interface TxtChapterOutline {
 }
 type Draft = Omit<TxtChapterOutlineEntry, 'end'> & { end: TxtLocator | null }
 /** Pure Main-only analysis. Persistence assigns stable book-specific identities in F01-05. */
-export function analyzeTxtChapters(text: string, options: { readonly signal?: AbortSignal } = {}): TxtChapterOutline {
+export function analyzeTxtChapters(text: string, options: ChapterAnalysisOptions = {}): TxtChapterOutline {
   const drafts: Draft[] = [], open: Draft[] = []
   let volumeOrder: number | null = null
   for (const { candidate, number } of selectTxtChapterCandidates(text, options)) {
@@ -35,10 +35,11 @@ export function analyzeTxtChapters(text: string, options: { readonly signal?: Ab
     const draft: Draft = { title: candidate.title, kind: candidate.kind, number, level, order, parentOrder, start: candidate.locator, end: null }
     drafts.push(draft); open.push(draft)
   }
-  if (options.signal?.aborted) throw new AppError('CANCELLED', '章节分析已取消。')
+  assertChapterAnalysisNotCancelled(options.signal)
   const end = Object.freeze(createTxtLocator(text.length, text.length))
-  for (const draft of open) draft.end = end
+  for (const draft of open) { assertChapterAnalysisNotCancelled(options.signal); draft.end = end }
   const chapters = Object.freeze(drafts.map((draft) => {
+    assertChapterAnalysisNotCancelled(options.signal)
     if (draft.end === null || draft.end.offset < draft.start.offset) throw new AppError('STORAGE_FAILED', '章节分析结果无效。')
     return Object.freeze({ ...draft, end: draft.end })
   }))
