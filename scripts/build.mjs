@@ -52,6 +52,17 @@ await build({
     emptyOutDir: false,
     outDir: path.join(buildRoot, 'build'),
     sourcemap: true,
+    ssr: path.join(projectRoot, 'src/main/services/chapters/worker-entry.ts'),
+    rollupOptions: { output: { format: 'cjs', entryFileNames: 'chapter-worker.js' } },
+  },
+})
+
+await build({
+  configFile: false,
+  build: {
+    emptyOutDir: false,
+    outDir: path.join(buildRoot, 'build'),
+    sourcemap: true,
     ssr: path.join(projectRoot, 'src/preload/index.ts'),
     rollupOptions: {
       external: ['electron'],

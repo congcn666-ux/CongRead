@@ -23,6 +23,11 @@ for (const name of ['search-query.md', 'search-cache.md', 'search-fts5-spike.md'
   }
 }
 const packageScripts = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).scripts
+if (!readFileSync(path.join(repositoryRoot, 'scripts/build.mjs'), 'utf8').includes('src/main/services/chapters/worker-entry.ts') ||
+  !readFileSync(path.join(repositoryRoot, 'forge.config.ts'), 'utf8').includes('vite.chapter-worker.config.ts') ||
+  !readFileSync(path.join(repositoryRoot, 'vite.chapter-worker.config.ts'), 'utf8').includes('chapter-worker.js')) {
+  throw new Error('真实章节线程缺少开发或打包构建入口')
+}
 if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.mjs' || !packageScripts.verify.endsWith('&& npm run test:search-benchmark')) {
   throw new Error('正式搜索性能门禁未接入 verify')
 }
@@ -32,7 +37,8 @@ const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
 for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts',
   'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08',
   'F01-05B', 'SqliteChaptersRepository', '128', '预期分析代次', 'upsert', 'F01-05C—08',
-  'F01-05C1', 'ChapterAnalysisOptions', '64 Ki', 'F01-05C2—3']) {
+  'F01-05C1', 'ChapterAnalysisOptions', '64 Ki', 'F01-05C2—3',
+  'F01-05C2', 'chapter-worker.js', 'runChapterWorker', '共享原子', '实际 exit', 'F01-05C3']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 
