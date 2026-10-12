@@ -34,7 +34,7 @@ describe('首版数据库结构', () => {
     const db = database()
     const tables = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string; sql: string }>
     expect(tables.map(({ name }) => name)).toEqual([
-      'annotations', 'assets', 'book_tags', 'books', 'chapters', 'import_items', 'import_jobs',
+      'annotations', 'assets', 'book_tags', 'books', 'chapter_analyses', 'chapters', 'import_items', 'import_jobs',
       'legacy_migration_completion', 'reader_settings', 'reading_progress', 'reading_sessions',
       'schema_migrations', 'tags',
     ])
@@ -64,7 +64,7 @@ describe('首版数据库结构', () => {
     expect(fixture.connection.database.prepare('SELECT * FROM schema_migrations').all()).toEqual(before)
   })
 
-  it('仅有 v1 的数据库原样保留 v1 checksum 并兼容升级到 v2', () => {
+  it('仅有 v1 的数据库原样保留 v1 checksum 并兼容升级到 v3', () => {
     const fixture = createTestDatabase()
     fixtures.push(fixture)
     migrateDatabase(fixture.connection, [DATABASE_MIGRATIONS[0]])
@@ -80,7 +80,76 @@ describe('首版数据库结构', () => {
     ).all()).toEqual([
       { version: 1, name: 'initial_schema' },
       { version: 2, name: 'legacy_migration_completion' },
+      { version: 3, name: 'chapter_analysis_state' },
     ])
+  })
+
+  it('v2 升级只新增分析状态，原事实与迁移应用记录保持不变且可重入', () => {
+    const fixture = createTestDatabase()
+    fixtures.push(fixture)
+    const db = fixture.connection.database
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS.slice(0, 2))
+    insertBook(db)
+    const books = db.prepare('SELECT * FROM books').all()
+    const previous = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS)
+    expect(db.prepare('SELECT * FROM books').all()).toEqual(books)
+    expect(db.prepare('SELECT * FROM schema_migrations WHERE version <= 2 ORDER BY version').all()).toEqual(previous)
+    expect(db.prepare('SELECT * FROM chapter_analyses').all()).toEqual([])
+    const upgraded = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS)
+    expect(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()).toEqual(upgraded)
+  })
+
+  it('v3 DDL 后失败也整体回滚，不损坏既有 v2 事实或原迁移记录', () => {
+    const fixture = createTestDatabase()
+    fixtures.push(fixture)
+    const db = fixture.connection.database
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS.slice(0, 2))
+    insertBook(db)
+    const books = db.prepare('SELECT * FROM books').all()
+    const migrations = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()
+    expect(() => migrateDatabase(fixture.connection, [
+      ...DATABASE_MIGRATIONS.slice(0, 2),
+      { ...DATABASE_MIGRATIONS[2], sql: DATABASE_MIGRATIONS[2].sql + '\nDELETE FROM books; INVALID SQL;' },
+    ])).toThrow()
+    expect(db.prepare('SELECT * FROM books').all()).toEqual(books)
+    expect(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()).toEqual(migrations)
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'chapter_analyses'").all()).toEqual([])
+    migrateDatabase(fixture.connection, DATABASE_MIGRATIONS)
+    expect(db.prepare('SELECT * FROM chapter_analyses').all()).toEqual([])
+  })
+
+  it('分析状态允许零章节但限制格式、摘要、代次、版本、数量及书籍外键', () => {
+    const db = database()
+    insertBook(db)
+    const valid = ['book-1', 'txt', 'a'.repeat(64), 12, 1, '12345678-1234-4234-8234-123456789abc', 0, now] as const
+    const insert = db.prepare('INSERT INTO chapter_analyses VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    insert.run(...valid)
+    expect(db.prepare('SELECT chapter_count FROM chapter_analyses').get()).toEqual({ chapter_count: 0 })
+    expect(() => insert.run(...valid)).toThrow()
+    db.prepare('DELETE FROM chapter_analyses').run()
+    const invalid: Array<[number, string | number]> = [
+      [0, 'missing'], [1, 'epub'], [1, 'pdf'], [2, 'a'.repeat(63)], [2, 'G'.repeat(64)],
+      [2, 'a'.repeat(64) + '\0trailing'], [3, -1], [3, 1.5], [4, 0], [4, 1.5], [5, 'x'.repeat(36)],
+      [5, valid[5] + '\0trailing'],
+      [5, '12345678-1234-4234-8234-123456789ABC'], [5, '12345678-1234-4234-8234-123456789ab-'],
+      [6, -1], [6, 20001], [6, 0.5], [7, ''],
+    ]
+    for (const [index, value] of invalid) {
+      const row: Array<string | number> = [...valid]
+      row[index] = value
+      expect(() => insert.run(...row), `column ${index}: ${String(value)}`).toThrow()
+    }
+    insert.run(...valid.slice(0, 6), 20000, now)
+    db.prepare('UPDATE books SET deleted_at = ?').run(now)
+    expect(db.prepare('SELECT count(*) AS count FROM chapter_analyses').get()).toEqual({ count: 1 })
+    expect(() => db.prepare("UPDATE books SET format = 'epub'").run()).toThrow()
+    db.prepare('DELETE FROM books').run()
+    expect(db.prepare('SELECT * FROM chapter_analyses').all()).toEqual([])
+    insertBook(db, 'book-2', 'b'.repeat(64))
+    db.prepare("UPDATE books SET format = 'epub' WHERE id = 'book-2'").run()
+    expect(() => insert.run('book-2', ...valid.slice(1))).toThrow()
   })
 
   it('迁移完成记录严格约束运行、快照、清单和迁移集摘要', () => {

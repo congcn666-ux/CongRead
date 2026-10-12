@@ -29,7 +29,8 @@ if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.m
 const chapterAnalysisPath = path.join(repositoryRoot, 'docs', 'chapter-analysis.md')
 if (!existsSync(chapterAnalysisPath)) throw new Error('缺少章节分析说明')
 const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
-for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts']) {
+for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts',
+  'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 

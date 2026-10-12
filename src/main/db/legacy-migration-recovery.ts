@@ -11,6 +11,7 @@ import {
 } from './legacy-migration'
 import { migrationChecksum } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
+import { legacyMigrationSchemaVersion } from './schema-history'
 
 const LOCK_NAME = 'congread-migration.lock'
 const FINAL_NAME = 'congread.sqlite'
@@ -283,6 +284,7 @@ function parseMarker(file: StableFile, expectedRunId: string): Marker {
   ) throw new LegacyRecoveryError('NEEDS_REVIEW')
   const snapshot = value.sourceSnapshot
   const database = value.database
+  const originVersion = legacyMigrationSchemaVersion(database.migrationSetHash)
   if (
     !exactKeys(snapshot, ['fileName', 'sha256', 'byteLength', 'dev', 'ino']) ||
     !exactKeys(database, [
@@ -299,7 +301,7 @@ function parseMarker(file: StableFile, expectedRunId: string): Marker {
     typeof database.byteLength !== 'number' || !Number.isSafeInteger(database.byteLength) ||
     typeof snapshot.dev !== 'string' || typeof snapshot.ino !== 'string' ||
     typeof database.dev !== 'string' || typeof database.ino !== 'string' ||
-    database.schemaVersion !== DATABASE_MIGRATIONS.length
+    originVersion === null || database.schemaVersion !== originVersion
   ) throw new LegacyRecoveryError('NEEDS_REVIEW')
   return value as unknown as Marker
 }
@@ -340,14 +342,6 @@ function validateSnapshot(bytes: Buffer, runId: string, manifestHash: string): v
   }
 }
 
-function expectedMigrationSetHash(): string {
-  return sha256(JSON.stringify(DATABASE_MIGRATIONS.map((migration) => ({
-    version: migration.version,
-    name: migration.name,
-    checksum: migrationChecksum(migration),
-  }))))
-}
-
 async function validatePublished(
   root: string,
   finalFile: StableFile,
@@ -364,8 +358,7 @@ async function validatePublished(
     String(snapshot.ino) !== marker.sourceSnapshot.ino ||
     sha256(snapshot.bytes) !== marker.sourceSnapshot.sha256 ||
     String(finalFile.dev) !== marker.database.dev ||
-    String(finalFile.ino) !== marker.database.ino ||
-    marker.database.migrationSetHash !== expectedMigrationSetHash()
+    String(finalFile.ino) !== marker.database.ino
   ) throw new LegacyRecoveryError('NEEDS_REVIEW')
   if (preparedOnly) {
     if (
@@ -390,7 +383,14 @@ async function validatePublished(
     const migrations = database.prepare(
       'SELECT version, name, checksum FROM schema_migrations ORDER BY version',
     ).all()
-    const expected = DATABASE_MIGRATIONS.map((migration) => ({
+    // Published databases may have applied known later migrations. A pending
+    // publication still has to be the exact prepared origin, including its hash.
+    if (
+      migrations.length < marker.database.schemaVersion ||
+      migrations.length > DATABASE_MIGRATIONS.length ||
+      (preparedOnly && migrations.length !== marker.database.schemaVersion)
+    ) throw new LegacyRecoveryError('NEEDS_REVIEW')
+    const expected = DATABASE_MIGRATIONS.slice(0, migrations.length).map((migration) => ({
       version: migration.version,
       name: migration.name,
       checksum: migrationChecksum(migration),

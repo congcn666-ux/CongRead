@@ -21,7 +21,7 @@ import {
   type CapturedLegacyData,
   type LegacyDiscovery,
 } from './legacy-discovery'
-import { migrateDatabase, migrationChecksum } from './migrations'
+import { migrateDatabase, migrationChecksum, migrationSetHash } from './migrations'
 import { DEFAULT_READER_SETTINGS_RECORD } from './repositories'
 import { DATABASE_MIGRATIONS } from './schema'
 
@@ -303,14 +303,6 @@ function snapshotBytes(captured: Readonly<CapturedLegacyData>, runId: string, cr
   }), 'utf8')
 }
 
-function migrationSetHash(): string {
-  return sha256(JSON.stringify(DATABASE_MIGRATIONS.map((migration) => ({
-    version: migration.version,
-    name: migration.name,
-    checksum: migrationChecksum(migration),
-  }))))
-}
-
 function bookStatus(anchorOffset: number, percentage: number, lastReadAt: string | null): 'unread' | 'reading' | 'finished' {
   if (percentage >= 100) return 'finished'
   return anchorOffset > 0 || lastReadAt !== null ? 'reading' : 'unread'
@@ -478,6 +470,7 @@ function validateImportedData(
     return fail('VALIDATION_FAILED')
   }
   for (const table of [
+    ...(DATABASE_MIGRATIONS.length >= 3 ? ['chapter_analyses'] : []),
     'chapters',
     'annotations',
     'tags',
@@ -597,7 +590,7 @@ export async function migrateLegacyStorage(
     if (!sameIdentity(tempDatabase.identity, openedTempStats)) return fail('VALIDATION_FAILED')
     migrateDatabase(connection, DATABASE_MIGRATIONS)
     await options.onStage?.('afterTempCreated', context)
-    const migrationsHash = migrationSetHash()
+    const migrationsHash = migrationSetHash(DATABASE_MIGRATIONS)
     connection.transaction((database) => importLegacyData(
       database,
       captured,

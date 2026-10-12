@@ -154,7 +154,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     }
     expect(marker.sourceSnapshot).toMatchObject({ sha256: result.sourceSnapshotHash, byteLength: storedSnapshot.byteLength })
     expect(marker.database.sha256).toBe(sha256(await readFile(result.databasePath)))
-    expect(marker.database.schemaVersion).toBe(2)
+    expect(marker.database.schemaVersion).toBe(3)
     expect(marker.database.migrationSetHash).toBe(result.migrationSetHash)
     expect(marker.legacyBooksMustBeRetained).toBe(true)
     expect(markerBytes.toString('utf8')).not.toContain(book.originalPath)

@@ -4,6 +4,14 @@ export interface SchemaMigration { version: number; name: string; sql: string }
 export function migrationChecksum(migration: SchemaMigration): string {
   return createHash('sha256').update(JSON.stringify([migration.version, migration.name, migration.sql])).digest('hex')
 }
+/** Immutable fingerprint of an ordered migration prefix, also used by legacy provenance. */
+export function migrationSetHash(migrations: readonly SchemaMigration[]): string {
+  return createHash('sha256').update(JSON.stringify(migrations.map((migration) => ({
+    version: migration.version,
+    name: migration.name,
+    checksum: migrationChecksum(migration),
+  })))).digest('hex')
+}
 export function migrateDatabase(connection: DatabaseConnection, migrations: readonly SchemaMigration[]): void {
   if (migrations.some((migration, index) => migration.version !== index + 1 || !migration.name || !migration.sql.trim())) throw new StorageError('CORRUPT')
   connection.transaction((database) => {

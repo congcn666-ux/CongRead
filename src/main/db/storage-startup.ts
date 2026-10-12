@@ -8,9 +8,8 @@ import {
   type LegacyRecoveryOptions,
 } from './legacy-migration-recovery'
 import type { LegacyMigrationOptions } from './legacy-migration'
-import { migrationChecksum } from './migrations'
 import { createSqliteRepositoryContext } from './repositories'
-import { DATABASE_MIGRATIONS } from './schema'
+import { legacyMigrationSchemaVersion } from './schema-history'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
 export const STABLE_MARKER_NAME = 'congread-migration.stable.json'
@@ -87,14 +86,6 @@ function samePath(left: string, right: string): boolean {
 
 function sha256(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
-}
-
-function migrationSetHash(): string {
-  return sha256(JSON.stringify(DATABASE_MIGRATIONS.map((migration) => ({
-    version: migration.version,
-    name: migration.name,
-    checksum: migrationChecksum(migration),
-  }))))
 }
 
 function safeReason(error: unknown): string {
@@ -222,7 +213,7 @@ function validateCompleteMarker(
     typeof value.database.byteLength !== 'number' || !Number.isSafeInteger(value.database.byteLength) ||
     value.database.byteLength < 0 ||
     value.database.dev !== String(database.dev) || value.database.ino !== String(database.ino) ||
-    value.database.schemaVersion !== DATABASE_MIGRATIONS.length ||
+    value.database.schemaVersion !== legacyMigrationSchemaVersion(completion.migrationSetHash) ||
     value.database.migrationSetHash !== completion.migrationSetHash ||
     value.sourceSnapshot.fileName !== `congread-migration-${completion.runId}.snapshot.json` ||
     value.sourceSnapshot.sha256 !== completion.sourceSnapshotHash ||
@@ -253,7 +244,7 @@ function validateStableMarker(
     fileName: FINAL_DATABASE_NAME,
     dev: String(expected.database.dev),
     ino: String(expected.database.ino),
-    schemaVersion: DATABASE_MIGRATIONS.length,
+    schemaVersion: legacyMigrationSchemaVersion(expected.completion.migrationSetHash),
   }
   const expectedMarker = {
     fileName: `congread-migration-${expected.completion.runId}.marker.complete.json`,
@@ -301,7 +292,8 @@ async function persistStableMarker(
     run_id AS runId, source_snapshot_hash AS sourceSnapshotHash,
     source_manifest_hash AS sourceManifestHash, migration_set_hash AS migrationSetHash,
     completed_at AS completedAt FROM legacy_migration_completion WHERE id = 1`).get()))
-  if (completion.runId !== runId || completion.migrationSetHash !== migrationSetHash()) throw new Error('completion mismatch')
+  const originVersion = legacyMigrationSchemaVersion(completion.migrationSetHash)
+  if (completion.runId !== runId || originVersion === null) throw new Error('completion mismatch')
   const database = await inspectDatabase(path.join(root, FINAL_DATABASE_NAME))
   const complete = await readStableFile(path.join(root, `congread-migration-${runId}.marker.complete.json`))
   validateCompleteMarker(complete.bytes, completion, database)
@@ -315,7 +307,7 @@ async function persistStableMarker(
       fileName: FINAL_DATABASE_NAME,
       dev: String(database.dev),
       ino: String(database.ino),
-      schemaVersion: DATABASE_MIGRATIONS.length,
+      schemaVersion: originVersion,
     },
     completion,
     completeMarker: {

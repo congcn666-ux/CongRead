@@ -287,4 +287,24 @@ CREATE TABLE legacy_migration_completion (
 ) STRICT;
 `,
   }),
+  Object.freeze({
+    version: 3,
+    name: 'chapter_analysis_state',
+    sql: String.raw`
+CREATE TABLE chapter_analyses (
+  book_id TEXT PRIMARY KEY,
+  locator_format TEXT NOT NULL CHECK(locator_format = 'txt'),
+  content_hash TEXT NOT NULL CHECK(length(content_hash) = 64 AND instr(content_hash, char(0)) = 0 AND content_hash NOT GLOB '*[^0-9a-f]*'),
+  content_length INTEGER NOT NULL CHECK(content_length >= 0),
+  rule_version INTEGER NOT NULL CHECK(rule_version > 0),
+  generation TEXT NOT NULL CHECK(length(generation) = 36 AND instr(generation, char(0)) = 0
+    AND generation GLOB '????????-????-????-????-????????????'
+    AND replace(generation, '-', '') NOT GLOB '*[^0-9a-f]*'
+    AND length(replace(generation, '-', '')) = 32),
+  chapter_count INTEGER NOT NULL CHECK(chapter_count BETWEEN 0 AND 20000),
+  updated_at TEXT NOT NULL CHECK(length(updated_at) BETWEEN 20 AND 35),
+  FOREIGN KEY (book_id, locator_format) REFERENCES books(id, format) ON DELETE CASCADE
+) STRICT;
+`,
+  }),
 ])
