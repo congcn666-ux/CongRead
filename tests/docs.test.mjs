@@ -26,6 +26,12 @@ const packageScripts = JSON.parse(readFileSync(path.join(repositoryRoot, 'packag
 if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.mjs' || !packageScripts.verify.endsWith('&& npm run test:search-benchmark')) {
   throw new Error('正式搜索性能门禁未接入 verify')
 }
+const chapterAnalysisPath = path.join(repositoryRoot, 'docs', 'chapter-analysis.md')
+if (!existsSync(chapterAnalysisPath)) throw new Error('缺少章节分析说明')
+const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
+for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts']) {
+  if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
+}
 
 const v1TaskModules = [
   '00-domain-locator-ipc.md',
