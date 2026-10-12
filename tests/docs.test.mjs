@@ -16,6 +16,12 @@ const searchPerformance = readFileSync(searchPerformancePath, 'utf8')
 for (const requiredText of ['300 ms', '10 MiB', 'Renderer', 'F02', 'npm run test:search-benchmark', '--packaged', '不清除 OS 文件缓存']) {
   if (!searchPerformance.includes(requiredText)) throw new Error(`搜索性能说明缺少必要内容：${requiredText}`)
 }
+for (const name of ['search-query.md', 'search-cache.md', 'search-fts5-spike.md']) {
+  const source = readFileSync(path.join(repositoryRoot, 'docs', name), 'utf8')
+  if (!source.includes('./search-performance.md') || source.includes('300 ms 首屏基准尚未完成')) {
+    throw new Error(`搜索说明未关联正式性能验收：${name}`)
+  }
+}
 const packageScripts = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).scripts
 if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.mjs' || !packageScripts.verify.endsWith('&& npm run test:search-benchmark')) {
   throw new Error('正式搜索性能门禁未接入 verify')
