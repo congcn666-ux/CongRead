@@ -6,6 +6,7 @@ import { isSearchHash, isSearchIdentifier, isSearchPage, MAX_SEARCH_SNIPPET_LENG
 import { StorageError } from '../../db/connection'
 import { AppError } from '../errors'
 import { isSearchDocument, type SearchDocument } from './contracts'
+import { createLiteralMatcher } from './literal-matcher'
 
 /** Main supplies current facts, never metadata inferred from a possibly stale cache. */
 export interface SearchBookFacts {
@@ -91,7 +92,7 @@ export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, q
     return checkedPage({ schemaVersion: 1, state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
       coverage: { indexedBooks: 0, pendingBooks: 1, failedBooks: 0, unsupportedBooks: 0 } })
   }
-  const keyword = foldSearchEnglish(query.keyword), foldBody = /[a-z]/.test(keyword)
+  const keyword = foldSearchEnglish(query.keyword), matches = createLiteralMatcher(keyword)
   // FTS5 cannot produce candidates for 1/2 code points. Scan bounded chunks in JS instead of LIKE,
   // which truncates at NUL and would lose valid hits. FTS is only a candidate accelerator, not truth.
   const useFts = [...keyword].length >= 3
@@ -111,8 +112,7 @@ export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, q
       sourceId: row.source_id, field: row.field, format: row.format, locator, chunkIndex: row.chunk_index,
       sourceOffset: row.source_offset, ownedLength: row.owned_length, text: row.body }
     if (!isSearchDocument(document) || document.format !== book.format) throw new StorageError('CORRUPT')
-    const haystack = foldBody ? foldSearchEnglish(document.text) : document.text
-    for (let start = haystack.indexOf(keyword); start >= 0 && start < document.ownedLength; start = haystack.indexOf(keyword, start + 1)) {
+    for (const start of matches(document.text, document.ownedLength)) {
       total++
       if (total > offset && items.length < query.pageSize) items.push(hit(document, start, keyword.length, keyword))
     }
