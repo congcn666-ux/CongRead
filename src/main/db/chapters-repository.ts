@@ -136,18 +136,24 @@ export class SqliteChaptersRepository {
     })
   }
 
-  /** Synchronous Main transaction: no await, worker work, filesystem reads, or partial publication. */
-  replace(input: ReplaceTxtChaptersInput): ChapterAnalysisState {
+  /** Synchronous Main transaction: no await, worker work, body reads, or partial publication. */
+  replace(input: ReplaceTxtChaptersInput, assertSourceCurrent?: () => void): ChapterAnalysisState {
     if (!chapterRecord(input) || !chapterKeys(input, ['bookId', 'contentHash', 'expectedGeneration', 'generation', 'outline']) ||
       !identifier(input.bookId) || !isChapterHash(input.contentHash) || !nullableGeneration(input.expectedGeneration) ||
-      !isChapterGeneration(input.generation) || input.generation === input.expectedGeneration) invalid()
+      !isChapterGeneration(input.generation) || input.generation === input.expectedGeneration ||
+      (assertSourceCurrent !== undefined && typeof assertSourceCurrent !== 'function')) invalid()
     const { bookId, contentHash, expectedGeneration, generation } = input
     const outline = parseTxtChapterOutline(input.outline), updatedAt = this.now()
     if (!timestamp(updatedAt)) throw new StorageError('FAILED')
+    // A synchronous capability probe may be supplied by the Main processor. Reject an
+    // accidentally async probe: its result could arrive after the transaction commits.
+    const assertSource = () => { if (assertSourceCurrent && assertSourceCurrent() !== undefined) invalid() }
     return this.connection.transaction((db) => {
       const book = snapshot(db, bookId)
       if (book.format !== 'txt' || book.deletedAt !== null || book.contentHash !== contentHash || book.contentLength !== outline.contentLength ||
         (book.analysis?.generation ?? null) !== expectedGeneration || (book.analysis && book.analysis.ruleVersion > outline.ruleVersion)) conflict()
+      // BEGIN IMMEDIATE may have waited on another writer. Probe after acquiring the lock.
+      assertSource()
       const previous = db.prepare('SELECT sort_order AS "order" FROM chapters WHERE book_id = ? LIMIT ?').all(bookId, MAX_TXT_CHAPTERS + 1)
       if (previous.length > MAX_TXT_CHAPTERS || previous.some((row) => !chapterInteger(row.order, MAX_TXT_CHAPTERS - 1)) ||
         (book.analysis && previous.length !== book.analysis.chapterCount)) corrupt()
@@ -177,6 +183,8 @@ export class SqliteChaptersRepository {
           content_length = excluded.content_length, rule_version = excluded.rule_version, generation = excluded.generation,
           chapter_count = excluded.chapter_count, updated_at = excluded.updated_at`)
         .run(bookId, contentHash, outline.contentLength, outline.ruleVersion, generation, outline.chapters.length, updatedAt)
+      // External files are not locked by SQLite. A change during row writes rolls everything back.
+      assertSource()
       return Object.freeze({ contentHash, contentLength: outline.contentLength, ruleVersion: outline.ruleVersion,
         generation, chapterCount: outline.chapters.length, updatedAt })
     })

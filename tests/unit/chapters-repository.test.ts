@@ -169,6 +169,31 @@ describe('F01-05B 章节 Repository', () => {
     expect(replace().generation).toBe(gen1)
   })
 
+  it.each([1, 2])('事务内第 %i 次来源能力复核失败时整份目录与关联回滚', async (failAt) => {
+    const { context, book, outline, replace, page, db, data } = await setup()
+    replace()
+    bookmark(db, 'source-mark', book.id, page().items[1].id, page().items[1].start.offset)
+    db.exec('UPDATE chapters SET hidden = 1 WHERE sort_order = 1')
+    const before = data()
+    const input = { bookId: book.id, contentHash: book.contentHash, expectedGeneration: gen1, generation: gen2,
+      outline: { ...outline, chapters: outline.chapters.map((entry) => ({ ...entry, title: entry.title + '重建' })) } }
+    let checks = 0
+    expect(() => context.chapters.replace(input, () => { if (++checks === failAt) throw new Error('source changed') }))
+      .toThrowError(expect.objectContaining({ code: 'STORAGE_FAILED' }))
+    expect(checks).toBe(failAt)
+    expect(data()).toEqual(before)
+    expect(context.chapters.replace(input, () => { checks++ }).generation).toBe(gen2)
+    expect(checks).toBe(failAt + 2)
+  })
+
+  it('拒绝异步来源能力探针，不在未完成复核时发布章节', async () => {
+    const { context, book, outline, data } = await setup()
+    const before = data()
+    expect(() => context.chapters.replace({ bookId: book.id, contentHash: book.contentHash, expectedGeneration: null,
+      generation: gen1, outline }, async () => undefined)).toThrowError(expect.objectContaining({ code: 'INVALID_REQUEST' }))
+    expect(data()).toEqual(before)
+  })
+
   it('第二个真实数据库连接提交新代次后，旧连接仍须从事务内事实拒绝迟到结果', async () => {
     const { replace, fixture, book, outline, data } = await setup()
     replace()
