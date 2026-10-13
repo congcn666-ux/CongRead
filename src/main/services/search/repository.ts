@@ -18,7 +18,8 @@ const SCHEMA = `
 CREATE TABLE search_meta(id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=1), generation TEXT NOT NULL) STRICT;
 CREATE TABLE search_books(
   book_id TEXT PRIMARY KEY, content_hash TEXT NOT NULL, index_version INTEGER NOT NULL,
-  updated_at TEXT NOT NULL, chunk_count INTEGER NOT NULL CHECK(chunk_count>=0)
+  updated_at TEXT NOT NULL, chunk_count INTEGER NOT NULL CHECK(chunk_count>=0),
+  chapter_revision TEXT NOT NULL
 ) STRICT;
 CREATE TABLE search_chunks(
   id INTEGER PRIMARY KEY, chunk_key TEXT NOT NULL UNIQUE, book_id TEXT NOT NULL REFERENCES search_books(book_id) ON DELETE CASCADE,
@@ -31,6 +32,8 @@ CREATE INDEX search_chunks_book ON search_chunks(book_id);
 CREATE VIRTUAL TABLE search_fts USING fts5(body, content='search_chunks', content_rowid='id', tokenize='trigram');
 `
 interface IndexBook { readonly id: string; readonly contentHash: string }
+export interface ChapterIndexBook extends IndexBook { readonly chapterRevision?: string }
+const EMPTY_CHAPTER_REVISION = '0'.repeat(64)
 interface ChunkTail {
   readonly chunkIndex: number
   readonly sourceOffset: number
@@ -39,8 +42,9 @@ interface ChunkTail {
   readonly txtOffset: number | null
 }
 function invalid(): never { throw new AppError('INVALID_REQUEST', '搜索索引输入无效。') }
-function validateBook(book: IndexBook): void {
-  if (!book || !isSearchIdentifier(book.id) || !isSearchHash(book.contentHash)) invalid()
+function validateBook(book: ChapterIndexBook): void {
+  if (!book || !isSearchIdentifier(book.id) || !isSearchHash(book.contentHash) ||
+    (book.chapterRevision !== undefined && !isSearchHash(book.chapterRevision))) invalid()
 }
 function generation(database: DatabaseSync): string {
   const row = database.prepare('SELECT version, generation FROM search_meta WHERE id=1').get()
@@ -105,6 +109,7 @@ function retainedLimits(database: DatabaseSync, bookId: string): { count: number
 
 /** Dedicated rebuildable cache. The caller owns/validates its connection/path and closes it. */
 export class SearchRepository {
+  private readonly hasChapterRevision: boolean
   constructor(private readonly connection: Pick<DatabaseConnection, 'run' | 'transaction'>, options: { readonly readOnly?: boolean } = {}) {
     const inspect = (database: DatabaseSync) => {
       const applicationId = database.prepare('PRAGMA application_id').get()?.application_id
@@ -120,9 +125,13 @@ export class SearchRepository {
         throw new StorageError('CORRUPT')
       }
       generation(database)
+      const columns = database.prepare('PRAGMA table_info(search_books)').all().map((row) => row.name)
+      const legacy = ['book_id', 'content_hash', 'index_version', 'updated_at', 'chunk_count']
+      if (JSON.stringify(columns) === JSON.stringify(legacy)) return false
+      if (JSON.stringify(columns) !== JSON.stringify([...legacy, 'chapter_revision'])) throw new StorageError('CORRUPT')
+      return true
     }
-    if (options.readOnly) connection.run(inspect)
-    else connection.transaction(inspect)
+    this.hasChapterRevision = options.readOnly ? connection.run(inspect) : connection.transaction(inspect)
   }
 
   getGeneration(): string { return this.connection.run(generation) }
@@ -146,12 +155,14 @@ export class SearchRepository {
     })
   }
 
-  getStatus(book: IndexBook): SearchIndexStatus {
+  getStatus(book: ChapterIndexBook): SearchIndexStatus {
     validateBook(book)
     return this.connection.run((database) => {
-      const row = database.prepare('SELECT content_hash, index_version, updated_at FROM search_books WHERE book_id=?').get(book.id)
+      const row = database.prepare(`SELECT content_hash, index_version, updated_at,
+        ${this.hasChapterRevision ? 'chapter_revision' : 'NULL AS chapter_revision'} FROM search_books WHERE book_id=?`).get(book.id)
       const reason = !row ? null : row.content_hash !== book.contentHash ? 'content-changed'
-        : row.index_version !== SEARCH_INDEX_VERSION ? 'index-version' : null
+        : row.index_version !== SEARCH_INDEX_VERSION ? 'index-version'
+          : book.chapterRevision !== undefined && row.chapter_revision !== book.chapterRevision ? 'facts-changed' : null
       const result = { schemaVersion: 1, bookId: book.id, contentHash: book.contentHash,
         state: row ? reason ? 'stale' : 'ready' : 'unindexed', staleReason: reason,
         indexedContentHash: row?.content_hash ?? null, indexVersion: row?.index_version ?? null,
@@ -162,14 +173,16 @@ export class SearchRepository {
   }
 
   /** Single atomic replacement; iterator/validation/SQLite failures restore the entire previous index. */
-  replaceBook(book: IndexBook, documents: Iterable<SearchDocument>): SearchIndexStatus {
+  replaceBook(book: ChapterIndexBook, documents: Iterable<SearchDocument>): SearchIndexStatus {
     validateBook(book)
-    const target = Object.freeze({ id: book.id, contentHash: book.contentHash })
+    const target = Object.freeze({ id: book.id, contentHash: book.contentHash,
+      chapterRevision: book.chapterRevision ?? EMPTY_CHAPTER_REVISION })
     if (!documents || typeof documents[Symbol.iterator] !== 'function') invalid()
+    if (!this.hasChapterRevision) invalid()
     return this.connection.transaction((database) => {
       removeBook(database, target.id)
-      database.prepare('INSERT INTO search_books(book_id,content_hash,index_version,updated_at,chunk_count) VALUES (?,?,?,?,0)')
-        .run(target.id, target.contentHash, SEARCH_INDEX_VERSION, new Date().toISOString())
+      database.prepare(`INSERT INTO search_books(book_id,content_hash,index_version,updated_at,chunk_count,chapter_revision)
+        VALUES (?,?,?,?,0,?)`).run(target.id, target.contentHash, SEARCH_INDEX_VERSION, new Date().toISOString(), target.chapterRevision)
       const count = insertDocuments(database, target, documents)
       database.prepare('UPDATE search_books SET chunk_count=? WHERE book_id=?').run(count, target.id)
       rotateGeneration(database)
@@ -178,9 +191,10 @@ export class SearchRepository {
   }
 
   /** Call only on an owned working copy; publication stays atomic at the service boundary. */
-  updateFields(update: SearchFieldUpdate, documents: Iterable<SearchDocument>): SearchIndexStatus {
+  updateFields(update: SearchFieldUpdate, documents: Iterable<SearchDocument>, chapterRevision?: string): SearchIndexStatus {
     const request = parseSearchFieldUpdate(update)
     if (!documents || typeof documents[Symbol.iterator] !== 'function') invalid()
+    if (!this.hasChapterRevision || (chapterRevision !== undefined && !isSearchHash(chapterRevision))) invalid()
     const target = Object.freeze({ id: request.bookId, contentHash: request.contentHash })
     const expectedHash = request.expectedContentHash, expectedGeneration = request.expectedGeneration
     const fields = request.fields
@@ -192,8 +206,8 @@ export class SearchRepository {
         SELECT 'delete',id,body FROM search_chunks WHERE book_id=? AND field IN (${placeholders})`).run(target.id, ...fields)
       database.prepare(`DELETE FROM search_chunks WHERE book_id=? AND field IN (${placeholders})`).run(target.id, ...fields)
       const count = insertDocuments(database, target, documents, retainedLimits(database, target.id), fields)
-      database.prepare('UPDATE search_books SET content_hash=?,updated_at=?,chunk_count=? WHERE book_id=?')
-        .run(target.contentHash, new Date().toISOString(), count, target.id)
+      database.prepare(`UPDATE search_books SET content_hash=?,updated_at=?,chunk_count=?,chapter_revision=COALESCE(?,chapter_revision)
+        WHERE book_id=?`).run(target.contentHash, new Date().toISOString(), count, chapterRevision ?? null, target.id)
       rotateGeneration(database)
       return this.getStatus(target)
     })

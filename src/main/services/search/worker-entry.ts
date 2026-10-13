@@ -46,6 +46,7 @@ function run(input: IndexWorkerInput): void {
   }
   const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
+    (input.chapterRevision !== undefined && !isSearchHash(input.chapterRevision)) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
     !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > 65_536 ||
     (verifying && (update !== undefined || input.documents.length !== 0)) ||
@@ -90,8 +91,9 @@ function run(input: IndexWorkerInput): void {
         }
         check()
       }
-      if (update) repository.updateFields(update, documents())
-      else repository.replaceBook({ id: input.bookId, contentHash: input.contentHash }, documents())
+      if (update) repository.updateFields(update, documents(), input.chapterRevision)
+      else repository.replaceBook({ id: input.bookId, contentHash: input.contentHash,
+        chapterRevision: input.chapterRevision }, documents())
       check()
     }
   } finally { connection.close() }

@@ -55,6 +55,7 @@ async function fixture(text = '阅读星河🚀' + 'x'.repeat(4090) + '跨块文
 describe('SEARCH-CORE-06A 私有副本深度检查', () => {
   it('真实索引线程接受正文、标题和超过 16 个章节来源', async () => {
     const text = '山河'.repeat(100), book = { id: randomUUID(), contentHash: hash(text) }
+    const chapterRevision = '3'.repeat(64)
     const cache = await SearchCacheFiles.open(userData), working = await cache.create(book.id, book.contentHash)
     try {
       const reserved = await working.assertOwned()
@@ -68,11 +69,14 @@ describe('SEARCH-CORE-06A 私有副本深度检查', () => {
             locator: { schemaVersion: 1 as const, format: 'txt' as const, offset: index * 4 } } })),
       ]
       await runIndexWorker(workerFile, { schemaVersion: 1, filename: working.filename, dev: String(reserved.dev),
-        ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents },
+        ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, chapterRevision, documents },
       new AbortController().signal, () => undefined)
       const connection = new DatabaseConnection(working.filename, 1000, 'DELETE').open()
       try {
         expect(new SearchRepository(connection).getStatus(book).state).toBe('ready')
+        expect(new SearchRepository(connection).getStatus({ ...book, chapterRevision }).state).toBe('ready')
+        expect(new SearchRepository(connection).getStatus({ ...book, chapterRevision: '4'.repeat(64) }))
+          .toMatchObject({ state: 'stale', staleReason: 'facts-changed' })
         expect(connection.database.prepare("SELECT count(*) AS n FROM search_chunks WHERE field='chapter'").get()?.n).toBe(17)
         assertSearchCacheIntegrity(connection, { ...book, title: '目录样书', contentLength: text.length })
       } finally { connection.close() }
@@ -124,7 +128,7 @@ describe('SEARCH-CORE-06A 私有副本深度检查', () => {
     'body-locator-gap': (db) => db.exec("UPDATE search_chunks SET locator_json='{\"schemaVersion\":1,\"format\":\"txt\",\"offset\":1}' WHERE field='body' AND chunk_index=0"),
     'missing-tail': (db) => { db.exec("DELETE FROM search_chunks WHERE field='body' AND chunk_index=1"); db.exec("UPDATE search_books SET chunk_count=(SELECT count(*) FROM search_chunks)"); db.exec("INSERT INTO search_fts(search_fts) VALUES('rebuild')") },
     'wrong-book': (db) => db.exec("UPDATE search_books SET content_hash='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'"),
-    'extra-book': (db) => db.exec("INSERT INTO search_books VALUES('extra','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'2026-10-11T00:00:00.000Z',0)"),
+    'extra-book': (db) => db.exec("INSERT INTO search_books(book_id,content_hash,index_version,updated_at,chunk_count,chapter_revision) VALUES('extra','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'2026-10-11T00:00:00.000Z',0,'0000000000000000000000000000000000000000000000000000000000000000')"),
     'unknown-schema': (db) => db.exec('CREATE TABLE unrelated(value TEXT)'),
     'unknown-trigger': (db) => db.exec('CREATE TRIGGER hidden AFTER UPDATE ON search_books BEGIN SELECT 1; END'),
     'missing-fts-table': (db) => db.exec('DROP TABLE search_fts'),

@@ -10,6 +10,8 @@ export interface IndexWorkerInput {
   readonly ino: string
   readonly bookId: string
   readonly contentHash: string
+  /** Revision of committed visible chapter sources; absent only for legacy/body-only callers. */
+  readonly chapterRevision?: string
   readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }[]
   readonly cancellation: SharedArrayBuffer
   readonly update?: SearchFieldUpdate

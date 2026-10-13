@@ -27,6 +27,33 @@ function matches(connection: DatabaseConnection, keyword: string): number {
 }
 
 describe('SEARCH-CORE-03A 独立可重建缓存', () => {
+  it('章节事实修订与索引原子绑定，变化时标记过期而保留旧缓存', () => {
+    const { repository, connection } = fixture(), first = '1'.repeat(64), second = '2'.repeat(64)
+    expect(repository.replaceBook({ ...book, chapterRevision: first }, [document('目录正文')]).state).toBe('ready')
+    const generation = repository.getGeneration()
+    expect(connection.database.prepare('SELECT chapter_revision FROM search_books WHERE book_id=?').get(book.id)?.chapter_revision).toBe(first)
+    expect(repository.getStatus({ ...book, chapterRevision: first }).state).toBe('ready')
+    expect(repository.getStatus({ ...book, chapterRevision: second })).toMatchObject({ state: 'stale', staleReason: 'facts-changed' })
+    expect(repository.getGeneration()).toBe(generation)
+    expect(matches(connection, '目录正')).toBe(1)
+    expect(() => repository.replaceBook({ ...book, chapterRevision: 'bad' }, [])).toThrow(AppError)
+    expect(repository.getGeneration()).toBe(generation)
+  })
+
+  it('无章节修订列的既有缓存只读保留，可识别为待重建但不就地改写', () => {
+    const { repository, connection } = fixture()
+    repository.replaceBook(book, [document('旧缓存正文')])
+    const generation = repository.getGeneration()
+    connection.database.exec('ALTER TABLE search_books DROP COLUMN chapter_revision')
+    const old = new SearchRepository(connection, { readOnly: true })
+    expect(old.getStatus(book).state).toBe('ready')
+    expect(old.getStatus({ ...book, chapterRevision: '1'.repeat(64) }))
+      .toMatchObject({ state: 'stale', staleReason: 'facts-changed' })
+    expect(() => old.replaceBook({ ...book, chapterRevision: '1'.repeat(64) }, [])).toThrow(AppError)
+    expect(old.getGeneration()).toBe(generation)
+    expect(matches(connection, '旧缓存正')).toBe(1)
+  })
+
   it('创建、关闭重开、按正文 hash 判断过期，不改写输入事实', () => {
     const value = fixture()
     const before = { ...book }

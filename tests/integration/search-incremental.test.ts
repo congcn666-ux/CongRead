@@ -39,6 +39,21 @@ function fixture() {
 }
 
 describe('SEARCH-CORE-05A 字段级事务更新', () => {
+  it('章节字段与其修订在同一事务更新，其他字段及书籍保持不变', () => {
+    const { repository, update, rows, connection } = fixture()
+    const previous = rows().filter((row) => row.book_id !== book.id || row.field !== 'chapter')
+    const revision = '3'.repeat(64), generation = repository.getGeneration()
+    expect(repository.updateFields(update(['chapter']), [doc('chapter', '更新章节')], revision).state).toBe('ready')
+    expect(connection.database.prepare('SELECT chapter_revision FROM search_books WHERE book_id=?').get(book.id)?.chapter_revision).toBe(revision)
+    expect(repository.getStatus({ ...book, chapterRevision: revision }).state).toBe('ready')
+    expect(repository.getStatus({ ...book, chapterRevision: '4'.repeat(64) })).toMatchObject({ state: 'stale', staleReason: 'facts-changed' })
+    expect(rows().filter((row) => row.book_id !== book.id || row.field !== 'chapter')).toEqual(previous)
+    const before = rows()
+    expect(() => repository.updateFields(update(['chapter']), [], 'bad')).toThrow(AppError)
+    expect(rows()).toEqual(before)
+    expect(repository.getGeneration()).not.toBe(generation)
+  })
+
   it.each(SEARCH_FIELDS)('替换 %s 字段仅改变所选内容，保留其他字段/书籍的行与 postings', (field) => {
     const { repository, update, rows, query, integrity, connection } = fixture()
     const retained = rows().filter((row) => row.book_id !== book.id || row.field !== field)
