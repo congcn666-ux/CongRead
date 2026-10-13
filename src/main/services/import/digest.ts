@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import path from 'node:path'
 import type { SourceEncoding } from '../../../shared/models'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import type { ImportSource } from '../../formats/contracts'
 import { checkTxtAbort, readCanonicalTxt, Utf8DecodeMismatch, type TxtStreamHooks } from '../../formats/txt/stream'
 import { ImportError } from './errors'
@@ -26,6 +26,7 @@ export async function digestTxtSource(
     try {
       for await (const text of readCanonicalTxt(source, encoding, signal, hooks)) {
         hash.update(text, 'utf8'); contentLength += text.length
+        if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
       }
       return Object.freeze({ contentHash: hash.digest('hex'), contentLength, sourceEncoding: encoding })
     } catch (error) {
@@ -48,10 +49,12 @@ export async function digestCanonicalFile(filePath: string, signal: AbortSignal)
     for await (const chunk of createReadStream(filePath, { highWaterMark: 64 * 1024, signal })) {
       checkTxtAbort(signal)
       byteLength += chunk.length
-      if (byteLength > MAX_BOOK_BYTES * 4) throw new ImportError('CONTENT_TOO_LARGE')
+      if (byteLength > MAX_CANONICAL_TEXT_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
       hash.update(chunk); contentLength += decoder.decode(chunk, { stream: true }).length
+      if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
     }
     contentLength += decoder.decode().length
+    if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
     checkTxtAbort(signal)
     return Object.freeze({ contentHash: hash.digest('hex'), contentLength })
   } catch (error) {

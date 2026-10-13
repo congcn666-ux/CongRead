@@ -3,7 +3,7 @@ import { constants, type BigIntStats, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { isBookFormat, type BookFormat } from '../../../shared/domain'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_BYTES } from '../../../shared/models'
 import { MAX_IMPORT_HEADER_BYTES, type ImportSource } from '../../formats/contracts'
 import { ImportError } from './errors'
 
@@ -51,8 +51,8 @@ function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
     left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
 }
 
-function fileSize(stats: Stats): void {
-  if (!Number.isSafeInteger(stats.size) || stats.size < 0 || stats.size > MAX_BOOK_BYTES) {
+function fileSize(stats: Stats, maximumBytes: number): void {
+  if (!Number.isSafeInteger(stats.size) || stats.size < 0 || stats.size > maximumBytes) {
     throw new ImportError('CONTENT_TOO_LARGE')
   }
   if (stats.size === 0) throw new ImportError('EMPTY_FILE')
@@ -87,6 +87,15 @@ export async function inspectImportPath(candidate: string, kind: 'file' | 'direc
 
 /** Acquires one read-only file capability. The caller owns its lifetime through commit/cleanup. */
 export async function openImportSource(filePath: string, options: ImportSourceOptions = {}): Promise<OpenedImportSource> {
+  return openSource(filePath, options, MAX_BOOK_BYTES)
+}
+
+/** Internal stored TXT capability; the ordinary user-selected source limit remains 20 MiB. */
+export async function openCanonicalTextSource(filePath: string, allowedRoot: string): Promise<OpenedImportSource> {
+  return openSource(filePath, { allowedRoot, formats: ['txt'] }, MAX_CANONICAL_TEXT_BYTES)
+}
+
+async function openSource(filePath: string, options: ImportSourceOptions, maximumBytes: number): Promise<OpenedImportSource> {
   let handle: FileHandle | undefined
   try {
     const resolved = normalizeImportPath(filePath)
@@ -100,13 +109,13 @@ export async function openImportSource(filePath: string, options: ImportSourceOp
       await inspectImportPath(allowedRoot, 'directory')
     }
     const { stats, canonical } = await inspectImportPath(resolved, 'file')
-    fileSize(stats)
+    fileSize(stats, maximumBytes)
     const before = await lstat(canonical, { bigint: true })
     const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
     handle = await open(canonical, flags)
     const opened = await handle.stat({ bigint: true }), ownedHandle = handle
     if (!opened.isFile() || !sameIdentity(before, opened)) throw new ImportError('PATH_NOT_ALLOWED')
-    if (opened.size > BigInt(MAX_BOOK_BYTES)) throw new ImportError('CONTENT_TOO_LARGE')
+    if (opened.size > BigInt(maximumBytes)) throw new ImportError('CONTENT_TOO_LARGE')
     if (opened.size === 0n) throw new ImportError('EMPTY_FILE')
     const byteLength = Number(opened.size)
     let closed = false
@@ -163,7 +172,7 @@ export async function openImportSource(filePath: string, options: ImportSourceOp
             if (signal.aborted) throw new ImportError('CANCELLED')
             if (read.bytesRead === 0) break
             position += read.bytesRead
-            if (position > MAX_BOOK_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
+            if (position > maximumBytes) throw new ImportError('CONTENT_TOO_LARGE')
             if (position > byteLength) throw new ImportError('PATH_NOT_ALLOWED')
             hash.update(buffer.subarray(0, read.bytesRead))
             yield buffer.subarray(0, read.bytesRead)

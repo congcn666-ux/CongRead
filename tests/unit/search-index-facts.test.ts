@@ -8,6 +8,7 @@ import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { DatabaseConnection } from '../../src/main/db/connection'
 import { LibraryRepository } from '../../src/main/services/library-repository'
 import { BookImportService } from '../../src/main/services/book-import-service'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 
 const facts = { id: '11111111-1111-4111-8111-111111111111', format: 'txt', title: '书名', contentHash: 'a'.repeat(64), contentLength: 10, deletedAt: null }
 describe('索引事实 revision', () => {
@@ -21,7 +22,7 @@ describe('索引事实 revision', () => {
     }
   })
   it.each([{ id: '../escape' }, { format: 'mobi' }, { title: '' }, { title: 'x'.repeat(1001) }, { title: '\ud800' },
-    { contentHash: 'bad' }, { contentLength: -1 }, { contentLength: NaN }, { contentLength: 0.5 }, { contentLength: 20 * 1024 * 1024 + 1 },
+    { contentHash: 'bad' }, { contentLength: -1 }, { contentLength: NaN }, { contentLength: 0.5 }, { contentLength: MAX_CANONICAL_TEXT_UNITS + 1 },
     { deletedAt: 'bad' }, { deletedAt: '2026-10-11' }])('拒绝无效事实 %#', (changes) => {
     expect(() => createIndexFactSnapshot({ ...facts, ...changes })).toThrow('书籍索引事实暂不可用')
   })

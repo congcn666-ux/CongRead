@@ -6,7 +6,7 @@ import { TxtFormatAdapter } from '../../formats'
 import { AppError } from '../errors'
 import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { PostImportProcessor } from '../import/post-processing-queue'
-import { openImportSource } from '../import/source'
+import { openCanonicalTextSource } from '../import/source'
 import { IMPORT_DIRECTORY_ID, IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../import/workspace'
 import { SearchCacheFiles, type SearchCacheWorkspace } from './cache-files'
 import { SearchRepository } from './repository'
@@ -25,7 +25,7 @@ export async function readCanonical(userDataPath: string, book: Book, signal: Ab
     }
     throw new AppError('STORAGE_FAILED', '书籍导入尚未完成。')
   }
-  const source = await openImportSource(path.join(directory, 'content.txt'), { allowedRoot: directory })
+  const source = await openCanonicalTextSource(path.join(directory, 'content.txt'), directory)
   try {
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), parts: string[] = []
     for await (const bytes of source.readChunks(signal)) parts.push(decoder.decode(bytes, { stream: true }))

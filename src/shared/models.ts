@@ -4,6 +4,9 @@ export const DEFAULT_FONT_SIZE = 20
 export const MIN_FONT_SIZE = 14
 export const MAX_FONT_SIZE = 34
 export const MAX_BOOK_BYTES = 20 * 1024 * 1024
+/** A bounded UTF-8 copy may expand after decoding a valid 20 MiB source. */
+export const MAX_CANONICAL_TEXT_BYTES = 4 * MAX_BOOK_BYTES
+export const MAX_CANONICAL_TEXT_UNITS = 2 * MAX_BOOK_BYTES
 
 export type SourceEncoding = 'utf-8' | 'gb18030'
 

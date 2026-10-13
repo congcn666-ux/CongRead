@@ -17,6 +17,7 @@ import { runIndexWorker } from '../../src/main/services/search/worker-client'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 
 const workerFile = path.resolve('.vite/test-cache-integrity/index.cjs')
 beforeAll(async () => {
@@ -52,6 +53,32 @@ async function fixture(text = '阅读星河🚀' + 'x'.repeat(4090) + '跨块文
 }
 
 describe('SEARCH-CORE-06A 私有副本深度检查', () => {
+  it('真实索引线程接受正文、标题和超过 16 个章节来源', async () => {
+    const text = '山河'.repeat(100), book = { id: randomUUID(), contentHash: hash(text) }
+    const cache = await SearchCacheFiles.open(userData), working = await cache.create(book.id, book.contentHash)
+    try {
+      const reserved = await working.assertOwned()
+      const documents = [
+        { field: 'body' as const, source: { id: 'body', bookId: book.id, text,
+          locator: { schemaVersion: 1 as const, format: 'txt' as const, offset: 0 } } },
+        { field: 'title' as const, source: { id: 'title', bookId: book.id, text: '目录样书',
+          locator: { schemaVersion: 1 as const, format: 'txt' as const, offset: 0 } } },
+        ...Array.from({ length: 17 }, (_, index) => ({ field: 'chapter' as const,
+          source: { id: `chapter-${index}`, bookId: book.id, text: `第${index + 1}章`,
+            locator: { schemaVersion: 1 as const, format: 'txt' as const, offset: index * 4 } } })),
+      ]
+      await runIndexWorker(workerFile, { schemaVersion: 1, filename: working.filename, dev: String(reserved.dev),
+        ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents },
+      new AbortController().signal, () => undefined)
+      const connection = new DatabaseConnection(working.filename, 1000, 'DELETE').open()
+      try {
+        expect(new SearchRepository(connection).getStatus(book).state).toBe('ready')
+        expect(connection.database.prepare("SELECT count(*) AS n FROM search_chunks WHERE field='chapter'").get()?.n).toBe(17)
+        assertSearchCacheIntegrity(connection, { ...book, title: '目录样书', contentLength: text.length })
+      } finally { connection.close() }
+    } finally { await working.cleanup() }
+  })
+
   it('真实导入书籍的检查不修改事实库、内部正文或用户原文件', async () => {
     const filename = path.join(root, 'original.txt'); await files.writeFile(filename, '原始阅读内容🚀')
     const connection = new DatabaseConnection(path.join(userData, 'facts.sqlite'), 1000, 'DELETE').open()
@@ -197,7 +224,7 @@ describe('SEARCH-CORE-06A 私有副本深度检查', () => {
   })
   it.each([null, {}, { title: '样书' }, { title: '', contentLength: 1 }, { title: 'x'.repeat(1001), contentLength: 1 },
     { title: '\ud800', contentLength: 1 }, { title: '样书', contentLength: -1 }, { title: '样书', contentLength: 0.5 },
-    { title: '样书', contentLength: 20 * 1024 * 1024 + 1 }, { title: '样书', contentLength: 1, extra: true }])(
+    { title: '样书', contentLength: MAX_CANONICAL_TEXT_UNITS + 1 }, { title: '样书', contentLength: 1, extra: true }])(
     '真实线程拒绝无效 expectedFacts %#', async (expectedFacts) => {
       const f = await fixture('正文'), working = await f.cache.create(f.book.id, f.book.contentHash)
       await working.seedFrom(f.file)

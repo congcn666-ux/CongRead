@@ -1,4 +1,4 @@
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchLocator, isSearchText } from '../../../shared/search'
 import { AppError } from '../errors'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
@@ -37,7 +37,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
     if (context.signal.aborted) cancelled()
     const captured = await source.capture(update, context.signal), facts = captured.facts
     if (!facts || facts.bookId !== update.bookId || facts.contentHash !== update.contentHash || facts.format !== 'txt' ||
-      !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_BOOK_BYTES || !isSearchHash(facts.revision)) invalid()
+      !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS || !isSearchHash(facts.revision)) invalid()
     const stamp: IncrementalFactStamp = Object.freeze({ bookId: facts.bookId, contentHash: facts.contentHash,
       contentLength: facts.contentLength, format: 'txt', revision: facts.revision })
     if (!Array.isArray(captured.documents) || captured.documents.length > 65_536) invalid()
@@ -46,7 +46,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
     const documents = Object.freeze(captured.documents.map(({ field, source: logical }) => {
       if (!update.fields.includes(field) || !logical || logical.bookId !== stamp.bookId || !isSearchIdentifier(logical.id) ||
         !isSearchLocator(logical.locator) || logical.locator.format !== 'txt' || logical.locator.offset > stamp.contentLength ||
-        typeof logical.text !== 'string' || logical.text.length > MAX_BOOK_BYTES || !isSearchText(logical.text)) invalid()
+        typeof logical.text !== 'string' || logical.text.length > MAX_CANONICAL_TEXT_UNITS || !isSearchText(logical.text)) invalid()
       const key = `${field}:${logical.id}`
       if (unique.has(key)) invalid()
       unique.add(key)
@@ -55,7 +55,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       const document = Object.freeze({ field, source: Object.freeze({ id: logical.id, bookId: logical.bookId, text: logical.text,
         locator: Object.freeze({ ...logical.locator, ...(logical.locator.quote ? { quote: Object.freeze({ ...logical.locator.quote }) } : {}) }) }) })
       encoded += Buffer.byteLength(JSON.stringify(document), 'utf8')
-      if (units > 2 * MAX_BOOK_BYTES || encoded > 128 * 1024 * 1024) invalid()
+      if (units > 4 * MAX_BOOK_BYTES || encoded > 128 * 1024 * 1024) invalid()
       return document
     }))
     if (bodies !== (update.fields.includes('body') ? 1 : 0)) invalid()

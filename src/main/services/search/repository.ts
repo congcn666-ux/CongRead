@@ -11,7 +11,7 @@ import { invalidQuery, queryCachedBook, validateSearchBookFacts, type SearchBook
 
 export const SEARCH_CACHE_APPLICATION_ID = 0x43475349 // CGSI, not the fact database.
 export const MAX_SEARCH_CHUNKS_PER_BOOK = 65_536
-export const MAX_SEARCH_TEXT_UNITS_PER_BOOK = 2 * MAX_BOOK_BYTES
+export const MAX_SEARCH_TEXT_UNITS_PER_BOOK = 4 * MAX_BOOK_BYTES
 const TABLES = ['search_meta', 'search_books', 'search_chunks', 'search_fts',
   'search_fts_data', 'search_fts_idx', 'search_fts_docsize', 'search_fts_config'].sort()
 const SCHEMA = `

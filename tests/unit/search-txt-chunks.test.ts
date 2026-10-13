@@ -5,6 +5,7 @@ import { SearchRepository } from '../../src/main/services/search/repository'
 import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
 import { isSearchDocument } from '../../src/main/services/search/contracts'
 import type { SearchDocument } from '../../src/main/formats/contracts'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 
 const hash = 'a'.repeat(64)
 function logical(text: string): SearchDocument<'txt'> {
@@ -68,6 +69,13 @@ describe('SEARCH-CORE-03B1 TXT 分块', () => {
       expect(() => [...chunkTxtDocument(source as SearchDocument<'txt'>, hash)]).toThrow('输入无效')
     }
     expect(() => [...chunkTxtDocument(logical('abc'), 'bad')]).toThrow()
-    expect(() => [...chunkTxtDocument(logical('中'.repeat(7 * 1024 * 1024)), hash)]).toThrow()
+    expect(() => [...chunkTxtDocument(logical('中'.repeat(MAX_CANONICAL_TEXT_UNITS + 1)), hash)]).toThrow()
+  })
+
+  it('原文件上限以上的合法规范正文可分块，不整本展开结果', () => {
+    const iterator = chunkTxtDocument(logical('中'.repeat(7 * 1024 * 1024)), hash)[Symbol.iterator]()
+    const first = iterator.next().value
+    expect(first?.text.startsWith('中')).toBe(true)
+    iterator.return?.()
   })
 })

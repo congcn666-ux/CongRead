@@ -15,6 +15,8 @@ import { TaskCoordinator } from '../../src/main/services/tasks/coordinator'
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
 import { createSpikeSample } from '../../src/main/services/search/fts-spike'
+import iconv from 'iconv-lite'
+import { MAX_BOOK_BYTES } from '../../src/shared/models'
 import { SearchRepository } from '../../src/main/services/search/repository'
 import type { LibraryRepositoryContract } from '../../src/main/services/repository-contracts'
 
@@ -88,6 +90,29 @@ describe.each(['json', 'sqlite'] as const)('%s 真实索引线程', (kind) => {
 })
 
 describe('索引计算隔离与幂等', () => {
+  it('GB18030 源文件转码后超过 20 MiB 仍可阅读和建立真实搜索缓存', async () => {
+    const original = '界'.repeat(7 * 1024 * 1024), encoded = iconv.encode(original, 'gb18030')
+    expect(encoded.length).toBeLessThan(MAX_BOOK_BYTES)
+    expect(Buffer.byteLength(original, 'utf8')).toBeGreaterThan(MAX_BOOK_BYTES)
+    await files.writeFile(source, encoded)
+    const { library, tasks, service } = setup('sqlite')
+    const book = await service.import(source)
+    expect(book.sourceEncoding).toBe('gb18030')
+    expect(book.contentLength).toBe(original.length)
+    expect((await service.read(book.id)).text).toBe(original)
+    await vi.waitFor(() => expect(tasks.list().find((task) => task.type === 'index')?.state).toBe('succeeded'),
+      { timeout: 90_000, interval: 250 })
+    const cache = await SearchCacheFiles.open(userData), published = (await cache.inspectPublished(book.id))!
+    const database = new DatabaseConnection(published.filename, 1000, 'DELETE').open()
+    try {
+      expect(new SearchRepository(database).getStatus(book).state).toBe('ready')
+      expect(database.database.prepare("SELECT count(*) AS n FROM search_fts WHERE search_fts MATCH '界界界'").get()?.n)
+        .toBeGreaterThan(0)
+    } finally { database.close() }
+    expect(await files.readFile(source)).toEqual(encoded)
+    expect(await library.get(book.id)).toEqual(book)
+  }, 120_000)
+
   it('真实 FTS5 构建期间 Main 事件循环继续响应，计算期取消保留待办且可重试', async () => {
     await files.writeFile(source, createSpikeSample(2 * 1024 * 1024))
     const { library, tasks, service } = setup('json')

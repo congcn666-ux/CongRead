@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseImportIntent, readImportControl } from '../../src/main/services/import/control'
 import type { Book } from '../../src/shared/models'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -24,13 +25,17 @@ afterEach(async () => { vi.restoreAllMocks(); await files.rm(root, { recursive: 
 
 it('严格意图解析只接受本项初始记录，保留原始字段', () => {
   expect(parseImportIntent({ schemaVersion: 1, book }, id)).toEqual(book)
+  expect(parseImportIntent({ schemaVersion: 1, book: { ...book, contentLength: 20 * 1024 * 1024 + 1 } }, id).contentLength)
+    .toBe(20 * 1024 * 1024 + 1)
+  expect(parseImportIntent({ schemaVersion: 1, book: { ...book, contentLength: MAX_CANONICAL_TEXT_UNITS } }, id).contentLength)
+    .toBe(MAX_CANONICAL_TEXT_UNITS)
   expect(() => parseImportIntent({ schemaVersion: 2, book }, id)).toThrow()
   expect(() => parseImportIntent({ schemaVersion: 1, book, extra: true }, id)).toThrow()
 })
 it.each([
   { id: 'foreign' }, { title: ' ' }, { title: 'x'.repeat(1001) }, { originalFileName: '' },
   { originalPath: 'x'.repeat(32768) }, { sourceEncoding: 'utf-16' }, { contentHash: 'A'.repeat(64) },
-  { contentLength: 0 }, { contentLength: 0.5 }, { contentLength: 20 * 1024 * 1024 + 1 },
+  { contentLength: 0 }, { contentLength: 0.5 }, { contentLength: MAX_CANONICAL_TEXT_UNITS + 1 },
   { importedAt: '2026-10-11' }, { lastReadAt: '2026-10-11T00:00:00.000Z' },
   { progress: { anchorOffset: 1, percentage: 0, updatedAt: null } },
   { progress: { anchorOffset: 0, percentage: 0, updatedAt: null, extra: true } }, { extra: true },

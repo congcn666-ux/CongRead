@@ -6,7 +6,7 @@ import type { Book, ReaderSettings, ReadingProgress } from '../../shared/models'
 import {
   DEFAULT_FONT_SIZE,
   LIBRARY_SCHEMA_VERSION,
-  MAX_BOOK_BYTES,
+  MAX_CANONICAL_TEXT_UNITS,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
   SETTINGS_SCHEMA_VERSION,
@@ -281,7 +281,7 @@ function parseBook(value: unknown): LegacyBookMetadata {
     (value.sourceEncoding !== 'utf-8' && value.sourceEncoding !== 'gb18030') ||
     typeof value.contentHash !== 'string' || !SHA_256.test(value.contentHash) ||
     typeof value.contentLength !== 'number' || !Number.isSafeInteger(value.contentLength) ||
-    value.contentLength <= 0 || value.contentLength > MAX_BOOK_BYTES ||
+    value.contentLength <= 0 || value.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     !isIsoTimestamp(value.importedAt) || !(value.lastReadAt === null || isIsoTimestamp(value.lastReadAt))
   ) return fail('INVALID_SCHEMA')
   const progress = parseProgress(value.progress, value.contentLength)

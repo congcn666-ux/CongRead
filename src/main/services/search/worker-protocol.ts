@@ -29,5 +29,5 @@ export function isIndexWorkerMessage(value: unknown): value is IndexWorkerMessag
   return message.type === 'progress' && keys.length === 3 && keys.every((key) => ['type', 'completedUnits', 'totalUnits'].includes(key)) &&
     typeof message.completedUnits === 'number' && Number.isSafeInteger(message.completedUnits) && message.completedUnits >= 0 &&
     typeof message.totalUnits === 'number' && Number.isSafeInteger(message.totalUnits) &&
-    message.totalUnits <= 2 * MAX_BOOK_BYTES && message.totalUnits >= message.completedUnits
+    message.totalUnits <= 4 * MAX_BOOK_BYTES && message.totalUnits >= message.completedUnits
 }

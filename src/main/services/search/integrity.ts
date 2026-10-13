@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseConnection } from '../../db/connection'
 import { StorageError } from '../../db/connection'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_CANONICAL_TEXT_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { isSearchDocument, SEARCH_CHUNK_LENGTH, SEARCH_CHUNK_OVERLAP, type SearchDocument } from './contracts'
 import { MAX_SEARCH_CHUNKS_PER_BOOK, MAX_SEARCH_TEXT_UNITS_PER_BOOK, SearchRepository } from './repository'
 
@@ -60,7 +60,7 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
           bodySource = chunk.sourceId
           const text = chunk.text.slice(0, chunk.ownedLength)
           bodyLength += text.length; bodyBytes += Buffer.byteLength(text, 'utf8'); digest.update(text, 'utf8')
-          if (bodyLength > MAX_BOOK_BYTES || bodyBytes > MAX_BOOK_BYTES) corrupt()
+          if (bodyLength > MAX_CANONICAL_TEXT_UNITS || bodyBytes > MAX_CANONICAL_TEXT_BYTES) corrupt()
         }
         if (book.title !== undefined && chunk.field === 'title') {
           // Current titles are <=1000 units: exactly one complete logical document is expected.

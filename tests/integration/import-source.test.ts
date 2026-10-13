@@ -4,8 +4,8 @@ import type { BigIntStats, Stats } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_BOOK_BYTES } from '../../src/shared/models'
-import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from '../../src/main/services/import/source'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_BYTES } from '../../src/shared/models'
+import { openCanonicalTextSource, openImportSource, type ImportSourceOptions, type OpenedImportSource } from '../../src/main/services/import/source'
 import { toImportFailure } from '../../src/main/services/import/errors'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -39,6 +39,18 @@ async function read(source: OpenedImportSource, signal = new AbortController().s
 }
 
 describe('导入源真实路径与只读句柄', () => {
+  it('原文件仍限 20 MiB，受限规范副本可读扩张文件但拒绝超过 80 MiB', async () => {
+    await files.writeFile(filePath, Buffer.alloc(MAX_BOOK_BYTES + 1, 0x61))
+    await expect(openImportSource(filePath)).rejects.toMatchObject({ code: 'CONTENT_TOO_LARGE' })
+    const canonical = await openCanonicalTextSource(filePath, scope); sources.push(canonical)
+    expect(canonical.byteLength).toBe(MAX_BOOK_BYTES + 1)
+    let count = 0
+    for await (const bytes of canonical.readChunks(new AbortController().signal)) count += bytes.length
+    expect(count).toBe(MAX_BOOK_BYTES + 1)
+    await files.truncate(filePath, MAX_CANONICAL_TEXT_BYTES + 1)
+    await expect(openCanonicalTextSource(filePath, scope)).rejects.toMatchObject({ code: 'CONTENT_TOO_LARGE' })
+  }, 20000)
+
   it('规范化绝对路径，文件头有界，分块读取与源字节一致且不修改源数据', async () => {
     const bytes = Buffer.from('原始文本。'.repeat(30000))
     await files.writeFile(filePath, bytes)

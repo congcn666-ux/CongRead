@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_CANONICAL_TEXT_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { createTxtLocator } from '../../../shared/locator'
 import { isSearchField, isSearchHash, isSearchIdentifier, isSearchLocator, isSearchText, type SearchField } from '../../../shared/search'
 import type { SearchDocument as LogicalDocument } from '../../formats/contracts'
@@ -26,7 +26,7 @@ export function *chunkTxtDocument(source: LogicalDocument<'txt'>, contentHash: s
   const field = options.field ?? 'body'
   if (!source || !isSearchIdentifier(source.id) || !isSearchIdentifier(source.bookId) ||
     !isSearchHash(contentHash) || !isSearchField(field) || !isSearchLocator(source.locator) || source.locator.format !== 'txt' ||
-    typeof source.text !== 'string' || source.text.length > MAX_BOOK_BYTES || Buffer.byteLength(source.text, 'utf8') > MAX_BOOK_BYTES ||
+    typeof source.text !== 'string' || source.text.length > MAX_CANONICAL_TEXT_UNITS || Buffer.byteLength(source.text, 'utf8') > MAX_CANONICAL_TEXT_BYTES ||
     !isSearchText(source.text) || !Number.isSafeInteger(source.locator.offset + source.text.length)) {
     throw new AppError('INVALID_REQUEST', '搜索分块输入无效。')
   }

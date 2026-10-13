@@ -1,7 +1,7 @@
 import { constants, type Stats } from 'node:fs'
 import { open } from 'node:fs/promises'
 import type { Book } from '../../../shared/models'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { ImportError } from './errors'
 import { inspectImportPath } from './source'
 
@@ -57,7 +57,7 @@ export function parseImportIntent(value: unknown, id: string): Book {
     typeof book.originalPath !== 'string' || book.originalPath.length < 1 || book.originalPath.length > 32767 ||
     (book.sourceEncoding !== 'utf-8' && book.sourceEncoding !== 'gb18030') ||
     typeof book.contentHash !== 'string' || !/^[0-9a-f]{64}$/.test(book.contentHash) ||
-    typeof book.contentLength !== 'number' || !Number.isSafeInteger(book.contentLength) || book.contentLength < 1 || book.contentLength > MAX_BOOK_BYTES ||
+    typeof book.contentLength !== 'number' || !Number.isSafeInteger(book.contentLength) || book.contentLength < 1 || book.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     typeof book.importedAt !== 'string' || !Number.isFinite(Date.parse(book.importedAt)) || new Date(book.importedAt).toISOString() !== book.importedAt ||
     book.lastReadAt !== null || !record(progress) || !exactKeys(progress, ['anchorOffset', 'percentage', 'updatedAt']) ||
     progress.anchorOffset !== 0 || progress.percentage !== 0 || progress.updatedAt !== null) throw new ImportError('INVALID_CONTENT')

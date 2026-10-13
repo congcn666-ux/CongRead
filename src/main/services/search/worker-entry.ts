@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parentPort, workerData } from 'node:worker_threads'
-import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { isSearchField, isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { DatabaseConnection } from '../../db/connection'
 import { AppError } from '../errors'
@@ -41,13 +41,13 @@ function run(input: IndexWorkerInput): void {
   const facts = input?.expectedFacts
   if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
     Object.keys(facts).length !== 2 || typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||
-    !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_BOOK_BYTES)) {
+    !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS)) {
     throw new Error('Invalid expected facts')
   }
   const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
-    !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > (update ? 65_536 : 16) ||
+    !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > 65_536 ||
     (verifying && (update !== undefined || input.documents.length !== 0)) ||
     (update && (update.bookId !== input.bookId || update.contentHash !== input.contentHash))) throw new Error('Invalid worker input')
   const flag = new Int32Array(input.cancellation)
@@ -56,14 +56,14 @@ function run(input: IndexWorkerInput): void {
   let total = 0, bodies = 0
   for (const { field, source } of input.documents) {
     if (!isSearchField(field) || !source || source.bookId !== input.bookId || !isSearchIdentifier(source.id) ||
-      typeof source.text !== 'string' || source.text.length > MAX_BOOK_BYTES || (update && !update.fields.includes(field))) throw new Error('Invalid worker document')
+      typeof source.text !== 'string' || source.text.length > MAX_CANONICAL_TEXT_UNITS || (update && !update.fields.includes(field))) throw new Error('Invalid worker document')
     total += source.text.length
     if (field === 'body') {
       bodies++
       if (createHash('sha256').update(source.text, 'utf8').digest('hex') !== input.contentHash) throw new Error('Content changed')
     }
   }
-  if (bodies !== (verifying || update && !update.fields.includes('body') ? 0 : 1) || total > 2 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
+  if (bodies !== (verifying || update && !update.fields.includes('body') ? 0 : 1) || total > 4 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
   check(); inspect(input)
   const connection = new DatabaseConnection(input.filename, 1000, 'DELETE').open()
   let lastSent = -Infinity

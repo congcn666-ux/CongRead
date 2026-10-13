@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { isBookFormat, type BookFormat } from '../../../shared/domain'
-import { MAX_BOOK_BYTES, parseLibraryData, type LibraryData } from '../../../shared/models'
+import { MAX_CANONICAL_TEXT_UNITS, parseLibraryData, type LibraryData } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { AppError } from '../errors'
 import { normalizeImportPath } from '../import/source'
@@ -24,7 +24,7 @@ export function createIndexFactSnapshot(value: {
 }): IndexFactSnapshot {
   if (!isSearchIdentifier(value.id) || !isBookFormat(value.format) || typeof value.title !== 'string' ||
     value.title.trim().length === 0 || value.title.length > 1000 || !isSearchText(value.title) || !isSearchHash(value.contentHash) ||
-    typeof value.contentLength !== 'number' || !Number.isSafeInteger(value.contentLength) || value.contentLength < 0 || value.contentLength > MAX_BOOK_BYTES ||
+    typeof value.contentLength !== 'number' || !Number.isSafeInteger(value.contentLength) || value.contentLength < 0 || value.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     (value.deletedAt !== null && (typeof value.deletedAt !== 'string' || !Number.isFinite(Date.parse(value.deletedAt)) ||
       new Date(value.deletedAt).toISOString() !== value.deletedAt))) corrupt()
   const facts = { id: value.id, format: value.format, title: value.title, contentHash: value.contentHash,
