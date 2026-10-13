@@ -37,6 +37,7 @@ export class PostImportQueue {
   private acknowledgements: Promise<unknown> = Promise.resolve()
   private resuming: Promise<void> | null = null
   private rescanRequested = false
+  private readonly stop = new AbortController()
   private readonly booksRoot: string
 
   constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'list' | 'listIndexBookIds' | 'importBackend'>,
@@ -45,7 +46,7 @@ export class PostImportQueue {
   }
 
   register(type: PostImportType, processor: PostImportProcessor): void {
-    if ((type !== 'analyze' && type !== 'index') || typeof processor !== 'function' || this.processors.has(type)) {
+    if (this.stop.signal.aborted || (type !== 'analyze' && type !== 'index') || typeof processor !== 'function' || this.processors.has(type)) {
       throw new ImportError('INVALID_REQUEST')
     }
     this.processors.set(type, processor)
@@ -58,11 +59,11 @@ export class PostImportQueue {
   }
 
   resume(): Promise<void> {
-    if (this.processors.size === 0) return Promise.resolve()
+    if (this.stop.signal.aborted || this.processors.size === 0) return Promise.resolve()
     this.rescanRequested = true
     if (this.resuming) return this.resuming
     const scan = Promise.resolve().then(async () => {
-      while (this.rescanRequested) {
+      while (this.rescanRequested && !this.stop.signal.aborted) {
         this.rescanRequested = false
         await this.scanPending()
       }
@@ -80,11 +81,15 @@ export class PostImportQueue {
     if (this.library.importBackend === 'legacy-json') {
       let books: Book[]
       try { books = await this.library.list() } catch { return }
-      for (const book of books) await this.dispatchInternal(book, true).catch(() => undefined)
+      for (const book of books) {
+        if (this.stop.signal.aborted) return
+        await this.dispatchInternal(book, true).catch(() => undefined)
+      }
       return
     }
     let afterId: string | null = null
     for (;;) {
+      if (this.stop.signal.aborted) return
       let ids: readonly string[]
       try {
         ids = await this.library.listIndexBookIds(afterId, MAX_INDEX_BOOK_PAGE)
@@ -97,6 +102,7 @@ export class PostImportQueue {
       } catch { return }
       if (!ids.length) return
       for (const id of ids) {
+        if (this.stop.signal.aborted) return
         // Soft-deleted and individually damaged books do not block later pages.
         try { await this.dispatchInternal(await this.library.get(id), true) } catch { /* Preserve that book's pending work. */ }
       }
@@ -116,26 +122,34 @@ export class PostImportQueue {
   private waitForCapacity(): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false, unsubscribe = () => undefined as void
-      const check = () => {
-        if (settled || !this.canEnqueue()) return
-        settled = true; unsubscribe(); resolve()
+      const finish = () => {
+        if (settled) return
+        settled = true; unsubscribe(); this.stop.signal.removeEventListener('abort', finish); resolve()
       }
+      const check = () => {
+        if (this.canEnqueue()) finish()
+      }
+      this.stop.signal.addEventListener('abort', finish, { once: true })
+      if (this.stop.signal.aborted) finish()
+      if (settled) return
       unsubscribe = this.coordinator.subscribe(check)
       if (settled) unsubscribe()
     })
   }
 
   private async dispatchInternal(book: Book, awaitCapacity: boolean): Promise<readonly string[]> {
-    if (this.processors.size === 0) return Object.freeze([])
+    if (this.stop.signal.aborted || this.processors.size === 0) return Object.freeze([])
     const work = await readPostImportWork(path.dirname(this.booksRoot), book)
     if (!work || !await settledDirectory(path.join(this.booksRoot, book.id))) return Object.freeze([])
     const scheduled: string[] = []
     for (const type of work.pending) {
+      if (this.stop.signal.aborted) break
       const processor = this.processors.get(type), key = `${book.id}:${book.contentHash}:${type}`
       if (!processor) continue
       const previousId = this.claims.get(key), previous = previousId ? this.coordinator.get(previousId) : null
       if (previous && (previous.state === 'queued' || previous.state === 'running' || previous.state === 'cancelling')) continue
       for (;;) {
+        if (this.stop.signal.aborted) break
         const id = randomUUID(), job = Object.freeze({ bookId: book.id, contentHash: book.contentHash })
         this.claims.set(key, id)
         try {
@@ -167,6 +181,11 @@ export class PostImportQueue {
       }
     }
     return Object.freeze(scheduled)
+  }
+
+  /** Stop background scans before storage closes; coordinator owns task cancellation. */
+  dispose(): void {
+    if (!this.stop.signal.aborted) this.stop.abort()
   }
 
   private acknowledge(book: Book, type: PostImportType): Promise<void> {

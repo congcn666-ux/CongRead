@@ -17,6 +17,7 @@ import { writeSearchSpikeResult } from './services/search/fts-spike'
 import { createIndexProcessor } from './services/search/index-processor'
 import { createSearchRuntime } from './services/search/runtime'
 import { createChapterProcessor } from './services/chapters/processor'
+import { ChapterMaintenance } from './services/chapters/maintenance'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -132,6 +133,8 @@ app.whenReady().then(async () => {
   let disposeTasks: () => void
   let closeSearch = (): void => undefined
   let startSearchMaintenance = (): void => undefined
+  let startChapterMaintenance = (): void => undefined
+  let closeChapterMaintenance = (): void => undefined
   let startBackgroundRecovery = (): void => undefined
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
@@ -141,13 +144,24 @@ app.whenReady().then(async () => {
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js')))
     if (storage.backend === 'sqlite') {
-      postImportQueue.register('analyze', createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
-        path.join(__dirname, 'chapter-worker.js')))
+      const processor = createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
+        path.join(__dirname, 'chapter-worker.js'))
+      postImportQueue.register('analyze', processor)
+      const maintenance = new ChapterMaintenance(app.getPath('userData'), library, storage.repositories.chapters,
+        processor, coordinator, postImportQueue)
+      startChapterMaintenance = () => {
+        try { void maintenance.startAll().done.catch(() => undefined) }
+        catch { /* A rebuildable scan must not close the reader window. */ }
+      }
+      closeChapterMaintenance = () => maintenance.dispose()
     }
     // Import recovery above is the strict startup barrier. Rebuildable queue work
     // may wait for capacity and must not delay opening the reader window.
     startBackgroundRecovery = () => {
-      void postImportQueue.resume().catch(() => undefined).then(() => startSearchMaintenance())
+      void postImportQueue.resume().catch(() => undefined).then(() => {
+        startChapterMaintenance()
+        startSearchMaintenance()
+      })
     }
     failureStage = 'ipc_registration'
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
@@ -157,7 +171,7 @@ app.whenReady().then(async () => {
         const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue)
         try {
           const disposeSearchIpc = registerSearchIpc(search.service)
-          closeSearch = () => { search.dispose(); disposeSearchIpc() }
+          closeSearch = () => { closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }
           startSearchMaintenance = search.start
         } catch (error) { search.dispose(); throw error }
       } catch (error) { disposeTasks(); throw error }

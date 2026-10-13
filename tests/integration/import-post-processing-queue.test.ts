@@ -259,6 +259,22 @@ it('SQLite 启动恢复遇到满额任务后等待本次容量恢复，不遗忘
   expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
 })
 
+it('退出时中止满额待办扫描，不在存储关闭后重新排队', async () => {
+  const { service, coordinator, queue } = setup('sqlite'), release = deferred()
+  const book = await service.import(source)
+  for (let index = 0; index < 63; index++) coordinator.enqueue({ id: `occupy-${index}`, type: 'backup', execute: () => release.promise })
+  queue.register('index', async () => undefined)
+  const recovery = queue.resume()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  queue.dispose()
+  await expect(recovery).resolves.toBeUndefined()
+  expect(await queue.dispatch(book)).toEqual([])
+  expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze', 'index'])
+  for (let index = 1; index < 63; index++) coordinator.cancel(`occupy-${index}`)
+  release.resolve(); await coordinator.beginShutdown()
+  expect(coordinator.list().some((task) => task.type === 'index')).toBe(false)
+})
+
 it('单书待办损坏不阻止其他书籍分发，也不阻止正文阅读', async () => {
   const { service, coordinator, queue } = setup('json'), first = await service.import(source)
   await files.writeFile(source, '另一份正文')

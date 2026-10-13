@@ -109,3 +109,45 @@ test('真实应用导入自动确认章节待办，目录事务与重启后阅�
     expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
   } finally { await app.close() }
 })
+
+test('真实应用重启补建无待办清单的旧书目录，不阻断阅读', async ({}, info) => {
+  const userData = info.outputPath('old-book-user-data')
+  const fixture = path.join(root, 'tests', 'fixtures', '长夜样书.txt')
+  const launch = async () => {
+    const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
+      CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: userData, CONGREAD_E2E_IMPORT_PATH: fixture } })
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    return { app, page }
+  }
+  let { app, page } = await launch()
+  try {
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('书籍导入失败')
+    const book = books.value[0]!
+    const manifest = path.join(userData, 'books', book.id, 'processing.pending.json')
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
+    await app.close()
+    await files.unlink(manifest)
+    const filename = path.join(userData, 'congread.sqlite')
+    const writer = new DatabaseConnection(filename).open()
+    try {
+      writer.transaction((db) => {
+        db.prepare('DELETE FROM chapters WHERE book_id=?').run(book.id)
+        db.prepare('DELETE FROM chapter_analyses WHERE book_id=?').run(book.id)
+      })
+    } finally { writer.close() }
+    ;({ app, page } = await launch())
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    await expect.poll(() => {
+      const reader = new DatabaseConnection(filename).open()
+      try { return reader.database.prepare('SELECT chapter_count AS n FROM chapter_analyses WHERE book_id=?').get(book.id)?.n ?? null }
+      finally { reader.close() }
+    }).toBeGreaterThanOrEqual(6)
+    expect(await files.stat(manifest).catch(() => null)).toBeNull()
+    await page.getByRole('button', { name: '打开《长夜样书》' }).click()
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
+  } finally { await app.close() }
+})
