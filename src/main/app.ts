@@ -132,6 +132,7 @@ app.whenReady().then(async () => {
   let disposeTasks: () => void
   let closeSearch = (): void => undefined
   let startSearchMaintenance = (): void => undefined
+  let startBackgroundRecovery = (): void => undefined
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
@@ -143,7 +144,11 @@ app.whenReady().then(async () => {
       postImportQueue.register('analyze', createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
         path.join(__dirname, 'chapter-worker.js')))
     }
-    await postImportQueue.resume()
+    // Import recovery above is the strict startup barrier. Rebuildable queue work
+    // may wait for capacity and must not delay opening the reader window.
+    startBackgroundRecovery = () => {
+      void postImportQueue.resume().catch(() => undefined).then(() => startSearchMaintenance())
+    }
     failureStage = 'ipc_registration'
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
     try {
@@ -174,7 +179,7 @@ app.whenReady().then(async () => {
   })
   createWindow(() => {
     void storage.markStable().catch(() => undefined)
-    startSearchMaintenance()
+    startBackgroundRecovery()
   })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

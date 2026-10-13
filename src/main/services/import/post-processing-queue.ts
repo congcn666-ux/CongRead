@@ -4,13 +4,14 @@ import { lstat, open, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book } from '../../../shared/models'
 import type { LibraryRepositoryContract } from '../repository-contracts'
-import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, type TaskExecutionContext } from '../tasks/coordinator'
+import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, TaskCoordinatorCapacityError, type TaskExecutionContext } from '../tasks/coordinator'
 import type { TaskSnapshot } from '../../../shared/domain'
 import { readImportControl } from './control'
 import { ImportError } from './errors'
 import { parsePostImportWork, POST_IMPORT_FILE, readPostImportWork, type PostImportType } from './post-processing'
 import { inspectImportPath, normalizeImportPath } from './source'
-import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from './workspace'
+import { IMPORT_DIRECTORY_ID, IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from './workspace'
+import { MAX_INDEX_BOOK_PAGE } from '../search/index-facts'
 
 export interface PostImportJob { readonly bookId: string; readonly contentHash: string }
 export type PostImportProcessor = (job: PostImportJob, context: TaskExecutionContext) => Promise<void>
@@ -36,7 +37,7 @@ export class PostImportQueue {
   private acknowledgements: Promise<unknown> = Promise.resolve()
   private readonly booksRoot: string
 
-  constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'list'>,
+  constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'list' | 'listIndexBookIds' | 'importBackend'>,
     private readonly coordinator: TaskCoordinator) {
     this.booksRoot = path.join(normalizeImportPath(userDataPath), 'books')
   }
@@ -58,15 +59,55 @@ export class PostImportQueue {
     if (this.processors.size === 0) return
     // Rebuildable background work must not bypass the legacy UI's storage error path.
     // Import recovery is a separate, strict startup barrier; no pending work is acknowledged here.
-    let books: Book[]
-    try { books = await this.library.list() } catch { return }
-    for (const book of books) {
-      // One bad/rebuildable work manifest must not prevent other books or reading from opening.
-      await this.dispatch(book).catch(() => undefined)
+    if (this.library.importBackend === 'legacy-json') {
+      let books: Book[]
+      try { books = await this.library.list() } catch { return }
+      for (const book of books) await this.dispatchInternal(book, true).catch(() => undefined)
+      return
+    }
+    let afterId: string | null = null
+    for (;;) {
+      let ids: readonly string[]
+      try {
+        ids = await this.library.listIndexBookIds(afterId, MAX_INDEX_BOOK_PAGE)
+        if (!Array.isArray(ids) || ids.length > MAX_INDEX_BOOK_PAGE) return
+        let previous = afterId ?? ''
+        for (const id of ids) {
+          if (typeof id !== 'string' || !IMPORT_DIRECTORY_ID.test(id) || id <= previous) return
+          previous = id
+        }
+      } catch { return }
+      if (!ids.length) return
+      for (const id of ids) {
+        // Soft-deleted and individually damaged books do not block later pages.
+        try { await this.dispatchInternal(await this.library.get(id), true) } catch { /* Preserve that book's pending work. */ }
+      }
+      afterId = ids.at(-1)!
     }
   }
 
   async dispatch(book: Book): Promise<readonly string[]> {
+    return this.dispatchInternal(book, false)
+  }
+
+  private canEnqueue(): boolean {
+    const snapshots = this.coordinator.list()
+    return snapshots.length < MAX_RETAINED_TASK_SNAPSHOTS || snapshots.some((task) => task.finishedAt !== null)
+  }
+
+  private waitForCapacity(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false, unsubscribe = () => undefined as void
+      const check = () => {
+        if (settled || !this.canEnqueue()) return
+        settled = true; unsubscribe(); resolve()
+      }
+      unsubscribe = this.coordinator.subscribe(check)
+      if (settled) unsubscribe()
+    })
+  }
+
+  private async dispatchInternal(book: Book, awaitCapacity: boolean): Promise<readonly string[]> {
     if (this.processors.size === 0) return Object.freeze([])
     const work = await readPostImportWork(path.dirname(this.booksRoot), book)
     if (!work || !await settledDirectory(path.join(this.booksRoot, book.id))) return Object.freeze([])
@@ -76,24 +117,30 @@ export class PostImportQueue {
       if (!processor) continue
       const previousId = this.claims.get(key), previous = previousId ? this.coordinator.get(previousId) : null
       if (previous && (previous.state === 'queued' || previous.state === 'running' || previous.state === 'cancelling')) continue
-      const id = randomUUID(), job = Object.freeze({ bookId: book.id, contentHash: book.contentHash })
-      this.claims.set(key, id)
-      try {
-        this.coordinator.enqueue({ id, type, execute: async (context) => {
-          try {
-            const current = await this.library.get(job.bookId)
-            if (current.contentHash !== job.contentHash || context.signal.aborted) throw new ImportError('CANCELLED')
-            await processor(job, context)
-            if (!context.enterFinalize() && this.coordinator.get(id)?.phase !== 'finalizing') throw new ImportError('CANCELLED')
-            await this.acknowledge(current, type)
-          } finally { if (this.claims.get(key) === id) this.claims.delete(key) }
-        } })
-        this.latestTasks.delete(key); this.latestTasks.set(key, id)
-        while (this.latestTasks.size > MAX_RETAINED_TASK_SNAPSHOTS) this.latestTasks.delete(this.latestTasks.keys().next().value!)
-        scheduled.push(id)
-      } catch {
-        this.claims.delete(key)
-        // Shutdown/capacity rejection leaves durable pending work for resume or explicit retry.
+      for (;;) {
+        const id = randomUUID(), job = Object.freeze({ bookId: book.id, contentHash: book.contentHash })
+        this.claims.set(key, id)
+        try {
+          this.coordinator.enqueue({ id, type, execute: async (context) => {
+            try {
+              const current = await this.library.get(job.bookId)
+              if (current.contentHash !== job.contentHash || context.signal.aborted) throw new ImportError('CANCELLED')
+              await processor(job, context)
+              if (!context.enterFinalize() && this.coordinator.get(id)?.phase !== 'finalizing') throw new ImportError('CANCELLED')
+              await this.acknowledge(current, type)
+            } finally { if (this.claims.get(key) === id) this.claims.delete(key) }
+          } })
+          this.latestTasks.delete(key); this.latestTasks.set(key, id)
+          while (this.latestTasks.size > MAX_RETAINED_TASK_SNAPSHOTS) this.latestTasks.delete(this.latestTasks.keys().next().value!)
+          scheduled.push(id)
+          break
+        } catch (error) {
+          if (this.claims.get(key) === id) this.claims.delete(key)
+          // Direct dispatch never waits. Startup recovery waits only for actual capacity,
+          // and shutdown leaves the durable manifest untouched.
+          if (!awaitCapacity || !(error instanceof TaskCoordinatorCapacityError)) break
+          await this.waitForCapacity()
+        }
       }
     }
     return Object.freeze(scheduled)

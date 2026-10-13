@@ -49,7 +49,8 @@ describe.each(['json', 'sqlite'] as const)('%s 后处理分发与独立确认', 
     const filename = path.join(userData, 'books', book.id, POST_IMPORT_FILE)
     const pending = await files.readFile(filename), processor = vi.fn(async () => undefined)
     queue.register('index', processor)
-    vi.spyOn(library, 'list').mockRejectedValueOnce(new Error('unavailable library'))
+    if (kind === 'sqlite') vi.spyOn(library, 'listIndexBookIds').mockRejectedValueOnce(new Error('unavailable library'))
+    else vi.spyOn(library, 'list').mockRejectedValueOnce(new Error('unavailable library'))
     await expect(queue.resume()).resolves.toBeUndefined()
     expect(processor).not.toHaveBeenCalled(); expect(coordinator.list()).toEqual([])
     expect(await files.readFile(filename)).toEqual(pending)
@@ -214,6 +215,46 @@ it('满额协调器拒绝时不丢待办，容量释放后可显式重试', asyn
   for (const id of ids.slice(1)) expect(coordinator.cancel(id)).toBe(true)
   const [retry] = await queue.dispatch(book)
   expect(retry).toBeDefined(); release.resolve(); await terminal(coordinator, retry, 'succeeded')
+  expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
+})
+
+it('SQLite 启动待办按书籍 ID 有界分页，跨页处理且不读取整张书架', async () => {
+  const { service, coordinator, queue, library } = setup('sqlite')
+  const first = await service.import(source)
+  await files.writeFile(source, '另一本书的独立内容')
+  const second = await service.import(source)
+  const realPage = library.listIndexBookIds.bind(library)
+  const pages = vi.spyOn(library, 'listIndexBookIds').mockImplementation(async (afterId, limit) => {
+    expect(limit).toBe(128)
+    return (await realPage(afterId, limit)).slice(0, 1)
+  })
+  vi.spyOn(library, 'list').mockRejectedValue(new Error('不得全量读取书架'))
+  const processed: string[] = []
+  queue.register('index', async (job) => { processed.push(job.bookId) })
+  await queue.resume()
+  await vi.waitFor(() => expect(coordinator.list().filter((task) => task.state === 'succeeded')).toHaveLength(2))
+  expect(pages).toHaveBeenCalledTimes(3)
+  expect(pages.mock.calls.map(([afterId]) => afterId)).toEqual([null, ...[first.id, second.id].sort()])
+  expect(processed.sort()).toEqual([first.id, second.id].sort())
+  for (const book of [first, second]) expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
+})
+
+it('SQLite 启动恢复遇到满额任务后等待本次容量恢复，不遗忘持久待办', async () => {
+  const { service, coordinator, queue } = setup('sqlite'), release = deferred()
+  const book = await service.import(source)
+  for (let index = 0; index < 63; index++) coordinator.enqueue({ id: `occupy-${index}`, type: 'backup', execute: () => release.promise })
+  const processor = vi.fn(async () => undefined)
+  queue.register('index', processor)
+  let finished = false
+  const recovery = queue.resume().then(() => { finished = true })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(finished).toBe(false)
+  expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze', 'index'])
+  for (let index = 1; index < 63; index++) expect(coordinator.cancel(`occupy-${index}`)).toBe(true)
+  await recovery
+  release.resolve()
+  await vi.waitFor(() => expect(coordinator.list().find((task) => task.type === 'index')?.state).toBe('succeeded'))
+  expect(processor).toHaveBeenCalledOnce()
   expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
 })
 
