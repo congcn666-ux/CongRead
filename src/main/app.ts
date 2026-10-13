@@ -16,6 +16,7 @@ import { PostImportQueue } from './services/import/post-processing-queue'
 import { writeSearchSpikeResult } from './services/search/fts-spike'
 import { createIndexProcessor } from './services/search/index-processor'
 import { createSearchRuntime } from './services/search/runtime'
+import { createChapterProcessor } from './services/chapters/processor'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -138,6 +139,10 @@ app.whenReady().then(async () => {
     await recoverImports(app.getPath('userData'), library)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js')))
+    if (storage.backend === 'sqlite') {
+      postImportQueue.register('analyze', createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
+        path.join(__dirname, 'chapter-worker.js')))
+    }
     await postImportQueue.resume()
     failureStage = 'ipc_registration'
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)

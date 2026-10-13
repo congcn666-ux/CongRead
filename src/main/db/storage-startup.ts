@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, open, realpath, unlink, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import type { RepositoryContext } from '../services/repository-contracts'
 import { DatabaseConnection } from './connection'
 import {
   retryLegacyMigration,
   type LegacyRecoveryOptions,
 } from './legacy-migration-recovery'
 import type { LegacyMigrationOptions } from './legacy-migration'
-import { createSqliteRepositoryContext } from './repositories'
+import { createSqliteRepositoryContext, type SqliteRepositoryContext } from './repositories'
 import { legacyMigrationSchemaVersion } from './schema-history'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
@@ -43,13 +42,15 @@ export interface PrepareApplicationStorageOptions {
   readonly logger?: StorageLogger
 }
 
-export interface PreparedApplicationStorage {
-  readonly backend: 'sqlite' | 'legacy'
-  readonly repositories?: RepositoryContext
+interface PreparedApplicationStorageBase {
   readonly runId: string | null
   markStable(): Promise<'created' | 'ready' | 'not_applicable'>
   close(): void
 }
+export type PreparedApplicationStorage = PreparedApplicationStorageBase & (
+  { readonly backend: 'sqlite'; readonly repositories: SqliteRepositoryContext } |
+  { readonly backend: 'legacy'; readonly repositories?: never }
+)
 
 interface StableFile {
   readonly path: string

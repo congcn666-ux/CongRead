@@ -44,7 +44,7 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     })
     const bookId = book.id
     const manifest = path.join(userData, 'books', bookId, 'processing.pending.json')
-    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
     const filename = path.join(userData, 'search-cache', `${bookId}.sqlite`)
     const identity = await files.stat(filename)
     const database = new DatabaseConnection(filename, 1000, 'DELETE').open()
@@ -140,7 +140,7 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     }), bookId)
     expect(restored).toMatchObject({ ok: true, value: { state: 'ready', total: ipc.page.value.total } })
     expect((await files.stat(filename)).ino).toBe(identity.ino)
-    expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+    expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
   } finally { await app.close() }
 })
 
@@ -190,7 +190,7 @@ for (const state of ['missing', 'garbage', 'postings', 'stale-title'] as const) 
         return books.value[0]!
       })
       const manifest = path.join(userData, 'books', book.id, 'processing.pending.json')
-      await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+      await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
       await app.close()
       const filename = path.join(userData, 'search-cache', `${book.id}.sqlite`), factFile = path.join(userData, 'congread.sqlite')
       const canonical = path.join(userData, 'books', book.id, 'content.txt'), beforeContent = await files.readFile(canonical)
@@ -224,7 +224,7 @@ for (const state of ['missing', 'garbage', 'postings', 'stale-title'] as const) 
       expect((await files.readdir(cache)).filter((name) => name.endsWith('.tmp'))).toEqual([])
       expect(await files.readFile(factFile)).toEqual(facts)
       expect(await files.readFile(canonical)).toEqual(beforeContent)
-      expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+      expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
       await page.getByRole('button', { name: `打开《${title}》` }).click()
       await expect(page.getByTestId('reader-scroll')).toBeVisible()
     } finally { await app.close() }
@@ -243,7 +243,7 @@ test('真实重启遇到未知 sidecar 保留失败而不退出，书籍仍可�
       return books.value[0]!.id
     })
     const manifest = path.join(userData, 'books', bookId, 'processing.pending.json')
-    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual(['analyze'])
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
     await app.close()
     const filename = path.join(userData, 'search-cache', `${bookId}.sqlite`), before = await files.readFile(filename)
     await files.writeFile(filename + '-wal', '未知日志不可删除')
@@ -277,7 +277,7 @@ test('真实重启逐书隔离：一书未知日志失败，另一书仍自动�
     })
     const bad = books.find((book) => book.title === '长夜样书')!, repair = books.find((book) => book.title === '第二本书')!
     for (const book of books) await expect.poll(async () => JSON.parse(await files.readFile(
-      path.join(userData, 'books', book.id, 'processing.pending.json'), 'utf8')).pending).toEqual(['analyze'])
+      path.join(userData, 'books', book.id, 'processing.pending.json'), 'utf8')).pending).toEqual([])
     await app.close()
     const cache = path.join(userData, 'search-cache'), badFile = path.join(cache, `${bad.id}.sqlite`), repairFile = path.join(cache, `${repair.id}.sqlite`)
     const badBytes = await files.readFile(badFile)

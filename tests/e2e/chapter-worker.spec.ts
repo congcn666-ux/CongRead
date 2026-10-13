@@ -4,6 +4,7 @@ import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { parseChapterWorkerMessage, type ChapterWorkerInput } from '../../src/main/services/chapters/worker-protocol'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
+import { DatabaseConnection } from '../../src/main/db/connection'
 
 const root = path.resolve(__dirname, '../..'), packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
@@ -31,7 +32,7 @@ async function run(app: ElectronApplication, input: Omit<ChapterWorkerInput, 'ca
 }
 
 for (const cancel of [false, true]) {
-  test(`真实 Electron/ASAR 章节入口${cancel ? '计算期取消并退出' : '只读返回目录'}，不冒充生产目录集成`, async ({}, info) => {
+  test(`真实 Electron/ASAR 章节入口${cancel ? '计算期取消并退出' : '只读返回目录'}，独立验证线程`, async ({}, info) => {
     const userData = info.outputPath('application-data'), workerData = info.outputPath('isolated-worker-data')
     const text = cancel ? 'body\n'.repeat(1_000_000) : '第一卷 起点\n\n第一章 初见\n正文😀\n\n第二章 后续\n尾声'
     const directory = path.join(workerData, 'books', bookId), filename = path.join(directory, 'content.txt')
@@ -65,3 +66,46 @@ for (const cancel of [false, true]) {
     } finally { await app.close() }
   })
 }
+
+test('真实应用导入自动确认章节待办，目录事务与重启后阅读均保持一致', async ({}, info) => {
+  const userData = info.outputPath('integrated-user-data')
+  const fixture = path.join(root, 'tests', 'fixtures', '长夜样书.txt')
+  const launch = async () => {
+    const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
+      CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: userData, CONGREAD_E2E_IMPORT_PATH: fixture } })
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    return { app, page }
+  }
+  let { app, page } = await launch()
+  try {
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    expect(books.ok).toBe(true)
+    if (!books.ok) throw new Error('书籍导入失败')
+    const book = books.value[0]!
+    const manifest = path.join(userData, 'books', book.id, 'processing.pending.json')
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
+    const readChapters = () => {
+      const connection = new DatabaseConnection(path.join(userData, 'congread.sqlite')).open()
+      try {
+        const analysis = connection.database.prepare('SELECT content_hash AS hash, content_length AS length, rule_version AS rule, generation, chapter_count AS count FROM chapter_analyses WHERE book_id=?').get(book.id)
+        const chapters = connection.database.prepare('SELECT title, sort_order AS position, start_locator_json AS start FROM chapters WHERE book_id=? ORDER BY sort_order').all(book.id)
+        return { analysis, chapters }
+      } finally { connection.close() }
+    }
+    const before = readChapters()
+    expect(before.analysis).toMatchObject({ hash: book.contentHash, length: book.contentLength,
+      rule: 1, count: before.chapters.length })
+    expect(before.chapters.length).toBeGreaterThanOrEqual(6)
+    expect(before.chapters[0]).toMatchObject({ title: '第一章 早晨', position: 0 })
+    await page.getByRole('button', { name: '打开《长夜样书》' }).click()
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
+    await app.close()
+    ;({ app, page } = await launch())
+    await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
+    expect(readChapters()).toEqual(before)
+    expect(JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
+  } finally { await app.close() }
+})
