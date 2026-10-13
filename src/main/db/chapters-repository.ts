@@ -103,6 +103,24 @@ function storedChapter(row: unknown, book: ChapterBookSnapshot): StoredTxtChapte
 export class SqliteChaptersRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
 
+  /** Consistent synchronous read across bounded pages; never hold a transaction over await. */
+  withReadSnapshot<T>(read: () => T): T {
+    if (typeof read !== 'function' || read.constructor.name === 'AsyncFunction') invalid()
+    return this.connection.run((db) => {
+      if (db.isTransaction) invalid()
+      db.exec('BEGIN')
+      try {
+        const result = read()
+        if (result && typeof (result as { then?: unknown }).then === 'function') invalid()
+        db.exec('COMMIT')
+        return result
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch { /* Preserve the original failure. */ }
+        throw error
+      }
+    })
+  }
+
   getSnapshot(bookId: string): ChapterBookSnapshot {
     if (!identifier(bookId)) invalid()
     return this.connection.run((db) => snapshot(db, bookId))

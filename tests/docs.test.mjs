@@ -39,7 +39,8 @@ for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', '
   'F01-05B', 'SqliteChaptersRepository', '128', '预期分析代次', 'upsert', 'F01-05C—08',
   'F01-05C1', 'ChapterAnalysisOptions', '64 Ki', 'F01-05C2—3',
   'F01-05C2', 'chapter-worker.js', 'runChapterWorker', '共享原子', '实际 exit', 'F01-05C3',
-  'createChapterProcessor', 'BEGIN IMMEDIATE', 'finalizing', 'F01-05D', 'ChapterMaintenance']) {
+  'createChapterProcessor', 'BEGIN IMMEDIATE', 'finalizing', 'F01-05D', 'ChapterMaintenance',
+  'F01-05D2A', 'captureChapterSearchSources']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 

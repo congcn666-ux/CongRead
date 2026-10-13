@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto'
+import { MAX_BOOK_BYTES } from '../../../shared/models'
+import { isSearchIdentifier } from '../../../shared/search'
+import { createTxtChapterId, MAX_CHAPTER_PAGE_SIZE, type SqliteChaptersRepository } from '../../db/chapters-repository'
+import { AppError } from '../errors'
+import { chapterInteger, isChapterGeneration, isChapterHash, isChapterLocator, isChapterTitle } from '../chapters/outline-validation'
+import { MAX_TXT_CHAPTERS } from '../chapters/outline'
+import { TXT_CHAPTER_RULE_VERSION } from '../chapters/scoring'
+import type { IndexWorkerInput } from './worker-protocol'
+
+type ChapterRepository = Pick<SqliteChaptersRepository, 'getSnapshot' | 'getPage'> &
+  Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot'>>
+type ChapterDocument = IndexWorkerInput['documents'][number]
+export interface ChapterSearchSources {
+  readonly bookId: string
+  readonly contentHash: string
+  readonly contentLength: number
+  readonly state: 'pending' | 'ready'
+  /** Null is never the same as a committed zero-chapter analysis generation. */
+  readonly generation: string | null
+  /** Includes the actual visible source IDs, titles and offsets, not just row count. */
+  readonly revision: string
+  readonly documents: readonly ChapterDocument[]
+}
+function changed(): never { throw new AppError('CANCELLED', '章节搜索来源已变化，请重试。') }
+function invalid(): never { throw new AppError('STORAGE_FAILED', '章节搜索来源无效。') }
+function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
+
+/** Main-only bounded capture. Never reads body bytes, never manufactures an empty completed outline. */
+export function captureChapterSearchSources(repository: ChapterRepository, bookId: string): ChapterSearchSources {
+  if (repository.withReadSnapshot) return repository.withReadSnapshot(() => capture(repository, bookId))
+  return capture(repository, bookId)
+}
+function capture(repository: ChapterRepository, bookId: string): ChapterSearchSources {
+  if (!isSearchIdentifier(bookId)) invalid()
+  const before = repository.getSnapshot(bookId)
+  if (!before || before.bookId !== bookId || !isChapterHash(before.contentHash) ||
+    !chapterInteger(before.contentLength, MAX_BOOK_BYTES * 2)) invalid()
+  const ready = before.format === 'txt' && before.deletedAt === null && before.state === 'ready'
+  const analysis = ready ? before.analysis : null
+  if (ready && (!analysis || analysis.contentHash !== before.contentHash || analysis.contentLength !== before.contentLength ||
+    analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION || !isChapterGeneration(analysis.generation) ||
+    !chapterInteger(analysis.chapterCount, MAX_TXT_CHAPTERS))) invalid()
+  const documents: ChapterDocument[] = []
+  if (analysis) {
+    let afterOrder: number | null = null, previousOrder = -1
+    do {
+      const page = repository.getPage(bookId, { afterOrder, limit: MAX_CHAPTER_PAGE_SIZE, includeHidden: false,
+        expectedGeneration: analysis.generation })
+      if (!page || page.generation !== analysis.generation || !Array.isArray(page.items) || page.items.length > MAX_CHAPTER_PAGE_SIZE ||
+        !(page.nextOrder === null || chapterInteger(page.nextOrder, MAX_TXT_CHAPTERS - 1)) ||
+        (page.items.length === 0 && page.nextOrder !== null)) invalid()
+      for (const item of page.items) {
+        if (item.bookId !== bookId || item.hidden !== false || !chapterInteger(item.order, MAX_TXT_CHAPTERS - 1) ||
+          item.order <= previousOrder || !isChapterTitle(item.title) ||
+          !isChapterLocator(item.start, before.contentLength) || !isChapterLocator(item.end, before.contentLength) ||
+          item.start.offset >= item.end.offset || item.id !== createTxtChapterId(bookId, before.contentHash, item.start.offset)) invalid()
+        documents.push(Object.freeze({ field: 'chapter', source: Object.freeze({ id: item.id, bookId, text: item.title,
+          locator: Object.freeze({ ...item.start }) }) }))
+        previousOrder = item.order
+        if (documents.length > MAX_TXT_CHAPTERS || documents.length > analysis.chapterCount) invalid()
+      }
+      if (page.nextOrder !== null && page.nextOrder !== previousOrder) invalid()
+      afterOrder = page.nextOrder
+    } while (afterOrder !== null)
+  }
+  const after = repository.getSnapshot(bookId)
+  if (!after || after.bookId !== before.bookId || after.contentHash !== before.contentHash ||
+    after.contentLength !== before.contentLength || after.format !== before.format ||
+    after.deletedAt !== before.deletedAt || after.state !== before.state ||
+    (after.analysis?.generation ?? null) !== (before.analysis?.generation ?? null)) changed()
+  const generation = analysis?.generation ?? null
+  const revision = digest([bookId, before.contentHash, before.contentLength, generation,
+    analysis?.ruleVersion ?? null, documents.map(({ source }) => [source.id, source.text, source.locator.offset])])
+  return Object.freeze({ bookId, contentHash: before.contentHash, contentLength: before.contentLength,
+    state: analysis ? 'ready' : 'pending', generation, revision, documents: Object.freeze(documents) })
+}
