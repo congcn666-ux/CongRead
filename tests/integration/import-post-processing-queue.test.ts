@@ -204,7 +204,7 @@ it('确认暂存文件被篡改时拒绝发布，原始待办与正文保持不�
   expect((await service.read(book.id)).text).toContain('正文')
 })
 
-it('满额协调器拒绝时不丢待办，容量释放后可显式重试', async () => {
+it('新导入碰到满额协调器时不丢待办，容量释放后本次运行自动续排', async () => {
   const { service, coordinator, queue } = setup('json'), release = deferred()
   const ids = Array.from({ length: 63 }, (_, index) => `occupy-${index}`)
   for (const id of ids) coordinator.enqueue({ id, type: 'backup', execute: () => release.promise })
@@ -213,8 +213,9 @@ it('满额协调器拒绝时不丢待办，容量释放后可显式重试', asyn
   expect(await queue.dispatch(book)).toEqual([])
   expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze', 'index'])
   for (const id of ids.slice(1)) expect(coordinator.cancel(id)).toBe(true)
-  const [retry] = await queue.dispatch(book)
-  expect(retry).toBeDefined(); release.resolve(); await terminal(coordinator, retry, 'succeeded')
+  await vi.waitFor(() => expect(coordinator.list().find((task) => task.type === 'index')?.id).toBeDefined())
+  const retry = coordinator.list().find((task) => task.type === 'index')!.id
+  release.resolve(); await terminal(coordinator, retry, 'succeeded')
   expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
 })
 

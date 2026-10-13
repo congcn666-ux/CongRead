@@ -35,6 +35,8 @@ export class PostImportQueue {
   private readonly claims = new Map<string, string>()
   private readonly latestTasks = new Map<string, string>()
   private acknowledgements: Promise<unknown> = Promise.resolve()
+  private resuming: Promise<void> | null = null
+  private rescanRequested = false
   private readonly booksRoot: string
 
   constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'list' | 'listIndexBookIds' | 'importBackend'>,
@@ -55,8 +57,24 @@ export class PostImportQueue {
     return id ? this.coordinator.get(id) : null
   }
 
-  async resume(): Promise<void> {
-    if (this.processors.size === 0) return
+  resume(): Promise<void> {
+    if (this.processors.size === 0) return Promise.resolve()
+    this.rescanRequested = true
+    if (this.resuming) return this.resuming
+    const scan = Promise.resolve().then(async () => {
+      while (this.rescanRequested) {
+        this.rescanRequested = false
+        await this.scanPending()
+      }
+    })
+    this.resuming = scan.finally(() => {
+      this.resuming = null
+      if (this.rescanRequested) void this.resume().catch(() => undefined)
+    })
+    return this.resuming
+  }
+
+  private async scanPending(): Promise<void> {
     // Rebuildable background work must not bypass the legacy UI's storage error path.
     // Import recovery is a separate, strict startup barrier; no pending work is acknowledged here.
     if (this.library.importBackend === 'legacy-json') {
@@ -138,7 +156,12 @@ export class PostImportQueue {
           if (this.claims.get(key) === id) this.claims.delete(key)
           // Direct dispatch never waits. Startup recovery waits only for actual capacity,
           // and shutdown leaves the durable manifest untouched.
-          if (!awaitCapacity || !(error instanceof TaskCoordinatorCapacityError)) break
+          if (!(error instanceof TaskCoordinatorCapacityError)) break
+          if (!awaitCapacity) {
+            // An import that arrives after startup's scan must not wait until the next launch.
+            void this.resume().catch(() => undefined)
+            break
+          }
           await this.waitForCapacity()
         }
       }
