@@ -146,6 +146,12 @@ for (const document of enhancedDocuments) {
 }
 
 const progressContent = readFileSync(v1TaskProgressPath, 'utf8')
+const chapterTaskContent = readFileSync(path.join(v1TasksDirectory, 'f01-chapters.md'), 'utf8')
+for (const task of ['F01-05D1', 'F01-05D2', 'F01-05D3', 'F01-05D4']) {
+  if (!chapterTaskContent.includes(`- [ ] \`${task}\``) && !chapterTaskContent.includes(`- [x] \`${task}\``)) {
+    throw new Error(`章节应用集成缺少子任务：${task}`)
+  }
+}
 for (const moduleFile of v1TaskModules) {
   const modulePath = path.join(v1TasksDirectory, moduleFile)
   if (!existsSync(modulePath)) throw new Error(`缺少 V1 任务模块：${moduleFile}`)
