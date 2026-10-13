@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import type { DatabaseConnection } from '../../db/connection'
 import { StorageError } from '../../db/connection'
 import { MAX_CANONICAL_TEXT_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
+import { isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
+import { MAX_TXT_CHAPTERS } from '../chapters/outline'
 import { isSearchDocument, SEARCH_CHUNK_LENGTH, SEARCH_CHUNK_OVERLAP, type SearchDocument } from './contracts'
 import { MAX_SEARCH_CHUNKS_PER_BOOK, MAX_SEARCH_TEXT_UNITS_PER_BOOK, SearchRepository } from './repository'
 
@@ -9,8 +11,21 @@ function corrupt(): never { throw new StorageError('CORRUPT') }
 
 /** Only for an owned writable copy. FTS integrity-check is an INSERT command; never run on a published file. */
 export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 'run' | 'transaction'>,
-  book: { readonly id: string; readonly contentHash: string; readonly title?: string; readonly contentLength?: number }, check: () => void = () => undefined,
+  book: { readonly id: string; readonly contentHash: string; readonly title?: string; readonly contentLength?: number;
+    readonly chapterRevision?: string; readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[] },
+  check: () => void = () => undefined,
   progress: (phase: number) => void = () => undefined): void {
+  const expectedChapters = new Map<string, { readonly title: string; readonly offset: number }>()
+  if (book.chapterRevision !== undefined) {
+    if (!isSearchHash(book.chapterRevision) || !Array.isArray(book.chapters) || book.chapters.length > MAX_TXT_CHAPTERS ||
+      !Number.isSafeInteger(book.contentLength) || book.contentLength! < 0) corrupt()
+    for (const chapter of book.chapters) {
+      if (!chapter || !isSearchIdentifier(chapter.id) || typeof chapter.title !== 'string' || !chapter.title.trim() ||
+        chapter.title.length > 64 || !isSearchText(chapter.title) || !Number.isSafeInteger(chapter.offset) ||
+        chapter.offset < 0 || chapter.offset > book.contentLength! || expectedChapters.has(chapter.id)) corrupt()
+      expectedChapters.set(chapter.id, { title: chapter.title, offset: chapter.offset })
+    }
+  }
   check(); progress(0)
   const repository = new SearchRepository(connection, { readOnly: true })
   connection.run((database) => {
@@ -20,9 +35,10 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
     try {
       const pages = database.prepare('PRAGMA integrity_check(1)').get()
       if (pages?.integrity_check !== 'ok' || database.prepare('PRAGMA foreign_key_check').get()) corrupt()
-      const books = database.prepare('SELECT book_id,content_hash,index_version,chunk_count FROM search_books LIMIT 2').all()
+      const books = database.prepare('SELECT * FROM search_books LIMIT 2').all()
       if (books.length !== 1 || books[0]!.book_id !== book.id || books[0]!.content_hash !== book.contentHash ||
         books[0]!.index_version !== 1 || repository.getStatus(book).state !== 'ready' ||
+        (book.chapterRevision !== undefined && books[0]!.chapter_revision !== book.chapterRevision) ||
         database.prepare('SELECT id FROM search_meta LIMIT 2').all().length !== 1) corrupt()
       const fts = database.prepare("SELECT sql FROM sqlite_schema WHERE name='search_fts'").get()?.sql
       if (typeof fts !== 'string' || fts.toLowerCase().replace(/\s/g, '') !==
@@ -33,7 +49,7 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       check(); progress(1)
       let count = 0, units = 0, key: string | undefined, previous: SearchDocument | undefined
       let bodySource: string | undefined, bodyLength = 0, bodyBytes = 0, maximumLocator = 0
-      let title: string | undefined
+      let title: string | undefined, chapterCount = 0
       const digest = createHash('sha256')
       for (const row of database.prepare('SELECT * FROM search_chunks ORDER BY field,source_id,chunk_index,id').iterate()) {
         check()
@@ -67,9 +83,16 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
           if (title !== undefined || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength || chunk.locator.offset !== 0) corrupt()
           title = chunk.text
         }
+        if (book.chapterRevision !== undefined && chunk.field === 'chapter') {
+          const expected = expectedChapters.get(chunk.sourceId)
+          if (!expected || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength ||
+            chunk.text !== expected.title || chunk.locator.offset !== expected.offset) corrupt()
+          expectedChapters.delete(chunk.sourceId); chapterCount++
+        }
         previous = chunk
       }
       if ((previous && previous.text.length !== previous.ownedLength) || count !== books[0]!.chunk_count ||
+        (book.chapterRevision !== undefined && (expectedChapters.size !== 0 || chapterCount !== book.chapters!.length)) ||
         maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
         (book.title !== undefined && title !== book.title) || (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
       check(); progress(2)

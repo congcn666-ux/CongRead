@@ -79,6 +79,14 @@ describe('SEARCH-CORE-06A 私有副本深度检查', () => {
           .toMatchObject({ state: 'stale', staleReason: 'facts-changed' })
         expect(connection.database.prepare("SELECT count(*) AS n FROM search_chunks WHERE field='chapter'").get()?.n).toBe(17)
         assertSearchCacheIntegrity(connection, { ...book, title: '目录样书', contentLength: text.length })
+        const chapters = documents.slice(2).map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset }))
+        const expected = { ...book, title: '目录样书', contentLength: text.length, chapterRevision, chapters }
+        assertSearchCacheIntegrity(connection, expected)
+        expect(() => assertSearchCacheIntegrity(connection, { ...expected, chapters: chapters.slice(1) })).toThrow()
+        expect(() => assertSearchCacheIntegrity(connection, { ...expected,
+          chapters: [...chapters, { id: 'missing-chapter', title: '缺失章', offset: 0 }] })).toThrow()
+        connection.database.exec("UPDATE search_chunks SET body='篡改章节' WHERE field='chapter' AND source_id='chapter-0'; INSERT INTO search_fts(search_fts) VALUES('rebuild')")
+        expect(() => assertSearchCacheIntegrity(connection, expected)).toThrow()
       } finally { connection.close() }
     } finally { await working.cleanup() }
   })

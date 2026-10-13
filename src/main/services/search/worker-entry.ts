@@ -11,6 +11,7 @@ import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
 import { SearchRepository } from './repository'
 import { parseSearchFieldUpdate } from './contracts'
+import { MAX_TXT_CHAPTERS } from '../chapters/outline'
 import { assertSearchCacheIntegrity } from './integrity'
 import { chunkTxtDocument } from './txt-chunks'
 import type { IndexWorkerInput, IndexWorkerMessage } from './worker-protocol'
@@ -39,9 +40,18 @@ function run(input: IndexWorkerInput): void {
   if (input?.mode !== undefined && input.mode !== 'build' && input.mode !== 'integrity') throw new Error('Invalid worker mode')
   const verifying = input?.mode === 'integrity'
   const facts = input?.expectedFacts
+  const expectedKeys = facts === undefined ? [] : Object.keys(facts)
   if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
-    Object.keys(facts).length !== 2 || typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||
-    !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS)) {
+    !(expectedKeys.length === 2 && expectedKeys.includes('title') && expectedKeys.includes('contentLength') ||
+      expectedKeys.length === 4 && ['title', 'contentLength', 'chapterRevision', 'chapters'].every((key) => expectedKeys.includes(key))) ||
+    typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||
+    !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS ||
+    (facts.chapterRevision !== undefined && (!isSearchHash(facts.chapterRevision) || !Array.isArray(facts.chapters) ||
+      facts.chapters.length > MAX_TXT_CHAPTERS || new Set(facts.chapters.map((chapter) => chapter?.id)).size !== facts.chapters.length ||
+      facts.chapters.some((chapter) => !chapter || !isSearchIdentifier(chapter.id) || typeof chapter.title !== 'string' ||
+        !chapter.title.trim() || chapter.title.length > 64 || !isSearchText(chapter.title) ||
+        !Number.isSafeInteger(chapter.offset) || chapter.offset < 0 || chapter.offset > facts.contentLength ||
+        Object.keys(chapter).length !== 3))))) {
     throw new Error('Invalid expected facts')
   }
   const update = input?.update === undefined ? undefined : parseSearchFieldUpdate(input.update)

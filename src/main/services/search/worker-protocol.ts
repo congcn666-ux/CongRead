@@ -16,7 +16,9 @@ export interface IndexWorkerInput {
   readonly cancellation: SharedArrayBuffer
   readonly update?: SearchFieldUpdate
   readonly mode?: 'build' | 'integrity'
-  readonly expectedFacts?: { readonly title: string; readonly contentLength: number }
+  readonly expectedFacts?: { readonly title: string; readonly contentLength: number;
+    readonly chapterRevision?: string
+    readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[] }
 }
 export type IndexWorkerMessage =
   | { readonly type: 'progress'; readonly completedUnits: number; readonly totalUnits: number }
