@@ -6,11 +6,12 @@ import { SearchCacheFiles } from './cache-files'
 import { readCanonical } from './index-processor'
 import { runIndexWorker } from './worker-client'
 import type { IndexWorkerInput } from './worker-protocol'
+import type { ChapterSearchSources } from './chapter-sources'
 
-/** Rebuild current TXT body/title only. Feature modules extend sources and revision together as they are added. */
+/** Rebuild current TXT facts in a private cache, with optional committed chapter sources. */
 export function createRebuildIndexProcessor(userData: string,
   library: Pick<LibraryRepositoryContract, 'getForImportRecovery' | 'getIndexFactSnapshot'>, workerFile: string,
-  options: { readonly runWorker?: typeof runIndexWorker } = {}): PostImportProcessor {
+  options: { readonly runWorker?: typeof runIndexWorker; readonly chapters?: (bookId: string) => ChapterSearchSources } = {}): PostImportProcessor {
   const runWorker = options.runWorker ?? runIndexWorker
   return async (job, context) => {
     const cancelled = (): never => { throw new AppError('CANCELLED', '索引重建已取消或书籍事实已变化。') }
@@ -19,8 +20,13 @@ export function createRebuildIndexProcessor(userData: string,
     const facts = library.getIndexFactSnapshot(job.bookId)
     if (facts.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引重建。')
     if (facts.contentHash !== job.contentHash) cancelled()
+    const chapters = options.chapters?.(facts.id)
+    if (chapters && (chapters.bookId !== facts.id || chapters.contentHash !== facts.contentHash ||
+      chapters.contentLength !== facts.contentLength)) cancelled()
+    const chapterCurrent = () => { if (chapters && options.chapters?.(facts.id).revision !== chapters.revision) cancelled() }
     const current = () => {
       if (context.signal.aborted || library.getIndexFactSnapshot(facts.id).revision !== facts.revision) cancelled()
+      chapterCurrent()
     }
     const progress = (completedUnits: number) => {
       if (!context.reportProgress({ completedUnits, totalUnits: 6 })) cancelled()
@@ -40,15 +46,26 @@ export function createRebuildIndexProcessor(userData: string,
       const documents: IndexWorkerInput['documents'] = [
         { field: 'body', source: { id: `${facts.id}:body`, bookId: facts.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
         { field: 'title', source: { id: `${facts.id}:title`, bookId: facts.id, text: facts.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
+        ...(chapters?.documents ?? []),
       ]
-      await runWorker(workerFile, { ...capability, documents }, context.signal, () => progress(1))
+      await runWorker(workerFile, { ...capability, ...(chapters ? { chapterRevision: chapters.revision } : {}), documents }, context.signal, () => progress(1))
       current(); progress(2)
       await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [],
-        expectedFacts: { title: facts.title, contentLength: facts.contentLength } }, context.signal, (phase) => progress(2 + phase))
+        expectedFacts: { title: facts.title, contentLength: facts.contentLength,
+          ...(chapters ? { chapterRevision: chapters.revision, chapters: chapters.documents.map(({ source }) => ({
+            id: source.id, title: source.text, offset: source.locator.offset })) } : {}) } },
+      context.signal, (phase) => progress(2 + phase))
       current()
-      await workspace.publishRepair(() => { current(); return context.enterCommit() }, previous, context.signal)
+      await workspace.publishRepair(() => {
+        current()
+        if (!context.enterCommit()) return false
+        current()
+        return true
+      }, previous, context.signal)
+      current()
       progress(6)
       if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引重建未完成。')
+      current()
     } finally { await workspace.cleanup() }
   }
 }

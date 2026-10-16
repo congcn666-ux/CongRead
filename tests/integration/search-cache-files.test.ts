@@ -38,6 +38,18 @@ async function readText(store: SearchCacheFiles): Promise<string> {
 }
 
 describe('SEARCH-CORE-03B2 安全缓存发布', () => {
+  it('预期无缓存时拒绝覆盖后来发布的缓存', async () => {
+    const store = await SearchCacheFiles.open(userData)
+    const old = await store.create(book.id, book.contentHash), newer = await store.create(book.id, book.contentHash)
+    build(old, '旧计算结果'); build(newer, '后来发布内容')
+    await newer.publish(() => true, null)
+    const published = (await store.inspectPublished(book.id))!
+    await expect(old.publish(() => true, null)).rejects.toThrow()
+    expect((await store.inspectPublished(book.id))!.identity.ino).toBe(published.identity.ino)
+    expect(await readText(store)).toBe('后来发布内容')
+    await old.cleanup(); await newer.cleanup()
+  })
+
   it('增量复制只写受控空副本，保留发布文件字节/身份，副本更新后才能乐观发布', async () => {
     const store = await SearchCacheFiles.open(userData), first = await store.create(book.id, book.contentHash)
     build(first, '保留正文'); await first.publish(() => true); await first.cleanup()

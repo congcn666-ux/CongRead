@@ -12,6 +12,7 @@ import { SearchCacheFiles, type SearchCacheWorkspace } from './cache-files'
 import { SearchRepository } from './repository'
 import { runIndexWorker } from './worker-client'
 import type { IndexWorkerInput } from './worker-protocol'
+import type { ChapterSearchSources } from './chapter-sources'
 
 function cancelled(signal: AbortSignal): void {
   if (signal.aborted) throw new AppError('CANCELLED', '索引任务已取消。')
@@ -38,13 +39,31 @@ export async function readCanonical(userDataPath: string, book: Book, signal: Ab
 }
 
 /** Real index processor: private worker computation -> fresh fact check -> atomic Main publication. */
-export function createIndexProcessor(userDataPath: string, library: Pick<LibraryRepositoryContract, 'get'>,
-  workerFile: string, options: { readonly force?: boolean } = {}): PostImportProcessor {
+export function createIndexProcessor(userDataPath: string, library: Pick<LibraryRepositoryContract, 'get' | 'getIndexFactSnapshot'>,
+  workerFile: string, options: { readonly force?: boolean; readonly chapters?: (bookId: string) => ChapterSearchSources;
+    readonly runWorker?: typeof runIndexWorker } = {}): PostImportProcessor {
+  const runWorker = options.runWorker ?? runIndexWorker
   return async (job, context) => {
     if (!IMPORT_DIRECTORY_ID.test(job.bookId)) throw new AppError('INVALID_REQUEST', '搜索任务输入无效。')
     cancelled(context.signal)
+    const facts = library.getIndexFactSnapshot(job.bookId)
     const book = await library.get(job.bookId)
     if (book.contentHash !== job.contentHash) throw new AppError('CANCELLED', '书籍内容已变更。')
+    const chapters = options.chapters?.(book.id)
+    if (chapters && (chapters.bookId !== book.id || chapters.contentHash !== book.contentHash ||
+      chapters.contentLength !== book.contentLength)) throw new AppError('CANCELLED', '章节来源已变化。')
+    const chapterCurrent = () => {
+      if (chapters && options.chapters?.(book.id).revision !== chapters.revision) {
+        throw new AppError('CANCELLED', '章节来源已变化。')
+      }
+    }
+    const current = () => {
+      cancelled(context.signal)
+      if (facts.contentHash !== book.contentHash || facts.contentLength !== book.contentLength || facts.title !== book.title ||
+        library.getIndexFactSnapshot(book.id).revision !== facts.revision) throw new AppError('CANCELLED', '书籍事实已变化。')
+      chapterCurrent()
+    }
+    current()
     // Lazily open caches inside the task: cache/worker failure cannot prevent the reading window opening.
     const cache = await SearchCacheFiles.open(userDataPath)
     const previous = await cache.inspectPublished(book.id)
@@ -52,11 +71,13 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
       const connection = new DatabaseConnection(previous.filename, 1000, 'DELETE').open()
       let ready = false
       try {
-        ready = new SearchRepository(connection).getStatus(book).state === 'ready'
+        ready = new SearchRepository(connection).getStatus({ ...book,
+          ...(chapters ? { chapterRevision: chapters.revision } : {}) }).state === 'ready'
       } finally { connection.close() }
       if (ready) {
-        const current = await library.get(book.id)
-        if (current.contentHash !== book.contentHash || !context.enterFinalize()) throw new AppError('CANCELLED', '索引任务已取消。')
+        current()
+        if (!context.enterFinalize()) throw new AppError('CANCELLED', '索引任务已取消。')
+        current()
         return
       }
     }
@@ -70,21 +91,39 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
       for await (const source of adapter.getSearchDocuments(book.id)) documents.push({ field: 'body', source })
       documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title,
         locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
+      if (chapters) documents.push(...chapters.documents)
       cancelled(context.signal)
+      current()
       workspace = await cache.create(book.id, book.contentHash)
       const reserved = await workspace.assertOwned()
-      await runIndexWorker(workerFile, { schemaVersion: 1, filename: workspace.filename,
-        dev: String(reserved.dev), ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents },
-      context.signal, (completedUnits, totalUnits) => {
+      const buildUnits = documents.reduce((total, { source }) => total + source.text.length, 0)
+      const totalUnits = buildUnits + (chapters ? 3 : 0)
+      await runWorker(workerFile, { schemaVersion: 1, filename: workspace.filename,
+        dev: String(reserved.dev), ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash,
+        ...(chapters ? { chapterRevision: chapters.revision } : {}), documents },
+      context.signal, (completedUnits) => {
         if (!context.reportProgress({ completedUnits, totalUnits })) throw new AppError('CANCELLED', '索引任务已取消。')
       })
-      const current = await library.get(book.id)
-      if (current.contentHash !== book.contentHash || current.contentLength !== book.contentLength || current.title !== book.title) {
-        throw new AppError('CANCELLED', '书籍内容已变更。')
+      current()
+      if (chapters) {
+        await runWorker(workerFile, { schemaVersion: 1, mode: 'integrity', filename: workspace.filename,
+          dev: String(reserved.dev), ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents: [],
+          expectedFacts: { title: book.title, contentLength: book.contentLength, chapterRevision: chapters.revision,
+            chapters: chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })) } },
+        context.signal, (phase) => {
+          if (!context.reportProgress({ completedUnits: buildUnits + phase, totalUnits })) throw new AppError('CANCELLED', '索引任务已取消。')
+        })
+        current()
       }
-      cancelled(context.signal)
-      await workspace.publish(context.enterCommit)
+      await workspace.publish(() => {
+        current()
+        if (!context.enterCommit()) return false
+        current()
+        return true
+      }, previous)
+      current()
       if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引任务未完成。')
+      current()
     } finally { await workspace?.cleanup() }
   }
 }

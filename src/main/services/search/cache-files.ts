@@ -216,9 +216,9 @@ export class SearchCacheWorkspace {
     } finally { await source.close() }
   }
 
-  async publish(enterCommit: () => boolean, expectedPrevious?: CacheFile): Promise<void> {
+  async publish(enterCommit: () => boolean, expectedPrevious?: CacheFile | null): Promise<void> {
     this.assertNamespace()
-    const expected = expectedPrevious ? Object.freeze({ filename: expectedPrevious.filename, identity: stamp(expectedPrevious.identity) }) : undefined
+    const expected = expectedPrevious ? Object.freeze({ filename: expectedPrevious.filename, identity: stamp(expectedPrevious.identity) }) : expectedPrevious
     await serializePublication(path.join(this.owner.directory, `${this.bookId}.sqlite`), () => this.publishLocked(enterCommit, expected))
   }
 
@@ -236,10 +236,11 @@ export class SearchCacheWorkspace {
     return prepared
   }
 
-  private async publishLocked(enterCommit: () => boolean, expected?: { readonly filename: string; readonly identity: FileStamp }): Promise<void> {
+  private async publishLocked(enterCommit: () => boolean, expected?: { readonly filename: string; readonly identity: FileStamp } | null): Promise<void> {
     if (expected && expected.filename !== path.join(this.owner.directory, `${this.bookId}.sqlite`)) reject()
     const prepared = await this.preparedPublication()
     const previous = await this.owner.inspectPublished(this.bookId)
+    if (expected === null && previous !== null) reject()
     if (expected && (!previous || !unchanged(previous.identity, expected.identity))) reject()
     const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
     const current = await this.assertOwned()
