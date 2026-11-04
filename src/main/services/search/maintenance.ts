@@ -8,6 +8,11 @@ import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, TaskCoordinatorCapacityEr
 import { MAX_INDEX_BOOK_PAGE } from './index-facts'
 import { createRebuildIndexProcessor } from './rebuild-processor'
 import { verifyPublishedSearchCache } from './verify-cache'
+import type { ChapterSearchSources } from './chapter-sources'
+import { createChapterOnlyIncrementalIndexSource, createIncrementalIndexProcessor } from './incremental-processor'
+import { SearchCacheFiles } from './cache-files'
+import { ReadOnlySearchConnection } from './read-only-connection'
+import { SearchRepository } from './repository'
 
 export type SearchMaintenanceMode = 'check' | 'rebuild'
 export interface SearchMaintenanceReport {
@@ -36,15 +41,20 @@ export class SearchMaintenance {
   private readonly owned = new Set<string>()
   private readonly rebuild: PostImportProcessor
   private readonly verify: typeof verifyPublishedSearchCache
+  private readonly refreshChapters: ReturnType<typeof createIncrementalIndexProcessor> | null
   private readonly unsubscribe: () => void
   private batch: { readonly controller: AbortController; readonly handle: SearchMaintenanceBatch } | null = null
   private disposed = false
 
   constructor(private readonly userData: string, private readonly library: FactsRepository,
     private readonly workerFile: string, private readonly coordinator: TaskCoordinator,
-    options: { readonly rebuild?: PostImportProcessor; readonly verify?: typeof verifyPublishedSearchCache } = {}) {
-    this.rebuild = options.rebuild ?? createRebuildIndexProcessor(userData, library, workerFile)
+    private readonly options: { readonly rebuild?: PostImportProcessor; readonly verify?: typeof verifyPublishedSearchCache;
+      readonly chapters?: (bookId: string) => ChapterSearchSources } = {}) {
+    this.rebuild = options.rebuild ?? createRebuildIndexProcessor(userData, library, workerFile,
+      { chapters: options.chapters })
     this.verify = options.verify ?? verifyPublishedSearchCache
+    this.refreshChapters = options.chapters ? createIncrementalIndexProcessor(userData, workerFile,
+      createChapterOnlyIncrementalIndexSource(library, options.chapters), { retainPrevious: true }) : null
     this.unsubscribe = coordinator.subscribe((snapshots) => {
       const retained = new Map(snapshots.map((snapshot) => [snapshot.id, snapshot]))
       for (const id of this.owned) if (!active(retained.get(id) ?? null)) this.owned.delete(id)
@@ -84,9 +94,13 @@ export class SearchMaintenance {
     this.check(context.signal)
     const facts = this.library.getIndexFactSnapshot(job.bookId)
     if (facts.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引维护。')
-    const current = () => {
-      this.check(context.signal)
+    const chapters = this.options.chapters?.(job.bookId)
+    if (chapters && (chapters.bookId !== facts.id || chapters.contentHash !== facts.contentHash ||
+      chapters.contentLength !== facts.contentLength)) cancelled()
+    const current = (checkLifecycle = true) => {
+      if (checkLifecycle) this.check(context.signal)
       if (facts.contentHash !== job.contentHash || this.library.getIndexFactSnapshot(job.bookId).revision !== facts.revision) cancelled()
+      if (chapters && this.options.chapters?.(job.bookId).revision !== chapters.revision) cancelled()
     }
     const progress = (completedUnits: number) => {
       if (!context.reportProgress({ completedUnits, totalUnits: 9 })) cancelled()
@@ -95,7 +109,7 @@ export class SearchMaintenance {
     if (mode === 'check') {
       let healthy = false
       try {
-        healthy = await this.verify(this.userData, this.workerFile, facts, context.signal, (phase) => progress(phase)) !== null
+        healthy = await this.verify(this.userData, this.workerFile, facts, context.signal, (phase) => progress(phase), chapters) !== null
       } catch (error) {
         current()
         if (error instanceof AppError && error.code === 'CANCELLED') throw error
@@ -105,13 +119,48 @@ export class SearchMaintenance {
       if (healthy) {
         progress(9)
         if (!context.enterFinalize()) cancelled()
+        current(false)
         return
       }
     }
     current(); progress(3)
+    if (mode === 'check' && this.refreshChapters) {
+      let enteredCommit = false
+      try {
+        // The chapter-inclusive check failed. First prove the retained body/title independently.
+        const verified = await this.verify(this.userData, this.workerFile, facts, context.signal,
+          () => progress(3))
+        current()
+        if (verified) {
+          const cache = await SearchCacheFiles.open(this.userData)
+          const published = await cache.inspectPublished(job.bookId)
+          if (published) {
+            const reader = new ReadOnlySearchConnection(published.filename)
+            let generation: string
+            try { generation = new SearchRepository(reader, { readOnly: true }).getGeneration() }
+            finally { reader.close() }
+            current()
+            await this.refreshChapters({ bookId: job.bookId, contentHash: facts.contentHash,
+              expectedContentHash: facts.contentHash, expectedGeneration: generation, fields: ['chapter'] }, {
+              signal: context.signal,
+              reportProgress: () => context.reportProgress({ completedUnits: 3, totalUnits: 9 }),
+              enterCommit: () => { enteredCommit = true; current(); return context.enterCommit() },
+              enterFinalize: () => { progress(9); return context.enterFinalize() },
+            })
+            current(false)
+            return
+          }
+        }
+      } catch (error) {
+        if (enteredCommit || error instanceof AppError && error.code === 'CANCELLED') throw error
+        current()
+        // Old schemas and damaged body/title require a full repair; no incremental publication occurred.
+      }
+    }
     await this.rebuild(job, { signal: context.signal,
       reportProgress: (value) => context.reportProgress({ ...value, completedUnits: 3 + value.completedUnits, totalUnits: 9 }),
       enterCommit: context.enterCommit, enterFinalize: context.enterFinalize })
+    current(false)
   }
 
   startAll(mode: SearchMaintenanceMode = 'check'): SearchMaintenanceBatch {

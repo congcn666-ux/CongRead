@@ -102,6 +102,24 @@ describe('Main 索引维护调度', () => {
     expect((await f.terminal(task.id)).state).toBe('failed'); expect(f.rebuild).not.toHaveBeenCalled()
     expect(f.facts.get(id(1))!.title).toBe('更晚标题')
   })
+  it('章节检查过程中修订变化时拒绝旧证明，不启动重建', async () => {
+    const f = fixture()
+    f.maintenance.dispose()
+    let revision = '1'.repeat(64)
+    const chapters = () => ({ bookId: id(1), contentHash: 'a'.repeat(64), contentLength: 10,
+      state: 'ready' as const, generation: '11111111-1111-4111-8111-111111111111', revision, documents: [] })
+    const maintenance = new SearchMaintenance('unused', f.library, 'unused-worker', f.tasks,
+      { verify: f.verify, rebuild: f.rebuild, chapters })
+    instances.push({ maintenance, tasks: f.tasks })
+    f.verify.mockImplementation(async (_root, _worker, _facts, _signal, _progress, captured) => {
+      expect(captured?.revision).toBe('1'.repeat(64))
+      revision = '2'.repeat(64)
+      return healthy
+    })
+    const task = maintenance.enqueue(id(1), 'check')
+    expect((await f.terminal(task.id)).state).toBe('failed')
+    expect(f.rebuild).not.toHaveBeenCalled()
+  })
   it('取消检查不是损坏重建信号，计算取消后重试可用', async () => {
     const f = fixture()
     f.verify.mockImplementation(async (_root, _worker, _book, signal) => {

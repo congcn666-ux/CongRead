@@ -1,12 +1,14 @@
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchLocator, isSearchText } from '../../../shared/search'
 import { AppError } from '../errors'
+import type { LibraryRepositoryContract } from '../repository-contracts'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import type { TaskExecutionContext } from '../tasks/coordinator'
 import { SearchCacheFiles } from './cache-files'
 import { parseSearchFieldUpdate, type SearchFieldUpdate } from './contracts'
 import { runIndexWorker } from './worker-client'
 import type { IndexWorkerInput } from './worker-protocol'
+import type { ChapterSearchSources } from './chapter-sources'
 
 export interface IncrementalFactStamp {
   readonly bookId: string
@@ -15,11 +17,15 @@ export interface IncrementalFactStamp {
   readonly format: 'txt'
   /** Stable revision of all relevant committed facts, not an index-derived value. */
   readonly revision: string
+  readonly title?: string
+  readonly bookRevision?: string
+  readonly chapterRevision?: string
 }
 export interface IncrementalIndexSource {
   capture(update: SearchFieldUpdate, signal: AbortSignal): Promise<{
     readonly facts: IncrementalFactStamp
     readonly documents: IndexWorkerInput['documents']
+    readonly chapters?: ChapterSearchSources
   }>
   /** Must synchronously re-read/validate committed fact revision at the publication gate. */
   isCurrent(facts: IncrementalFactStamp): boolean
@@ -27,9 +33,59 @@ export interface IncrementalIndexSource {
 function invalid(): never { throw new AppError('INVALID_REQUEST', '搜索增量请求无效。') }
 function cancelled(): never { throw new AppError('CANCELLED', '索引任务已取消或书籍事实已变化。') }
 
+/** Main-only adapter: chapter rows come from the committed SQLite outline, including empty and pending outlines. */
+export function withSqliteChapterIncrementalSources(source: IncrementalIndexSource,
+  library: Pick<LibraryRepositoryContract, 'getIndexFactSnapshot'>,
+  chapters: (bookId: string) => ChapterSearchSources): IncrementalIndexSource {
+  return {
+    async capture(update, signal) {
+      const book = library.getIndexFactSnapshot(update.bookId)
+      const captured = await source.capture(update, signal)
+      const chapter = chapters(update.bookId)
+      if (signal.aborted || book.revision !== library.getIndexFactSnapshot(update.bookId).revision ||
+        captured.facts.bookId !== book.id || captured.facts.contentHash !== book.contentHash ||
+        captured.facts.contentLength !== book.contentLength || chapter.contentHash !== book.contentHash ||
+        chapter.contentLength !== book.contentLength) cancelled()
+      return { facts: { ...captured.facts, title: book.title, bookRevision: book.revision, chapterRevision: chapter.revision },
+        documents: update.fields.includes('chapter')
+          ? [...captured.documents.filter((document) => document.field !== 'chapter'), ...chapter.documents]
+          : captured.documents,
+        chapters: chapter }
+    },
+    isCurrent(stamp) {
+      if (source.isCurrent(stamp) !== true) return false
+      try {
+        const book = library.getIndexFactSnapshot(stamp.bookId)
+        const chapter = chapters(stamp.bookId)
+        return book.revision === stamp.bookRevision && book.title === stamp.title &&
+          chapter.revision === stamp.chapterRevision && chapter.contentHash === stamp.contentHash &&
+          chapter.contentLength === stamp.contentLength
+      } catch { return false }
+    },
+  }
+}
+
+/** Chapter-only maintenance source: book facts are read synchronously; the adapter supplies committed chapter rows. */
+export function createChapterOnlyIncrementalIndexSource(
+  library: Pick<LibraryRepositoryContract, 'getIndexFactSnapshot'>,
+  chapters: (bookId: string) => ChapterSearchSources): IncrementalIndexSource {
+  const source: IncrementalIndexSource = {
+    async capture(update) {
+      const book = library.getIndexFactSnapshot(update.bookId)
+      if (book.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持章节索引。')
+      return { facts: { bookId: book.id, contentHash: book.contentHash, contentLength: book.contentLength,
+        format: 'txt', revision: book.revision }, documents: [] }
+    },
+    isCurrent(stamp) {
+      try { return library.getIndexFactSnapshot(stamp.bookId).revision === stamp.revision } catch { return false }
+    },
+  }
+  return withSqliteChapterIncrementalSources(source, library, chapters)
+}
+
 /** Main-only interface for post-commit feature mutations; never accepts Renderer cache writes. */
 export function createIncrementalIndexProcessor(userData: string, workerFile: string, source: IncrementalIndexSource,
-  options: { readonly runWorker?: typeof runIndexWorker } = {}) {
+  options: { readonly runWorker?: typeof runIndexWorker; readonly retainPrevious?: boolean } = {}) {
   const runWorker = options.runWorker ?? runIndexWorker
   return async (input: SearchFieldUpdate, context: TaskExecutionContext): Promise<void> => {
     const update = parseSearchFieldUpdate(input)
@@ -38,8 +94,15 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
     const captured = await source.capture(update, context.signal), facts = captured.facts
     if (!facts || facts.bookId !== update.bookId || facts.contentHash !== update.contentHash || facts.format !== 'txt' ||
       !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS || !isSearchHash(facts.revision)) invalid()
+    const chapters = captured.chapters
+    if (chapters && (!isSearchHash(facts.chapterRevision) || !isSearchHash(facts.bookRevision) ||
+      typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 || !isSearchText(facts.title) ||
+      chapters.bookId !== facts.bookId || chapters.contentHash !== facts.contentHash ||
+      chapters.contentLength !== facts.contentLength || chapters.revision !== facts.chapterRevision ||
+      !Array.isArray(chapters.documents))) invalid()
     const stamp: IncrementalFactStamp = Object.freeze({ bookId: facts.bookId, contentHash: facts.contentHash,
-      contentLength: facts.contentLength, format: 'txt', revision: facts.revision })
+      contentLength: facts.contentLength, format: 'txt', revision: facts.revision,
+      ...(chapters ? { title: facts.title, bookRevision: facts.bookRevision, chapterRevision: facts.chapterRevision } : {}) })
     if (!Array.isArray(captured.documents) || captured.documents.length > 65_536) invalid()
     let units = 0, encoded = 0, bodies = 0
     const unique = new Set<string>()
@@ -59,6 +122,11 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       return document
     }))
     if (bodies !== (update.fields.includes('body') ? 1 : 0)) invalid()
+    if (chapters && update.fields.includes('chapter')) {
+      const expected = chapters.documents.map(({ source }) => [source.id, source.text, source.locator.offset])
+      const actual = documents.filter(({ field }) => field === 'chapter').map(({ source }) => [source.id, source.text, source.locator.offset])
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) invalid()
+    }
     const current = () => {
       if (context.signal.aborted || source.isCurrent(stamp) !== true) cancelled()
     }
@@ -71,13 +139,27 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       current()
       const reserved = await workspace.assertOwned()
       await runWorker(workerFile, { schemaVersion: 1, filename: workspace.filename, dev: String(reserved.dev), ino: String(reserved.ino),
-        bookId: update.bookId, contentHash: update.contentHash, documents, update }, context.signal,
+        bookId: update.bookId, contentHash: update.contentHash,
+        ...(chapters ? { chapterRevision: chapters.revision } : {}), documents, update }, context.signal,
       (completedUnits, totalUnits) => {
         if (!context.reportProgress({ completedUnits, totalUnits })) cancelled()
       })
       current()
-      await workspace.publish(() => { current(); return context.enterCommit() }, previous)
+      if (chapters) {
+        await runWorker(workerFile, { schemaVersion: 1, mode: 'integrity', filename: workspace.filename,
+          dev: String(reserved.dev), ino: String(reserved.ino), bookId: update.bookId,
+          contentHash: update.contentHash, documents: [], expectedFacts: {
+            title: stamp.title!, contentLength: stamp.contentLength, chapterRevision: chapters.revision,
+            chapters: chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })),
+          } }, context.signal, () => undefined)
+        current()
+      }
+      const gate = () => { current(); if (!context.enterCommit()) return false; current(); return true }
+      if (options.retainPrevious) await workspace.publishRepair(gate, previous, context.signal)
+      else await workspace.publish(gate, previous)
+      current()
       if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引任务未完成。')
+      current()
     } finally { await workspace.cleanup() }
   }
 }

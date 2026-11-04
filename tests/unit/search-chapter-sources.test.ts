@@ -72,6 +72,18 @@ it('300 项跨页只取未隐藏的已提交标题、稳定 ID 与起点 Locator
   expect(Object.isFrozen(result.documents[0]!.source)).toBe(true)
 })
 
+it('20,000 项真实 SQLite 章节捕获完整来源并记录耗时', async () => {
+  const text = Array.from({ length: 20_000 }, (_, index) => `第${index + 1}章 分页\n\n正文\n\n`).join('')
+  const { context, book, replace } = await setup(text)
+  replace()
+  const started = performance.now()
+  const result = captureChapterSearchSources(context.chapters, book.id)
+  const elapsed = performance.now() - started
+  console.info(`20,000 chapter capture: ${elapsed.toFixed(1)} ms`)
+  expect(result.documents).toHaveLength(20_000)
+  expect(result.documents.at(-1)?.source.text).toBe('第20000章 分页')
+})
+
 it('正文或规则过期时不泄露旧目录，标题变化也改变来源修订', async () => {
   const { context, fixture, book, replace } = await setup('第一章 初见\n\n正文')
   replace()
