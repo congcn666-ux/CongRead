@@ -14,7 +14,8 @@ function failed(): AppError { return new AppError('STORAGE_FAILED', '章节分�
 
 /** Worker exit -> fresh read-only capability/facts -> synchronous Main transaction. */
 export function createChapterProcessor(userData: string, repository: Pick<SqliteChaptersRepository, 'getSnapshot' | 'replace'>,
-  workerFile: string, options: { readonly runWorker?: typeof runChapterWorker } = {}): PostImportProcessor {
+  workerFile: string, options: { readonly runWorker?: typeof runChapterWorker;
+    readonly onCommitted?: (bookId: string) => void } = {}): PostImportProcessor {
   const root = normalizeImportPath(userData), runWorker = options.runWorker ?? runChapterWorker
   return async (job, context) => {
     if (!chapterRecord(job) || !chapterKeys(job, ['bookId', 'contentHash']) ||
@@ -49,6 +50,9 @@ export function createChapterProcessor(userData: string, repository: Pick<Sqlite
         // enterCommit notifies listeners synchronously. Recheck after that re-entrant boundary.
         capability.assertCurrent(); current()
         repository.replace({ bookId, contentHash, expectedGeneration, generation, outline: result.outline }, capability.assertCurrent)
+        // The fact transaction is committed, even if finalization/acknowledgement later fails.
+        // A cache notification cannot roll back that fact or turn its commit into an apparent failure.
+        try { options.onCommitted?.(bookId) } catch { /* Startup's full cache check recovers missed hints. */ }
         if (!context.enterFinalize()) throw failed()
       } finally { capability.close() }
     } catch (error) {

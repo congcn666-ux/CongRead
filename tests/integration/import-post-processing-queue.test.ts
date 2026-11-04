@@ -44,6 +44,20 @@ async function terminal(coordinator: TaskCoordinator, id: string, state: 'succee
 }
 
 describe.each(['json', 'sqlite'] as const)('%s 后处理分发与独立确认', (kind) => {
+  it('章节重查仅重试持久索引待办，不重排未完成或失败的分析', async () => {
+    const { service, coordinator, queue } = setup(kind), book = await service.import(source)
+    const analyse = vi.fn(async () => { throw new Error('analysis must not be retried') })
+    const index = vi.fn(async () => undefined)
+    queue.register('analyze', analyse); queue.register('index', index)
+    try {
+      const ids = await queue.dispatchIndex(book)
+      expect(ids).toHaveLength(1)
+      await terminal(coordinator, ids[0], 'succeeded')
+      expect(analyse).not.toHaveBeenCalled(); expect(index).toHaveBeenCalledOnce()
+      expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze'])
+    } finally { queue.dispose(); await coordinator.beginShutdown() }
+  })
+
   it('书架读取失败不阻断启动、不确认待办，存储恢复后可再次分发', async () => {
     const { service, library, coordinator, queue } = setup(kind), book = await service.import(source)
     const filename = path.join(userData, 'books', book.id, POST_IMPORT_FILE)

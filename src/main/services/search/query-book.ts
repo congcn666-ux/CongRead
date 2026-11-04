@@ -16,6 +16,7 @@ export interface SearchBookFacts {
   readonly status: BookStatus
   readonly deletedAt: string | null
   readonly tagIds: readonly string[]
+  readonly chapterRevision?: string
 }
 export interface SearchFactSnapshot {
   readonly book: SearchBookFacts
@@ -24,6 +25,7 @@ export interface SearchFactSnapshot {
 export function invalidQuery(): never { throw new AppError('INVALID_REQUEST', '搜索请求无效或分页已过期，请重新搜索。') }
 export function validateSearchBookFacts(book: SearchBookFacts): void {
   if (!book || !isSearchIdentifier(book.id) || !isSearchHash(book.contentHash) || !isBookFormat(book.format) ||
+    (book.chapterRevision !== undefined && !isSearchHash(book.chapterRevision)) ||
     !isBookStatus(book.status) || !(book.deletedAt === null || (typeof book.deletedAt === 'string' &&
       Number.isFinite(Date.parse(book.deletedAt)))) || !Array.isArray(book.tagIds) || book.tagIds.length > 100 ||
     !book.tagIds.every(isSearchIdentifier) || new Set(book.tagIds).size !== book.tagIds.length) invalidQuery()
@@ -35,7 +37,8 @@ function fingerprint(book: SearchBookFacts, query: SearchQuery): string {
   const filters = query.filters
   return hash([query.schemaVersion, query.scope, foldSearchEnglish(query.keyword), query.pageSize, query.sort,
     [...filters.fields].sort(), [...filters.formats].sort(), [...filters.statuses].sort(), [...filters.tagIds].sort(),
-    filters.includeDeleted, book.id, book.contentHash, book.format, book.status, book.deletedAt, [...book.tagIds].sort()])
+    filters.includeDeleted, book.id, book.contentHash, book.format, book.status, book.deletedAt, [...book.tagIds].sort(),
+    book.chapterRevision ?? null])
 }
 function decodeCursor(token: string | null, generation: string, queryHash: string): number {
   if (token === null) return 0

@@ -101,7 +101,21 @@ function storedChapter(row: unknown, book: ChapterBookSnapshot): StoredTxtChapte
 }
 
 export class SqliteChaptersRepository {
+  private readDatabase: DatabaseSync | undefined
+  private readEpoch = 0
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  /** Connection-local writes, other connections' commits, schema edits and reopen all invalidate readers. */
+  getReadRevision(): string {
+    return this.connection.run((db) => {
+      if (this.readDatabase !== db) { this.readDatabase = db; this.readEpoch++ }
+      const changes = db.prepare('SELECT total_changes() AS n').get()?.n
+      const external = db.prepare('PRAGMA data_version').get()?.data_version
+      const schema = db.prepare('PRAGMA schema_version').get()?.schema_version
+      if (![changes, external, schema].every((value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) corrupt()
+      return `${this.readEpoch}:${changes}:${external}:${schema}`
+    })
+  }
 
   /** Consistent synchronous read across bounded pages; never hold a transaction over await. */
   withReadSnapshot<T>(read: () => T): T {

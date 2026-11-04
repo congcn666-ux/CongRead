@@ -8,11 +8,13 @@ import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { SearchCacheFiles, type CacheFile } from './cache-files'
 import { foldSearchEnglish, invalidQuery, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
 import { runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
+import type { ChapterSearchSources } from './chapter-sources'
 
 interface CacheView { readonly owner: SearchCacheFiles | null; readonly file: CacheFile | null; readonly status: SearchIndexStatus | null }
 export interface SearchServiceOptions {
   readonly supportedFormats?: readonly BookFormat[]
   readonly queryRunner?: typeof runSearchQueryWorker
+  readonly chapters?: (bookId: string) => ChapterSearchSources
 }
 function sameFile(left: CacheFile, right: CacheFile): boolean {
   return left.filename === right.filename && (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'] as const).every((key) =>
@@ -56,7 +58,12 @@ export class SearchService {
     const value = await this.library.getSearchSnapshot(id)
     this.check(); validateSearchBookFacts(value.book)
     if (value.book.id !== id || !Number.isSafeInteger(value.contentLength) || value.contentLength < 0) invalidQuery()
-    return Object.freeze({ contentLength: value.contentLength, book: Object.freeze({ ...value.book, tagIds: Object.freeze([...value.book.tagIds].sort()) }) })
+    const chapters = value.book.format === 'txt' ? this.options.chapters?.(id) : undefined
+    if (chapters && (chapters.bookId !== id || chapters.contentHash !== value.book.contentHash || chapters.contentLength !== value.contentLength)) invalidQuery()
+    const book = { ...value.book, ...(chapters ? { chapterRevision: chapters.revision } : {}),
+      tagIds: Object.freeze([...value.book.tagIds].sort()) }
+    validateSearchBookFacts(book)
+    return Object.freeze({ contentLength: value.contentLength, book: Object.freeze(book) })
   }
   private overlay(snapshot: SearchFactSnapshot, status: SearchIndexStatus, file: CacheFile | null): SearchIndexStatus {
     if (status.state === 'unsupported') return checkedStatus(status)

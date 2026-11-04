@@ -114,6 +114,11 @@ export class PostImportQueue {
     return this.dispatchInternal(book, false)
   }
 
+  /** Chapter refresh retries only the durable index item, never a failed analysis. */
+  async dispatchIndex(book: Book): Promise<readonly string[]> {
+    return this.dispatchInternal(book, true, 'index')
+  }
+
   private canEnqueue(): boolean {
     const snapshots = this.coordinator.list()
     return snapshots.length < MAX_RETAINED_TASK_SNAPSHOTS || snapshots.some((task) => task.finishedAt !== null)
@@ -137,12 +142,13 @@ export class PostImportQueue {
     })
   }
 
-  private async dispatchInternal(book: Book, awaitCapacity: boolean): Promise<readonly string[]> {
+  private async dispatchInternal(book: Book, awaitCapacity: boolean, onlyType?: PostImportType): Promise<readonly string[]> {
     if (this.stop.signal.aborted || this.processors.size === 0) return Object.freeze([])
     const work = await readPostImportWork(path.dirname(this.booksRoot), book)
     if (!work || !await settledDirectory(path.join(this.booksRoot, book.id))) return Object.freeze([])
     const scheduled: string[] = []
     for (const type of work.pending) {
+      if (onlyType !== undefined && type !== onlyType) continue
       if (this.stop.signal.aborted) break
       const processor = this.processors.get(type), key = `${book.id}:${book.contentHash}:${type}`
       if (!processor) continue

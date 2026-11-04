@@ -18,6 +18,7 @@ import { createIndexProcessor } from './services/search/index-processor'
 import { createSearchRuntime } from './services/search/runtime'
 import { createChapterProcessor } from './services/chapters/processor'
 import { ChapterMaintenance } from './services/chapters/maintenance'
+import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -142,10 +143,12 @@ app.whenReady().then(async () => {
     const library = storage.repositories?.library ?? new LibraryRepository(app.getPath('userData'))
     await recoverImports(app.getPath('userData'), library)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
-    postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js')))
+    const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters) : undefined
+    let chaptersCommitted = (_bookId: string): void => undefined
+    postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js'), { chapters }))
     if (storage.backend === 'sqlite') {
       const processor = createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
-        path.join(__dirname, 'chapter-worker.js'))
+        path.join(__dirname, 'chapter-worker.js'), { onCommitted: (bookId) => chaptersCommitted(bookId) })
       postImportQueue.register('analyze', processor)
       const maintenance = new ChapterMaintenance(app.getPath('userData'), library, storage.repositories.chapters,
         processor, coordinator, postImportQueue)
@@ -168,7 +171,10 @@ app.whenReady().then(async () => {
     try {
       disposeTasks = registerTaskIpc(coordinator)
       try {
-        const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue)
+        const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue, { chapters,
+          retryPendingIndex: async (bookId) => { await postImportQueue.dispatchIndex(await library.get(bookId)) },
+        })
+        chaptersCommitted = search.chaptersCommitted
         try {
           const disposeSearchIpc = registerSearchIpc(search.service)
           closeSearch = () => { closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }

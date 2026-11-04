@@ -41,22 +41,27 @@ async function run() {
     const page = await app.firstWindow(); page.setDefaultTimeout(30_000)
     await page.getByRole('button', { name: '选择 TXT 文件' }).click()
     await page.getByRole('button', { name: '打开《合成性能样本》' }).waitFor({ state: 'visible' })
-    await page.evaluate(() => new Promise((resolve, reject) => {
-      let dispose = () => undefined
-      const timeout = setTimeout(() => { dispose(); reject(new Error('Index benchmark timed out')) }, 30_000)
-      dispose = window.congRead.tasks.subscribe((tasks) => {
-        const index = tasks.filter((task) => task.type === 'index')
-        if (!index.length || index.some((task) => task.finishedAt === null)) return
-        clearTimeout(timeout); queueMicrotask(() => dispose())
-        if (index.every((task) => task.state === 'succeeded')) resolve(undefined)
-        else reject(new Error('Index benchmark failed'))
-      })
-    }))
     const book = await page.evaluate(async () => {
       const result = await window.congRead.listBooks()
       if (!result.ok || result.value.length !== 1) throw new Error('Benchmark library unavailable')
       return result.value[0]
     })
+    await page.evaluate(async (bookId) => {
+      let snapshots = []
+      const dispose = window.congRead.tasks.subscribe((tasks) => { snapshots = tasks })
+      const idle = () => !snapshots.some((task) => ['index', 'analyze'].includes(task.type) && task.finishedAt === null)
+      const deadline = performance.now() + 30_000
+      try {
+        while (performance.now() < deadline) {
+          if (idle()) {
+            const status = await window.congRead.search.status({ schemaVersion: 1, bookId })
+            if (status.ok && status.value.state === 'ready' && idle()) return
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        throw new Error('Current index benchmark timed out')
+      } finally { dispose() }
+    }, book.id)
     if (book.contentHash !== fixture.sample.sha256 || book.contentLength !== fixture.sample.utf16Units) throw new Error('Benchmark sample changed')
     const beforeBook = JSON.stringify(book), measurements = [], cacheFile = path.join(userData, 'search-cache', `${book.id}.sqlite`)
     const beforeCache = hash(await files.readFile(cacheFile))

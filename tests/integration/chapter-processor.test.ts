@@ -99,6 +99,35 @@ async function terminal(coordinator: TaskCoordinator, id: string, state: 'succee
 }
 
 describe('F01-05C3 真线程到 Main 章节事务', () => {
+  it('提交通知在真实事务可见之后、finalize之前触发，finalize失败仍保留通知', async () => {
+    const f = await fixture(), order: string[] = []
+    const committed = vi.fn((bookId: string) => {
+      expect(bookId).toBe(f.book.id)
+      expect(f.repository.chapters.getSnapshot(bookId).state).toBe('ready')
+      expect(f.page().items.length).toBeGreaterThan(0)
+      order.push('committed')
+    })
+    const context = execution({ enterFinalize: () => { order.push('finalize'); return false } })
+    await expect(createChapterProcessor(userData, f.repository.chapters, workerFile, { onCommitted: committed })(f.job, context))
+      .rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    expect(committed).toHaveBeenCalledOnce(); expect(order).toEqual(['committed', 'finalize'])
+    expect(f.repository.chapters.getSnapshot(f.book.id).state).toBe('ready')
+  })
+
+  it('通知抛出不能把已提交目录伪装成失败或回滚', async () => {
+    const f = await fixture(), committed = vi.fn(() => { throw new Error('notification unavailable') })
+    await createChapterProcessor(userData, f.repository.chapters, workerFile, { onCommitted: committed })(f.job, execution())
+    expect(committed).toHaveBeenCalledOnce(); expect(f.repository.chapters.getSnapshot(f.book.id).state).toBe('ready')
+  })
+
+  it('真实事务回滚不发送章节已提交通知', async () => {
+    const f = await fixture(), before = f.data(), committed = vi.fn()
+    f.db.exec("CREATE TRIGGER notify_fault BEFORE INSERT ON chapter_analyses BEGIN SELECT RAISE(ABORT, 'fault'); END")
+    await expect(createChapterProcessor(userData, f.repository.chapters, workerFile, { onCommitted: committed })(f.job, execution()))
+      .rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    expect(f.data()).toEqual(before); expect(committed).not.toHaveBeenCalled()
+  })
+
   it.each(CHAPTER_CORPUS.filter((sample) => ['volumes', 'english-roman', 'unicode-indentation'].includes(sample.id)))
     ('$id 在实际线程退出后提交正确层级、稳定 ID 和 Locator，Main 不读取全文', async (sample) => {
       const content = sample.lines.join('\n'), f = await fixture(content), context = execution(), before = f.data()

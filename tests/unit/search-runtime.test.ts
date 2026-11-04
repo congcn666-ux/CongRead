@@ -61,6 +61,19 @@ describe('导入与维护状态组合', () => {
 })
 
 describe('应用后台搜索运行时', () => {
+  it('SQLite使用同一章节来源并经重查队列启动补扫，重复start不再扫且关闭后忽略提交', async () => {
+    const f = fixture(), library = { listIndexBookIds: vi.fn(async () => []) } as unknown as LibraryRepositoryContract
+    const chapters = vi.fn(), runtime = createSearchRuntime('unused', library, 'worker-directory', f.tasks, f.first, { chapters })
+    const independentScan = vi.spyOn(runtime.maintenance, 'startAll')
+    expect(library.listIndexBookIds).not.toHaveBeenCalled(); expect(chapters).not.toHaveBeenCalled()
+    runtime.start(); runtime.start()
+    await vi.waitFor(() => expect(library.listIndexBookIds).toHaveBeenCalledOnce())
+    expect(independentScan).not.toHaveBeenCalled()
+    runtime.dispose(); runtime.chaptersCommitted(f.job.bookId); runtime.start()
+    await Promise.resolve()
+    expect(library.listIndexBookIds).toHaveBeenCalledOnce(); expect(f.tasks.list()).toHaveLength(0)
+  })
+
   function setup() {
     const f = fixture(), library = { listIndexBookIds: vi.fn(async () => []) } as unknown as LibraryRepositoryContract
     const runtime = createSearchRuntime('unused', library, 'worker-directory', f.tasks, f.first)
