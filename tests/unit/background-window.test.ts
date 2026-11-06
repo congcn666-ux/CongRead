@@ -47,7 +47,7 @@ describe('测试窗口后台隔离', () => {
     expect(f.window.setOpacity).toHaveBeenLastCalledWith(1)
     expect(f.window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
     expect(f.window.setIgnoreMouseEvents.mock.invocationCallOrder.at(-1)).toBeLessThan(onPrepared.mock.invocationCallOrder[0])
-    f.child.stdout.write('ready\n'); expect(onPrepared).toHaveBeenCalledOnce()
+    f.child.stdout.write('heartbeat\n'); expect(onPrepared).toHaveBeenCalledOnce()
     dispose()
     for (const other of [fixture('darwin'), fixture('win32', false)]) {
       const prepare = vi.fn()
@@ -85,6 +85,14 @@ describe('测试窗口后台隔离', () => {
     expect(script).toContain('foregroundOwner == owner')
     expect(script).toContain('actualOwner != owner')
     expect(script).toContain('!IsWindow(target)')
+    expect(script).toContain('SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, foregroundChanged, 0, 0, 0)')
+    expect(script).toContain('private static readonly WinEvent foregroundChanged')
+    expect(script).toContain('SetTimer(IntPtr.Zero, UIntPtr.Zero, 100, IntPtr.Zero)')
+    expect(script).toContain('GetMessage(out message, IntPtr.Zero, 0, 0)')
+    expect(script).toContain('if (!failed && shown && ++ticks % 5 == 0) Send("heartbeat")')
+    expect(script).toContain('KillTimer(IntPtr.Zero, timer)')
+    expect(script).toContain('UnhookWinEvent(hook)')
+    expect(script).not.toMatch(/Thread\]|Task\.Run|System\.Threading\.Timer|SWP_ASYNCWINDOWPOS/)
     expect(script).not.toMatch(/SetForegroundWindow|GetWindowText|ShowWindow|EnumWindows|SetWindowPos\(foreground|new IntPtr\(-1\)/)
     dispose()
   })
@@ -125,11 +133,84 @@ describe('测试窗口后台隔离', () => {
   })
 
   it('显示后辅助故障也隐藏窗口，stdin错误不会成为未处理异常', () => {
-    const f = fixture(); f.install(); f.window.emit('ready-to-show'); f.child.stdout.write('ready\n')
+    const f = fixture(); f.install(); f.window.emit('ready-to-show'); f.child.stdout.write('ready\nshown\n')
     expect(f.child.stdin.read()?.toString()).toBe('show\n')
     f.child.stdin.emit('error', new Error('pipe closed'))
     expect(f.window.hide).toHaveBeenCalledOnce(); expect(f.child.kill).toHaveBeenCalledOnce()
     expect(() => f.child.emit('error', new Error('late helper failure'))).not.toThrow()
+  })
+
+  it.each(['exit', 'error', 'stdout-error', 'closed'] as const)('已经不透明后%s清理心跳，后续输出不能恢复窗口', (event) => {
+    vi.useFakeTimers()
+    const f = fixture(); f.install(); f.child.stdout.write('ready\nshown\nheartbeat\n')
+    if (event === 'exit') f.child.emit('exit', 1)
+    else if (event === 'error') f.child.emit('error', new Error('helper failure'))
+    else if (event === 'stdout-error') f.child.stdout.emit('error', new Error('pipe failure'))
+    else { f.window.isDestroyed.mockReturnValue(true); f.window.emit('closed') }
+    expect(f.window.hide).toHaveBeenCalledTimes(event === 'closed' ? 0 : 1)
+    expect(f.child.kill).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0)
+    f.child.stdout.write('heartbeat\n'); vi.advanceTimersByTime(10_000)
+    expect(f.window.showInactive).toHaveBeenCalledOnce()
+    expect(f.window.eventNames()).toEqual([])
+  })
+
+  it('ready不延长固定启动期限，缺少shown时仍透明穿透并在10秒隐藏终止', () => {
+    vi.useFakeTimers()
+    const f = fixture(), onPrepared = vi.fn()
+    installBackgroundTestWindow(f.window as unknown as BrowserWindow, { ...f.options, onPrepared })
+    vi.advanceTimersByTime(9_000); f.child.stdout.write('ready\n')
+    vi.advanceTimersByTime(999)
+    expect(f.window.hide).not.toHaveBeenCalled()
+    expect(f.window.setOpacity).toHaveBeenLastCalledWith(0)
+    expect(f.window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+    vi.advanceTimersByTime(1)
+    expect(f.window.hide).toHaveBeenCalledOnce(); expect(f.child.kill).toHaveBeenCalledOnce()
+    f.child.stdout.write('shown\nheartbeat\n')
+    expect(onPrepared).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('完整心跳支持分片和批量，并持续更新2秒失联期限', () => {
+    vi.useFakeTimers()
+    const f = fixture(), dispose = f.install()
+    f.child.stdout.write('ready\nshown\n')
+    vi.advanceTimersByTime(1_500); f.child.stdout.write('heart')
+    vi.advanceTimersByTime(499); f.child.stdout.write('beat\n' + 'heartbeat\n'.repeat(12))
+    vi.advanceTimersByTime(1_999)
+    expect(f.window.hide).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(1)
+    f.child.stdout.write('heartbeat\n'); vi.advanceTimersByTime(1_999)
+    expect(f.window.hide).not.toHaveBeenCalled()
+    dispose(); expect(vi.getTimerCount()).toBe(0)
+    f.child.stdout.write('heartbeat\n'); vi.advanceTimersByTime(10_000)
+    expect(f.window.hide).not.toHaveBeenCalled(); expect(f.child.kill).toHaveBeenCalledOnce()
+  })
+
+  it.each(['silent', 'partial'] as const)('显示后辅助%s而不退出时失联隐藏，晚到心跳无法恢复', (failure) => {
+    vi.useFakeTimers()
+    const f = fixture(); f.install(); f.child.stdout.write('ready\nshown\n')
+    vi.advanceTimersByTime(1_999)
+    if (failure === 'partial') f.child.stdout.write('heart')
+    expect(f.window.hide).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(f.window.hide).toHaveBeenCalledOnce(); expect(f.child.kill).toHaveBeenCalledOnce()
+    f.child.stdout.write('heartbeat\n'); f.window.emit('ready-to-show')
+    expect(f.window.showInactive).toHaveBeenCalledOnce()
+    expect(f.child.stdout.listenerCount('data')).toBe(0); expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['unexpected\n', 'ready\n', 'shown\n', 'x'.repeat(65), ' '.repeat(65) + 'heartbeat\n'])(
+    '显示后非法或重复协议%j也会隐藏终止', (message) => {
+      vi.useFakeTimers()
+      const f = fixture(); f.install(); f.child.stdout.write('ready\nshown\n')
+      f.child.stdout.write(message)
+      expect(f.window.hide).toHaveBeenCalledOnce(); expect(f.child.kill).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+  it('shown前不接受心跳，避免存活信号冒充正确定位', () => {
+    vi.useFakeTimers()
+    const f = fixture(); f.install(); f.child.stdout.write('ready\nheartbeat\n')
+    expect(f.window.setOpacity).not.toHaveBeenCalledWith(1)
+    expect(f.window.hide).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0)
   })
 
   it('窗口在ready之前销毁时终止辅助、清理超时且不显示或隐藏已销毁窗口', () => {

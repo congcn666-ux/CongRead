@@ -37,7 +37,29 @@ while ($next -ne [IntPtr]::Zero -and -not [CongReadWindowProbe]::IsWindowVisible
   return JSON.parse(stdout.trim()) as NativeWindowState
 }
 
-test('测试窗不可聚焦且不成为原生前台，位于当前前台之后的首个可见层', async ({}, info) => {
+/** Terminate only this test app's guard, verified by parent PID and encoded target HWND/PID. */
+async function stopTestGuard(owner: number, target: string): Promise<void> {
+  if (!Number.isSafeInteger(owner) || owner < 1 || owner > 0xffff_ffff || !/^[1-9]\d*$/.test(target)
+    || BigInt(target) > 0x7fff_ffff_ffff_ffffn) throw new Error('Invalid test guard identity')
+  const script = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$guards = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${owner} AND Name = 'powershell.exe'" | Where-Object {
+  if ($_.CommandLine -match '(?i)"?-EncodedCommand"?\\s+"?([A-Za-z0-9+/=]+)') {
+    $source = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+    $source.Contains('public static class CongReadBackgroundWindow') -and
+      $source.Contains("[Int64]::Parse('${target}')") -and $source.Contains('$owner = [uint32]${owner}')
+  }
+})
+if ($guards.Count -ne 1) { throw 'Expected exactly one verified test guard' }
+Stop-Process -Id $guards[0].ProcessId -Force -ErrorAction Stop
+`
+  const command = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  await run(command, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 10_000 })
+}
+
+test('测试窗不可聚焦并持续跟随当前前台下一可见层，保护进程退出后隐藏', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Win32原生z序验证只适用于Windows')
   test.setTimeout(60_000)
   const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
@@ -60,10 +82,17 @@ test('测试窗不可聚焦且不成为原生前台，位于当前前台之后�
     }
     // GW_HWNDNEXT may include invisible Windows helpers; the asserted layer is the next visible window.
     // The user may switch foreground windows freely; only stable samples of the current foreground count.
-    await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
+    for (let sample = 0; sample < 3; sample++) {
+      await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
+    }
     await page.getByRole('button', { name: '选择 TXT 文件', exact: true }).click()
     expect(await app.evaluate(({ BrowserWindow }) => ({ focusable: BrowserWindow.getAllWindows()[0].isFocusable(),
       focused: BrowserWindow.getAllWindows()[0].isFocused() }))).toEqual({ focusable: false, focused: false })
     await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
+    // Real helper exit is exercised here; message-pump stalls are covered by the fake-clock watchdog tests.
+    await stopTestGuard(await app.evaluate(() => process.pid), target)
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => ({
+      visible: BrowserWindow.getAllWindows()[0].isVisible(), focused: BrowserWindow.getAllWindows()[0].isFocused(),
+    })), { timeout: 5_000 }).toEqual({ visible: false, focused: false })
   } finally { await app.close() }
 })

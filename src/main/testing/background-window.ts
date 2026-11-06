@@ -38,6 +38,61 @@ public static class CongReadBackgroundWindow {
   [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+  private delegate void WinEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time);
+  [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback, uint process, uint thread, uint flags);
+  [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+  [StructLayout(LayoutKind.Sequential)] private struct Message {
+    public IntPtr window; public uint kind; public UIntPtr wParam; public IntPtr lParam;
+    public uint time; public int x, y; public uint privateData;
+  }
+  [DllImport("user32.dll")] private static extern int GetMessage(out Message message, IntPtr window, uint first, uint last);
+  [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref Message message);
+  [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint milliseconds, IntPtr callback);
+  [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr window, UIntPtr id);
+  [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
+  private static IntPtr target;
+  private static uint owner;
+  private static bool shown, failed, checking;
+  private static readonly WinEvent foregroundChanged = (hook, kind, window, objectId, childId, thread, time) => Check();
+  private static void Send(string message) { Console.Out.WriteLine(message); Console.Out.Flush(); }
+  private static void Check() {
+    if (failed || checking) return;
+    checking = true;
+    try {
+      int result = Place(target, owner, !shown);
+      if (result < 0) throw new InvalidOperationException("Test window guard failed");
+      if (result > 0 && !shown) { shown = true; Send("shown"); }
+    } catch { failed = true; PostQuitMessage(1); }
+    finally { checking = false; }
+  }
+  public static void Run(IntPtr window, uint process) {
+    target = window; owner = process;
+    if (Place(target, owner, false) < 0) throw new InvalidOperationException("Invalid test window");
+    // Only EVENT_SYSTEM_FOREGROUND, delivered out of context on this message-pump thread.
+    IntPtr hook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, foregroundChanged, 0, 0, 0);
+    if (hook == IntPtr.Zero) throw new InvalidOperationException("Foreground hook unavailable");
+    UIntPtr timer = UIntPtr.Zero;
+    try {
+      Send("ready");
+      if (Console.In.ReadLine() != "show") return;
+      timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, 100, IntPtr.Zero);
+      if (timer == UIntPtr.Zero) throw new InvalidOperationException("Recovery timer unavailable");
+      Check();
+      int ticks = 0;
+      Message message;
+      while (!failed && GetMessage(out message, IntPtr.Zero, 0, 0) > 0) {
+        if (message.kind == 0x0113 && message.wParam == timer) {
+          Check();
+          // A separate worker heartbeat would conceal a stalled foreground hook/message pump.
+          if (!failed && shown && ++ticks % 5 == 0) Send("heartbeat");
+        }
+        DispatchMessage(ref message);
+      }
+    } finally {
+      if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
+      UnhookWinEvent(hook);
+    }
+  }
   public static int Place(IntPtr target, uint owner, bool show) {
     uint actualOwner;
     if (!IsWindow(target) || GetWindowThreadProcessId(target, out actualOwner) == 0 || actualOwner != owner) return -1;
@@ -65,21 +120,7 @@ public static class CongReadBackgroundWindow {
 '@
 $target = [IntPtr]::new([Int64]::Parse('${handle}'))
 $owner = [uint32]${processId}
-if ([CongReadBackgroundWindow]::Place($target, $owner, $false) -lt 0) { exit 1 }
-[Console]::Out.WriteLine('ready')
-[Console]::Out.Flush()
-if ([Console]::In.ReadLine() -ne 'show') { exit 1 }
-$shown = $false
-while ($true) {
-  $result = [CongReadBackgroundWindow]::Place($target, $owner, -not $shown)
-  if ($result -lt 0) { break }
-  if ($result -gt 0 -and -not $shown) {
-    $shown = $true
-    [Console]::Out.WriteLine('shown')
-    [Console]::Out.Flush()
-  }
-  [Threading.Thread]::Sleep(100)
-}
+[CongReadBackgroundWindow]::Run($target, $owner)
 exit 1
 `
 }
@@ -124,24 +165,32 @@ export function installBackgroundTestWindow(window: TestWindow, options: Backgro
     } catch { fail() }
   }
   const onReady = () => { ready = true; show() }
+  const watchHeartbeat = () => {
+    clearTimeout(timer)
+    timer = setTimeout(fail, 2_000); timer.unref()
+  }
   const onData = (data: Buffer) => {
-    if (disposed || prepared) return
+    if (disposed) return
     output += data.toString('utf8')
-    if (output.length > 64) { fail(); return }
     while (output.includes('\n')) {
       const end = output.indexOf('\n'), message = output.slice(0, end).trim()
+      if (end > 64) { fail(); return }
       output = output.slice(end + 1)
       if (message === 'ready' && !helperReady) {
-        helperReady = true; clearTimeout(timer); show()
-      } else if (message === 'shown' && helperReady && shown) {
+        helperReady = true; show()
+      } else if (message === 'shown' && helperReady && shown && !prepared) {
         // Only load the renderer after its native window is already visible in the right z-order.
         if (window.isDestroyed()) { dispose(); return }
         try {
           window.setOpacity(1); window.setIgnoreMouseEvents(false)
-          prepared = true; options.onPrepared?.()
+          prepared = true; watchHeartbeat(); options.onPrepared?.()
         } catch { fail() }
+      } else if (message === 'heartbeat' && prepared) {
+        watchHeartbeat()
       } else { fail(); return }
+      if (disposed) return
     }
+    if (output.length > 64) fail()
   }
   window.once('ready-to-show', onReady); window.once('closed', dispose)
   if (platform === 'win32') {
