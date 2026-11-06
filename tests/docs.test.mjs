@@ -11,6 +11,14 @@ const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'tasks')
 const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
 const vibeCodingPromptPath = path.join(repositoryRoot, 'docs', 'prompt.md')
 const searchPerformancePath = path.join(repositoryRoot, 'docs', 'search-performance.md')
+const testWindowBehaviorPath = path.join(repositoryRoot, 'docs', 'test-window-behavior.md')
+const testWindowBehavior = readFileSync(testWindowBehaviorPath, 'utf8')
+for (const requiredText of ['CONGREAD_E2E_MODE=1', '下一层', '不可聚焦', 'SetWindowPos', 'GetForegroundWindow', 'TEST-BG-01', 'ASAR', '单次截图']) {
+  if (!testWindowBehavior.includes(requiredText)) throw new Error(`测试窗口说明缺少必要内容：${requiredText}`)
+}
+if (!readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8').includes('(docs/test-window-behavior.md)')) {
+  throw new Error('验证说明未关联测试窗口焦点策略')
+}
 if (!existsSync(searchPerformancePath)) throw new Error('缺少 docs/search-performance.md')
 const searchPerformance = readFileSync(searchPerformancePath, 'utf8')
 for (const requiredText of ['300 ms', '10 MiB', 'Renderer', 'F02', 'npm run test:search-benchmark', '--packaged', '不清除 OS 文件缓存']) {
@@ -201,6 +209,7 @@ for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
 
 const relativeLinkPattern = /\[[^\]]+\]\((?!https?:\/\/|#)([^)]+)\)/g
 const documentsWithLinks = [
+  testWindowBehaviorPath,
   technicalDesignPath,
   enhancedProductDesignPath,
   enhancedTechnicalDesignPath,

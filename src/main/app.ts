@@ -19,6 +19,7 @@ import { createSearchRuntime } from './services/search/runtime'
 import { createChapterProcessor } from './services/chapters/processor'
 import { ChapterMaintenance } from './services/chapters/maintenance'
 import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
+import { backgroundTestWindowOptions, backgroundTestWebPreferences, installBackgroundTestWindow } from './testing/background-window'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -42,7 +43,9 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
     backgroundColor: '#f6f3ec',
     title: 'CongRead',
     autoHideMenuBar: true,
+    ...backgroundTestWindowOptions(),
     webPreferences: {
+      ...backgroundTestWebPreferences(),
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
@@ -96,11 +99,13 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
     if (!mainFrameLoadFailed) onFirstLoad?.()
   })
 
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
-  } else {
-    void mainWindow.loadFile(rendererFile)
-  }
+  installBackgroundTestWindow(mainWindow, { onPrepared: () => {
+    if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+      void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
+    } else {
+      void mainWindow.loadFile(rendererFile)
+    }
+  } })
   return mainWindow
 }
 
