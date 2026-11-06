@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type Page } from '@playwright/test
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseConnection } from '../../src/main/db/connection'
+import type { TaskSnapshot } from '../../src/shared/domain'
 
 const root = path.resolve(__dirname, '../..'), packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
@@ -56,7 +57,7 @@ test('实际导入与重启返回17章准确起点，隐藏后修复，删除后
     await ready(page, book.id, 16)
     await page.getByRole('button', { name: '打开《章节搜索样本》' }).click()
     await expect(page.getByTestId('reader-scroll')).toBeVisible()
-  await page.getByRole('button', { name: '书架', exact: true }).click()
+    await page.getByRole('button', { name: '书架', exact: true }).click()
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('button', { name: '删除《章节搜索样本》' }).click()
     await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toHaveCount(0)
@@ -101,6 +102,84 @@ test('重启精确修复自洽损坏章节缓存并保留原字节与目录事�
     const current = new DatabaseConnection(path.join(userData, 'congread.sqlite')).open()
     try { expect(current.database.prepare('SELECT generation FROM chapter_analyses WHERE book_id=?').get(book.id)?.generation).toBe(generation) }
     finally { current.close() }
+    expect(await files.readFile(source, 'utf8')).toBe(text)
+  } finally { await app.close() }
+})
+
+test('目录重建提交失败保留旧代次及全部目录行，修复后重启恢复精确搜索', async ({}, info) => {
+  test.setTimeout(90_000)
+  const userData = info.outputPath('data'), source = info.outputPath('章节搜索样本.txt')
+  await files.mkdir(path.dirname(source), { recursive: true }); await files.writeFile(source, text)
+  const filename = path.join(userData, 'congread.sqlite')
+  let { app, page } = await launch(userData, source)
+  try {
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toBeVisible()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('Cannot read fixture book')
+    const book = books.value[0]!
+    const canonical = path.join(userData, 'books', book.id, 'content.txt')
+    const manifest = path.join(userData, 'books', book.id, 'processing.pending.json')
+    await ready(page, book.id, 17)
+    await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
+    const expected = await query(page, book.id)
+    if (!expected.ok) throw new Error('Initial chapter query failed')
+    const originalBytes = await files.readFile(canonical)
+    await app.close()
+
+    const readDirectory = () => {
+      const reader = new DatabaseConnection(filename).open()
+      try { return {
+        analysis: reader.database.prepare('SELECT * FROM chapter_analyses WHERE book_id=?').get(book.id),
+        rows: reader.database.prepare('SELECT * FROM chapters WHERE book_id=? ORDER BY sort_order').all(book.id),
+      } } finally { reader.close() }
+    }
+    const updateDatabase = (update: (db: DatabaseConnection['database']) => void) => {
+      const connection = new DatabaseConnection(filename).open()
+      try { connection.transaction(update) } finally { connection.close() }
+    }
+    const original = readDirectory()
+    expect(original.rows).toHaveLength(17)
+    expect(original.analysis?.content_hash).toBe(book.contentHash)
+    updateDatabase((db) => {
+      db.prepare('UPDATE chapter_analyses SET content_hash=? WHERE book_id=?').run('0'.repeat(64), book.id)
+      db.exec(`CREATE TRIGGER fail_chapter_commit BEFORE UPDATE ON chapter_analyses
+        BEGIN SELECT RAISE(ABORT, 'injected chapter commit failure'); END`)
+    })
+    const stale = readDirectory()
+    expect(stale.rows).toEqual(original.rows)
+    expect(stale.analysis?.generation).toBe(original.analysis?.generation)
+
+    ;({ app, page } = await launch(userData, source))
+    const terminal = await page.evaluate(() => new Promise<Pick<TaskSnapshot, 'state' | 'errorCode' | 'completedUnits'>>((resolve, reject) => {
+      const timeout = setTimeout(() => { dispose(); reject(new Error('Chapter analysis did not finish')) }, 15_000)
+      const dispose = window.congRead.tasks.subscribe((tasks) => {
+        const analysis = tasks.find((task) => task.type === 'analyze' && task.finishedAt !== null)
+        if (analysis) {
+          clearTimeout(timeout)
+          queueMicrotask(() => dispose())
+          resolve({ state: analysis.state, errorCode: analysis.errorCode, completedUnits: analysis.completedUnits })
+        }
+      })
+    }))
+    expect(terminal).toMatchObject({ state: 'failed', errorCode: 'WORKER_FAILED' })
+    expect(terminal.completedUnits).toBeGreaterThan(0)
+    expect(readDirectory()).toEqual(stale)
+    expect(await query(page, book.id)).toMatchObject({ ok: true, value: { items: [] } })
+    await page.getByRole('button', { name: '打开《章节搜索样本》' }).click()
+    await expect(page.getByTestId('reader-scroll')).toBeVisible()
+    expect(await files.readFile(canonical)).toEqual(originalBytes)
+    await app.close()
+
+    updateDatabase((db) => db.exec('DROP TRIGGER fail_chapter_commit'))
+    ;({ app, page } = await launch(userData, source))
+    await ready(page, book.id, 17)
+    const rebuilt = readDirectory()
+    expect(rebuilt.analysis).toMatchObject({ content_hash: book.contentHash, chapter_count: 17 })
+    expect(rebuilt.analysis?.generation).not.toBe(original.analysis?.generation)
+    expect(rebuilt.rows).toEqual(original.rows)
+    expect(await query(page, book.id)).toMatchObject({ ok: true, value: { items: expected.value.items, total: 17 } })
+    expect(await files.readFile(canonical)).toEqual(originalBytes)
     expect(await files.readFile(source, 'utf8')).toBe(text)
   } finally { await app.close() }
 })
