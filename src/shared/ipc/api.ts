@@ -23,6 +23,12 @@ import type {
   SearchQueryResponse,
   SearchStatusRequest,
   SearchStatusResponse,
+  ChapterLocateRequest,
+  ChapterLocateResponse,
+  ChapterPageRequest,
+  ChapterPageResponse,
+  ChapterStatusRequest,
+  ChapterStatusResponse,
 } from './contracts'
 import type { TaskSnapshot } from '../domain'
 
@@ -53,5 +59,10 @@ export interface CongReadV1Api {
   readonly search: {
     query(request: SearchQueryRequest): Promise<SearchQueryResponse>
     status(request: SearchStatusRequest): Promise<SearchStatusResponse>
+  }
+  readonly chapters: {
+    status(request: ChapterStatusRequest): Promise<ChapterStatusResponse>
+    page(request: ChapterPageRequest): Promise<ChapterPageResponse>
+    locate(request: ChapterLocateRequest): Promise<ChapterLocateResponse>
   }
 }

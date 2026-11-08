@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { MAX_CHAPTER_PAGE_SIZE } from '../../shared/chapters/contracts'
 import { isBookFormat, isTaskId, type BookFormat } from '../../shared/domain'
 import { MAX_BOOK_BYTES } from '../../shared/models'
 import { createTxtLocator, type TxtLocator } from '../../shared/locator'
@@ -10,7 +11,7 @@ import { chapterInteger, chapterKeys, chapterRecord, isChapterGeneration, isChap
   parseTxtChapterOutline } from '../services/chapters/outline-validation'
 import { DatabaseConnection, StorageError } from './connection'
 
-export const MAX_CHAPTER_PAGE_SIZE = 128
+export { MAX_CHAPTER_PAGE_SIZE }
 export interface ChapterAnalysisState {
   readonly contentHash: string; readonly contentLength: number; readonly ruleVersion: number
   readonly generation: string; readonly chapterCount: number; readonly updatedAt: string
@@ -100,6 +101,22 @@ function storedChapter(row: unknown, book: ChapterBookSnapshot): StoredTxtChapte
     end: Object.freeze(createTxtLocator(end.offset, analysis.contentLength)), ruleVersion: analysis.ruleVersion, hidden: row.hidden === 1 })
 }
 
+function readChapters(database: DatabaseSync, book: ChapterBookSnapshot, afterOrder: number | null, includeHidden: boolean,
+  limit: number): StoredTxtChapter[] {
+  return database.prepare(`SELECT c.id, c.parent_id AS parentId, c.title, c.level, c.sort_order AS "order",
+    c.locator_schema_version AS schemaVersion, c.locator_format AS format,
+    CASE WHEN length(c.start_locator_json) <= 128 THEN c.start_locator_json END AS startJson,
+    CASE WHEN length(c.end_locator_json) <= 128 THEN c.end_locator_json END AS endJson,
+    c.rule_version AS ruleVersion, c.hidden,
+    CASE WHEN c.parent_id IS NULL THEN 1 ELSE EXISTS (SELECT 1 FROM chapters p
+      WHERE p.id = c.parent_id AND p.book_id = c.book_id AND p.level = 0 AND p.sort_order < c.sort_order
+        AND json_extract(p.start_locator_json, '$.offset') <= json_extract(c.start_locator_json, '$.offset')
+        AND json_extract(p.end_locator_json, '$.offset') >= json_extract(c.end_locator_json, '$.offset')) END AS parentValid
+    FROM chapters c WHERE c.book_id = ? AND c.sort_order > ? AND (? = 1 OR c.hidden = 0)
+    ORDER BY c.sort_order LIMIT ?`).all(book.bookId, afterOrder ?? -1, includeHidden ? 1 : 0, limit)
+    .map((row) => storedChapter(row, book))
+}
+
 export class SqliteChaptersRepository {
   private readDatabase: DatabaseSync | undefined
   private readEpoch = 0
@@ -140,6 +157,23 @@ export class SqliteChaptersRepository {
     return this.connection.run((db) => snapshot(db, bookId))
   }
 
+  /** A bounded, consistent read of the committed directory. No canonical text access. */
+  getVisibleOutline(bookId: string): { readonly book: ChapterBookSnapshot; readonly items: readonly StoredTxtChapter[] } {
+    if (!identifier(bookId)) invalid()
+    return this.withReadSnapshot(() => this.connection.run((db) => {
+      const book = snapshot(db, bookId)
+      const items = book.state === 'ready' ? readChapters(db, book, null, false, MAX_TXT_CHAPTERS + 1) : []
+      if (items.length > (book.analysis?.chapterCount ?? 0)) corrupt()
+      let previousOrder = -1, previousStart = -1
+      for (const item of items) {
+        if (item.order <= previousOrder || item.start.offset <= previousStart) corrupt()
+        previousOrder = item.order
+        previousStart = item.start.offset
+      }
+      return Object.freeze({ book, items: Object.freeze(items) })
+    }))
+  }
+
   getPage(bookId: string, request: ChapterPageRequest): ChapterPage {
     if (!identifier(bookId) || !chapterRecord(request) || !chapterKeys(request, ['afterOrder', 'limit', 'includeHidden', 'expectedGeneration']) ||
       !(request.afterOrder === null || chapterInteger(request.afterOrder, MAX_TXT_CHAPTERS - 1)) ||
@@ -151,18 +185,7 @@ export class SqliteChaptersRepository {
       if (!analysis || book.state === 'unsupported' || analysis.contentHash !== book.contentHash || analysis.contentLength !== book.contentLength) {
         return Object.freeze({ generation: analysis?.generation ?? null, items: Object.freeze([]), nextOrder: null })
       }
-      const rows = db.prepare(`SELECT c.id, c.parent_id AS parentId, c.title, c.level, c.sort_order AS "order",
-        c.locator_schema_version AS schemaVersion, c.locator_format AS format,
-        CASE WHEN length(c.start_locator_json) <= 128 THEN c.start_locator_json END AS startJson,
-        CASE WHEN length(c.end_locator_json) <= 128 THEN c.end_locator_json END AS endJson,
-        c.rule_version AS ruleVersion, c.hidden,
-        CASE WHEN c.parent_id IS NULL THEN 1 ELSE EXISTS (SELECT 1 FROM chapters p
-          WHERE p.id = c.parent_id AND p.book_id = c.book_id AND p.level = 0 AND p.sort_order < c.sort_order
-            AND json_extract(p.start_locator_json, '$.offset') <= json_extract(c.start_locator_json, '$.offset')
-            AND json_extract(p.end_locator_json, '$.offset') >= json_extract(c.end_locator_json, '$.offset')) END AS parentValid
-        FROM chapters c WHERE c.book_id = ? AND c.sort_order > ? AND (? = 1 OR c.hidden = 0)
-        ORDER BY c.sort_order LIMIT ?`).all(bookId, request.afterOrder ?? -1, request.includeHidden ? 1 : 0, request.limit + 1)
-      const parsed = rows.map((row) => storedChapter(row, book))
+      const parsed = readChapters(db, book, request.afterOrder, request.includeHidden, request.limit + 1)
       const items = Object.freeze(parsed.slice(0, request.limit))
       return Object.freeze({ generation: analysis.generation, items, nextOrder: parsed.length > request.limit ? items.at(-1)!.order : null })
     })

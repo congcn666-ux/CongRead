@@ -28,4 +28,9 @@ export const V1_IPC_CHANNELS = {
     query: 'search:v1:query',
     status: 'search:v1:status',
   },
+  chapters: {
+    status: 'chapters:v1:status',
+    page: 'chapters:v1:page',
+    locate: 'chapters:v1:locate',
+  },
 } as const

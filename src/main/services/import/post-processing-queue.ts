@@ -159,7 +159,7 @@ export class PostImportQueue {
         const id = randomUUID(), job = Object.freeze({ bookId: book.id, contentHash: book.contentHash })
         this.claims.set(key, id)
         try {
-          this.coordinator.enqueue({ id, type, execute: async (context) => {
+          this.coordinator.enqueue({ id, type, ...(type === 'analyze' ? { analysisBook: job } : {}), execute: async (context) => {
             try {
               const current = await this.library.get(job.bookId)
               if (current.contentHash !== job.contentHash || context.signal.aborted) throw new ImportError('CANCELLED')

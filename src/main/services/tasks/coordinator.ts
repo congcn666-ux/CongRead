@@ -1,5 +1,6 @@
 import { copyTaskSnapshot, isTaskId, isTaskType, MAX_SERIALIZED_TASK_SNAPSHOT_BYTES,
   type TaskSnapshot, type TaskType } from '../../../shared/domain'
+import { isSearchHash } from '../../../shared/search'
 import { MAX_TASK_SNAPSHOTS_EVENT_BYTES } from '../../../shared/validation'
 import { createTaskSnapshot, TaskStateTransitionError, transitionTask } from './state-machine'
 
@@ -25,8 +26,11 @@ export interface TaskSubmission {
   readonly id: string
   readonly type: TaskType
   readonly totalUnits?: number | null
+  readonly analysisBook?: AnalysisBook
   readonly execute: (context: TaskExecutionContext) => unknown
 }
+
+interface AnalysisBook { readonly bookId: string; readonly contentHash: string }
 
 export type TaskSnapshotListener = (snapshots: readonly TaskSnapshot[]) => void
 
@@ -69,6 +73,7 @@ export class TaskCoordinatorCapacityError extends Error {
 
 interface TaskEntry {
   snapshot: TaskSnapshot
+  readonly analysisBook: AnalysisBook | null
   readonly execute: TaskSubmission['execute']
 }
 interface ExecutionLifecycle {
@@ -127,10 +132,24 @@ export class TaskCoordinator {
   enqueue(submission: TaskSubmission): TaskSnapshot {
     if (this.#shuttingDown) throw new TaskCoordinatorShuttingDownError()
     let id: unknown, type: unknown, totalUnits: unknown, execute: unknown
+    let analysisBook: AnalysisBook | null = null
     try {
       if (!submission || typeof submission !== 'object' || Array.isArray(submission)) throw new TaskCoordinatorInputError()
       const candidate = submission as unknown as Record<string, unknown>
       id = candidate.id; type = candidate.type; totalUnits = candidate.totalUnits; execute = candidate.execute
+      const book = candidate.analysisBook as AnalysisBook | undefined
+      if (book !== undefined) {
+        if (!book || typeof book !== 'object' || Array.isArray(book) ||
+          ![Object.prototype, null].includes(Object.getPrototypeOf(book)) ||
+          Object.keys(book).length !== 2 || !Object.hasOwn(book, 'bookId') || !Object.hasOwn(book, 'contentHash')) {
+          throw new TaskCoordinatorInputError()
+        }
+        const { bookId, contentHash } = book
+        if (type !== 'analyze' || !isTaskId(bookId) || bookId.length > 128 || bookId.trim() !== bookId || !isSearchHash(contentHash)) {
+          throw new TaskCoordinatorInputError()
+        }
+        analysisBook = { bookId, contentHash }
+      }
     } catch {
       throw new TaskCoordinatorInputError()
     }
@@ -143,7 +162,7 @@ export class TaskCoordinator {
       throw new TaskCoordinatorInputError()
     }
     this.#makeRoom()
-    this.#entries.set(id, { snapshot, execute: execute as TaskSubmission['execute'] })
+    this.#entries.set(id, { snapshot, analysisBook, execute: execute as TaskSubmission['execute'] })
     this.#queue.push(id)
     this.#notify()
     this.#scheduleDispatch()
@@ -158,6 +177,15 @@ export class TaskCoordinator {
 
   list(): readonly TaskSnapshot[] {
     return Object.freeze([...this.#entries.values()].map(({ snapshot }) => copyTaskSnapshot(snapshot)))
+  }
+
+  /** Uses retained entries and submission order. No association is exposed in the task stream. */
+  getLatestAnalysisTask(bookId: string, contentHash: string): TaskSnapshot | null {
+    let latest: TaskSnapshot | null = null
+    for (const entry of this.#entries.values()) {
+      if (entry.analysisBook?.bookId === bookId && entry.analysisBook.contentHash === contentHash) latest = entry.snapshot
+    }
+    return latest === null ? null : copyTaskSnapshot(latest)
   }
 
   cancel(id: string): boolean {

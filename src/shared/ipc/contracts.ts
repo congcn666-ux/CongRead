@@ -137,3 +137,6 @@ export interface SearchStatusRequest {
   readonly bookId: string
 }
 export type SearchStatusResponse = IpcResult<SearchIndexStatus>
+
+export type { ChapterLocateRequest, ChapterLocateResponse, ChapterPageRequest, ChapterPageResponse,
+  ChapterStatusRequest, ChapterStatusResponse } from '../chapters/contracts'

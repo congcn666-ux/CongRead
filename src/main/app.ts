@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
 import { registerSearchIpc } from './ipc/register-search-ipc'
+import { registerChapterIpc } from './ipc/register-chapter-ipc'
 import { trustIpcWebContents } from './ipc/trusted-sender'
 import { TaskCoordinator } from './services/tasks/coordinator'
 import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycle'
@@ -18,6 +19,7 @@ import { createIndexProcessor } from './services/search/index-processor'
 import { createSearchRuntime } from './services/search/runtime'
 import { createChapterProcessor } from './services/chapters/processor'
 import { ChapterMaintenance } from './services/chapters/maintenance'
+import { ChapterNavigation } from './services/chapters/navigation'
 import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
 import { backgroundTestWindowOptions, backgroundTestWebPreferences, installBackgroundTestWindow } from './testing/background-window'
 
@@ -173,7 +175,10 @@ app.whenReady().then(async () => {
     }
     failureStage = 'ipc_registration'
     disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
+    let disposeChapters = (): void => undefined
     try {
+      disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
+        storage.backend === 'sqlite' ? storage.repositories.chapters : undefined))
       disposeTasks = registerTaskIpc(coordinator)
       try {
         const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue, { chapters,
@@ -182,11 +187,12 @@ app.whenReady().then(async () => {
         chaptersCommitted = search.chaptersCommitted
         try {
           const disposeSearchIpc = registerSearchIpc(search.service)
-          closeSearch = () => { closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }
+          closeSearch = () => { disposeChapters(); closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }
           startSearchMaintenance = search.start
         } catch (error) { search.dispose(); throw error }
       } catch (error) { disposeTasks(); throw error }
     } catch (error) {
+      disposeChapters()
       disposeRepositories()
       throw error
     }

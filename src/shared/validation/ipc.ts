@@ -1,4 +1,6 @@
 import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
+import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
+  isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
 import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
@@ -56,6 +58,9 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.tasks.cancel
   | typeof V1_IPC_CHANNELS.search.query
   | typeof V1_IPC_CHANNELS.search.status
+  | typeof V1_IPC_CHANNELS.chapters.status
+  | typeof V1_IPC_CHANNELS.chapters.page
+  | typeof V1_IPC_CHANNELS.chapters.locate
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set([
   'INVALID_REQUEST',
@@ -273,6 +278,12 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       try { parseBookSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
       return hasExactKeys(value, ['schemaVersion', 'bookId']) && value.schemaVersion === 1 && isSearchBookId(value.bookId)
+    case V1_IPC_CHANNELS.chapters.status:
+      return isChapterStatusRequest(value)
+    case V1_IPC_CHANNELS.chapters.page:
+      return isChapterPageRequest(value)
+    case V1_IPC_CHANNELS.chapters.locate:
+      return isChapterLocateRequest(value)
   }
 }
 
@@ -321,6 +332,15 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
           isSearchIndexStatus(candidate) && candidate.bookId === (request as SearchStatusRequest).bookId) && boundedSearchResponse(value)
       } catch { return false }
+    case V1_IPC_CHANNELS.chapters.status:
+      try { return isChapterStatusRequest(request) && isResult(value, (candidate) => chapterStatusMatches(candidate, request)) }
+      catch { return false }
+    case V1_IPC_CHANNELS.chapters.page:
+      try { return isChapterPageRequest(request) && isResult(value, (candidate) => chapterPageMatches(candidate, request)) }
+      catch { return false }
+    case V1_IPC_CHANNELS.chapters.locate:
+      try { return isChapterLocateRequest(request) && isResult(value, (candidate) => chapterLocationMatches(candidate, request)) }
+      catch { return false }
   }
 }
 

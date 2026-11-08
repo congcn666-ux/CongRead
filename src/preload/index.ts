@@ -27,6 +27,12 @@ import {
   type SearchQueryResponse,
   type SearchStatusRequest,
   type SearchStatusResponse,
+  type ChapterLocateRequest,
+  type ChapterLocateResponse,
+  type ChapterPageRequest,
+  type ChapterPageResponse,
+  type ChapterStatusRequest,
+  type ChapterStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
 import type { ReaderSettings } from '../shared/models'
@@ -54,6 +60,10 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
       request = normalized
     } else if (channel === V1_IPC_CHANNELS.search.status) {
       request = { schemaVersion: 1, bookId: (request as SearchStatusRequest).bookId }
+    } else if (channel === V1_IPC_CHANNELS.chapters.locate) {
+      const { bookId, revision, contentHash, locator } = request as ChapterLocateRequest
+      request = { schemaVersion: 1, bookId, revision, contentHash,
+        locator: { schemaVersion: 1, format: 'txt', offset: locator.offset } }
     }
     const response: unknown = await ipcRenderer.invoke(channel, request)
     if (!validateV1IpcResponse(channel, response, request)) {
@@ -153,6 +163,11 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<SearchQueryResponse>(V1_IPC_CHANNELS.search.query, request),
     status: (request: SearchStatusRequest): Promise<SearchStatusResponse> =>
       invokeV1<SearchStatusResponse>(V1_IPC_CHANNELS.search.status, request),
+  }),
+  chapters: Object.freeze({
+    status: (request: ChapterStatusRequest) => invokeV1<ChapterStatusResponse>(V1_IPC_CHANNELS.chapters.status, request),
+    page: (request: ChapterPageRequest) => invokeV1<ChapterPageResponse>(V1_IPC_CHANNELS.chapters.page, request),
+    locate: (request: ChapterLocateRequest) => invokeV1<ChapterLocateResponse>(V1_IPC_CHANNELS.chapters.locate, request),
   }),
 })
 

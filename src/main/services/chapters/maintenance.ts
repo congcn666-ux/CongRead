@@ -118,7 +118,7 @@ export class ChapterMaintenance {
               this.check(signal)
               try {
                 const taskId = randomUUID(), job = Object.freeze({ bookId: id, contentHash: facts.contentHash })
-                task = this.coordinator.enqueue({ id: taskId, type: 'analyze', execute: (context) => this.processor(job, context) })
+                task = this.coordinator.enqueue({ id: taskId, type: 'analyze', analysisBook: job, execute: (context) => this.processor(job, context) })
                 this.owned.add(taskId)
                 break
               } catch (error) {

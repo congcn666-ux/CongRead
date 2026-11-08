@@ -91,10 +91,13 @@ describe.each(['json', 'sqlite'] as const)('%s 后处理分发与独立确认', 
     const book = await service.import(source)
     await vi.waitFor(() => { expect(analyzed).toEqual([4]); expect(indexed).toEqual([4]) })
     const snapshots = coordinator.list(), analyzeId = snapshots.find((task) => task.type === 'analyze')!.id, indexId = snapshots.find((task) => task.type === 'index')!.id
+    expect(coordinator.getLatestAnalysisTask(book.id, book.contentHash)).toMatchObject({ id: analyzeId, state: 'running' })
+    expect(coordinator.getLatestAnalysisTask(book.id, 'a'.repeat(64))).toBeNull()
     expect((await service.read(book.id)).text).toContain('第二章')
     expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze', 'index'])
     expect(await queue.dispatch(book)).toEqual([])
     analyze.resolve(); await terminal(coordinator, analyzeId, 'succeeded')
+    expect(coordinator.getLatestAnalysisTask(book.id, book.contentHash)).toMatchObject({ id: analyzeId, state: 'succeeded' })
     expect((await readPostImportWork(userData, book))?.pending).toEqual(['index'])
     index.resolve(); await terminal(coordinator, indexId, 'succeeded')
     expect((await readPostImportWork(userData, book))?.pending).toEqual([])

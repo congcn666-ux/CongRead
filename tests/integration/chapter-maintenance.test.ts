@@ -61,6 +61,11 @@ it('旧书无待办时用真实 Worker 自动补齐目录，重启扫描不重�
   const snapshots = books.map((book) => context.chapters.getSnapshot(book.id))
   expect(snapshots.map((book) => book.analysis?.chapterCount).sort()).toEqual([0, 2])
   expect(snapshots.every((book) => book.state === 'ready')).toBe(true)
+  for (const book of books) {
+    expect(tasks.getLatestAnalysisTask(book.id, book.contentHash)).toMatchObject({ type: 'analyze', state: 'succeeded' })
+    expect(tasks.getLatestAnalysisTask(book.id, 'a'.repeat(64))).toBeNull()
+  }
+  expect(tasks.getLatestAnalysisTask('missing', books[0]!.contentHash)).toBeNull()
   expect(await maintenance!.startAll().done).toEqual({ state: 'completed', visited: 2, queued: 0, ready: 2, failed: 0, unsupported: 0 })
   expect(books.map((book) => context.chapters.getSnapshot(book.id).analysis?.generation)).toEqual(
     snapshots.map((book) => book.analysis?.generation))

@@ -1,9 +1,10 @@
 import { createTxtLocator, type TxtLocator } from '../../../shared/locator'
+import { MAX_TXT_CHAPTERS } from '../../../shared/chapters/contracts'
 import { AppError } from '../errors'
 import { assertChapterAnalysisNotCancelled, type ChapterAnalysisOptions, type ChapterHeadingKind } from './candidates'
 import { selectTxtChapterCandidates, TXT_CHAPTER_RULE_VERSION } from './scoring'
 
-export const MAX_TXT_CHAPTERS = 20_000
+export { MAX_TXT_CHAPTERS }
 export interface TxtChapterOutlineEntry {
   readonly title: string
   readonly kind: ChapterHeadingKind
