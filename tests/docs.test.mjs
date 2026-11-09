@@ -188,6 +188,11 @@ for (const moduleFile of v1TaskModules) {
     if (taskItem[1] === 'x' && !/（实现：`[0-9a-f]{7,40}`）/.test(taskItem[3])) {
       throw new Error(`${moduleFile} 的已完成任务 ${taskItem[2]} 缺少实现 commit SHA`)
     }
+    if (taskItem[1] === 'x') {
+      const unfinishedChild = taskItems.find((child) => child[1] !== 'x' && child[2].startsWith(taskItem[2]) &&
+        /^[A-Z]/.test(child[2].slice(taskItem[2].length)))
+      if (unfinishedChild) throw new Error(`${moduleFile} 的已完成任务 ${taskItem[2]} 仍有未完成子项 ${unfinishedChild[2]}`)
+    }
   }
 
   const progressLine = progressContent
