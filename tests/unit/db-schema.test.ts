@@ -34,7 +34,7 @@ describe('首版数据库结构', () => {
     const db = database()
     const tables = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string; sql: string }>
     expect(tables.map(({ name }) => name)).toEqual([
-      'annotations', 'assets', 'book_tags', 'books', 'chapter_analyses', 'chapters', 'import_items', 'import_jobs',
+      'annotations', 'assets', 'book_tags', 'books', 'chapter_analyses', 'chapter_hidden_choices', 'chapter_hidden_state', 'chapters', 'import_items', 'import_jobs',
       'legacy_migration_completion', 'reader_settings', 'reading_progress', 'reading_sessions',
       'schema_migrations', 'tags',
     ])
@@ -81,6 +81,7 @@ describe('首版数据库结构', () => {
       { version: 1, name: 'initial_schema' },
       { version: 2, name: 'legacy_migration_completion' },
       { version: 3, name: 'chapter_analysis_state' },
+      { version: 4, name: 'chapter_hidden_choices' },
     ])
   })
 

@@ -106,12 +106,13 @@ describe('F01-05B 章节 Repository', () => {
   })
 
   it('移除父卷并重新分层/改名/排序，保留同一章节引用和隐藏标记；只移除过时关系', async () => {
-    const { replace, page, db, outline, data } = await setup()
+    const { replace, page, db, outline, data, context, book } = await setup()
     replace()
     const original = page().items, volume = original[0], child = original[1]
     bookmark(db, 'child-mark', 'book-1', child.id, child.start.offset)
     bookmark(db, 'volume-mark', 'book-1', volume.id, 0)
-    db.prepare('UPDATE chapters SET hidden = 1 WHERE id = ?').run(child.id)
+    context.chapters.hideChapter({ bookId: book.id, contentHash: book.contentHash, chapterId: child.id,
+      expectedRevision: 0, expectedGeneration: gen1 })
     const beforeBook = data().books, beforeProgress = data().reading_progress
     const next = { ...outline, ruleVersion: 2, chapters: outline.chapters.slice(1).map((entry, order) => ({
       ...entry, title: order === 0 ? '第一章 改名' : entry.title, order, level: 0 as const, parentOrder: null,

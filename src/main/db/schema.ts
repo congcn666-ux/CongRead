@@ -1,4 +1,5 @@
 import type { SchemaMigration } from './migrations'
+import { migrateHiddenChapterChoices } from './chapter-hidden-migration'
 
 // For MVP TXT books, content_hash remains the SHA-256 of normalized decoded UTF-8 text.
 
@@ -305,6 +306,39 @@ CREATE TABLE chapter_analyses (
   updated_at TEXT NOT NULL CHECK(length(updated_at) BETWEEN 20 AND 35),
   FOREIGN KEY (book_id, locator_format) REFERENCES books(id, format) ON DELETE CASCADE
 ) STRICT;
+`,
+  }),
+  Object.freeze({
+    version: 4,
+    name: 'chapter_hidden_choices',
+    data: Object.freeze({ id: 'chapter-hidden-backfill-v1', run: migrateHiddenChapterChoices }),
+    sql: String.raw`
+CREATE TABLE chapter_hidden_state (
+  book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+  choice_count INTEGER NOT NULL CHECK(choice_count BETWEEN 0 AND 100000)
+) STRICT;
+CREATE TABLE chapter_hidden_choices (
+  book_id TEXT NOT NULL,
+  locator_format TEXT NOT NULL CHECK(locator_format = 'txt'),
+  content_hash TEXT NOT NULL CHECK(length(content_hash) = 64 AND instr(content_hash, char(0)) = 0 AND content_hash NOT GLOB '*[^0-9a-f]*'),
+  content_length INTEGER NOT NULL CHECK(content_length BETWEEN 1 AND 41943040),
+  start_offset INTEGER NOT NULL CHECK(start_offset >= 0 AND start_offset < content_length),
+  title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 64),
+  created_at TEXT NOT NULL CHECK(length(created_at) BETWEEN 20 AND 35),
+  PRIMARY KEY(book_id, content_hash, start_offset),
+  FOREIGN KEY(book_id, locator_format) REFERENCES books(id, format) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER chapter_hidden_insert AFTER INSERT ON chapter_hidden_choices BEGIN
+  INSERT INTO chapter_hidden_state(book_id, revision, choice_count) VALUES (NEW.book_id, 1, 1)
+    ON CONFLICT(book_id) DO UPDATE SET revision = revision + 1, choice_count = choice_count + 1;
+END;
+CREATE TRIGGER chapter_hidden_delete AFTER DELETE ON chapter_hidden_choices BEGIN
+  UPDATE chapter_hidden_state SET revision = revision + 1, choice_count = choice_count - 1 WHERE book_id = OLD.book_id;
+END;
+CREATE TRIGGER chapter_hidden_immutable BEFORE UPDATE ON chapter_hidden_choices BEGIN
+  SELECT RAISE(ABORT, 'hidden choices must be removed and reinserted');
+END;
 `,
   }),
 ])

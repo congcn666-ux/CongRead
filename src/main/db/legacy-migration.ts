@@ -470,6 +470,7 @@ function validateImportedData(
     return fail('VALIDATION_FAILED')
   }
   for (const table of [
+    ...(DATABASE_MIGRATIONS.length >= 4 ? ['chapter_hidden_choices', 'chapter_hidden_state'] : []),
     ...(DATABASE_MIGRATIONS.length >= 3 ? ['chapter_analyses'] : []),
     'chapters',
     'annotations',

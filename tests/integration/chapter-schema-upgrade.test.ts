@@ -9,6 +9,8 @@ import { DATABASE_MIGRATIONS } from '../../src/main/db/schema'
 import { migrationSetHash, type SchemaMigration } from '../../src/main/db/migrations'
 import type { PreparedApplicationStorage } from '../../src/main/db/storage-startup'
 import type { Book } from '../../src/shared/models'
+import { createTxtChapterId } from '../../src/main/db/chapters-repository'
+import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
 
 const now = '2026-10-12T00:00:00.000Z'
 const runId = 'c'.repeat(32)
@@ -109,6 +111,39 @@ async function createV2(stable = true) {
 }
 
 describe('F01-05A 已发布 v2 的目录元数据升级', () => {
+  it('已发布v3的隐藏目录升级到v4并重入，保留完成链、JSON、正文和迁移后阅读事实', async () => {
+    const { book, body } = await writeLegacy()
+    const v3 = await startupWith(DATABASE_MIGRATIONS.slice(0, 3))
+    expect(v3.backend).toBe('sqlite'); expect(await v3.markStable()).toBe('created')
+    await v3.repositories!.library.updateProgress(book.id, 82)
+    await v3.repositories!.settings.update({ fontSize: 29 }); v3.close()
+    const content = await readFile(path.join(root, body), 'utf8'), outline = analyzeTxtChapters(content)
+    inspect((db) => {
+      const ids = outline.chapters.map((row) => createTxtChapterId(book.id, book.contentHash, row.start.offset))
+      for (const row of outline.chapters) db.prepare(`INSERT INTO chapters (id, book_id, parent_id, title, level, sort_order,
+        locator_schema_version, locator_format, start_locator_json, end_locator_json, rule_version, hidden)
+        VALUES (?, ?, ?, ?, ?, ?, 1, 'txt', ?, ?, 1, ?)`).run(ids[row.order], book.id,
+          row.parentOrder === null ? null : ids[row.parentOrder], row.title, row.level, row.order,
+          JSON.stringify(row.start), JSON.stringify(row.end), row.order === 1 ? 1 : 0)
+      db.prepare("INSERT INTO chapter_analyses VALUES (?, 'txt', ?, ?, 1, ?, ?, ?)")
+        .run(book.id, book.contentHash, book.contentLength, '11111111-1111-4111-8111-111111111111', outline.chapters.length, now)
+    }, false)
+    const before = facts(), migrations = inspect((db) => db.prepare('SELECT * FROM schema_migrations').all())
+    const retained = await files(['library.json', 'settings.json', body, 'congread-migration.stable.json',
+      `congread-migration-${runId}.marker.complete.json`, `congread-migration-${runId}.snapshot.json`])
+    for (let n = 0; n < 2; n++) {
+      const current = await startupWith()
+      expect(current.backend).toBe('sqlite')
+      expect((await current.repositories!.library.get(book.id)).progress.anchorOffset).toBe(82)
+      expect(await current.repositories!.settings.get()).toEqual({ fontSize: 29 })
+      expect(current.repositories!.chapters.getHiddenSnapshot(book.id)).toMatchObject({ revision: 1, totalChoices: 1, matchingChoices: 1 })
+      expect(await current.markStable()).toBe('ready'); current.close()
+      expect(facts()).toEqual(before)
+      expect(inspect((db) => db.prepare('SELECT * FROM schema_migrations WHERE version <= 3').all())).toEqual(migrations)
+      await expectFiles(retained)
+    }
+  })
+
   it('历史 v2 精确准备态 pending 可补完后再升级，未把准备态门禁放宽为活动库逻辑检查', async () => {
     const { body } = await writeLegacy()
     vi.resetModules()
@@ -126,7 +161,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     expect(await current.markStable()).toBe('created')
     current.close()
     await expectFiles(retained)
-    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
     expect(await readdir(root)).not.toContain(path.basename(pending))
   })
 
@@ -178,7 +213,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
         inspect((db) => {
           if (kind === 'checksum') db.exec("UPDATE schema_migrations SET checksum = 'tampered' WHERE version = 1")
           if (kind === 'gap') db.exec('DELETE FROM schema_migrations WHERE version = 1')
-          if (kind === 'future') db.prepare('INSERT INTO schema_migrations VALUES (4, ?, ?, ?)').run('unknown', 'f'.repeat(64), now)
+          if (kind === 'future') db.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(DATABASE_MIGRATIONS.length + 1, 'unknown', 'f'.repeat(64), now)
           if (kind === 'completion-hash') db.prepare('UPDATE legacy_migration_completion SET migration_set_hash = ?').run('f'.repeat(64))
         }, false)
       } else {
@@ -223,7 +258,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     current.close()
     inspect((db) => {
       if (kind === 'checksum') db.prepare('UPDATE schema_migrations SET checksum = ? WHERE version = 3').run('f'.repeat(64))
-      else db.prepare('INSERT INTO schema_migrations VALUES (4, ?, ?, ?)').run('unknown', 'f'.repeat(64), now)
+      else db.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(DATABASE_MIGRATIONS.length + 1, 'unknown', 'f'.repeat(64), now)
     }, false)
     const before = await files(['congread.sqlite'])
     const rejected = await startupWith()
@@ -233,13 +268,19 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     await expectFiles(previous.retained)
   })
 
-  it('新的 v3 完成证明不能绑定被降到 v2 的数据库', async () => {
+  it.each([3, 4])('新的 v%i 完成证明不能绑定被完整降一级的数据库', async (version) => {
     await writeLegacy()
-    const current = await startupWith()
+    const current = await startupWith(DATABASE_MIGRATIONS.slice(0, version))
     expect(current.backend).toBe('sqlite')
     expect(await current.markStable()).toBe('created')
     current.close()
-    inspect((db) => db.exec('DROP TABLE chapter_analyses; DELETE FROM schema_migrations WHERE version = 3'), false)
+    inspect((db) => {
+      if (version === 4) db.exec('DROP TABLE chapter_hidden_choices; DROP TABLE chapter_hidden_state')
+      else db.exec('DROP TABLE chapter_analyses')
+      db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(version)
+      expect(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())
+        .toEqual(DATABASE_MIGRATIONS.slice(0, version - 1).map((migration) => ({ version: migration.version })))
+    }, false)
     const before = await files(['congread.sqlite', 'congread-migration.stable.json', `congread-migration-${runId}.marker.complete.json`])
     const rejected = await startupWith()
     expect(rejected.backend).toBe('legacy')

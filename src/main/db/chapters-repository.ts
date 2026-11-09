@@ -10,6 +10,8 @@ import { TXT_CHAPTER_RULE_VERSION } from '../services/chapters/scoring'
 import { chapterInteger, chapterKeys, chapterRecord, isChapterGeneration, isChapterHash, isChapterLocator, isChapterTitle,
   parseTxtChapterOutline } from '../services/chapters/outline-validation'
 import { DatabaseConnection, StorageError } from './connection'
+import { hiddenChoice, hiddenState, HIDDEN_CHOICE_SELECT, MAX_HIDDEN_CHAPTER_CHOICES,
+  type ChapterHiddenState, type HiddenChapterChoice } from './chapter-hidden-facts'
 
 export { MAX_CHAPTER_PAGE_SIZE }
 export interface ChapterAnalysisState {
@@ -38,6 +40,27 @@ export interface ReplaceTxtChaptersInput {
   readonly bookId: string; readonly contentHash: string; readonly expectedGeneration: string | null
   readonly generation: string; readonly outline: TxtChapterOutline
 }
+export interface HiddenChapterSnapshot extends ChapterHiddenState {
+  readonly book: ChapterBookSnapshot
+  readonly matchingChoices: number
+}
+export interface HiddenChapterPageRequest {
+  readonly contentHash: string; readonly afterOffset: number | null; readonly limit: number
+  readonly expectedRevision: number; readonly expectedGeneration: string | null
+}
+export interface HiddenChapterPage extends HiddenChapterSnapshot {
+  readonly items: readonly HiddenChapterChoice[]; readonly nextOffset: number | null
+}
+interface HiddenMutation {
+  readonly bookId: string; readonly contentHash: string
+  readonly expectedRevision: number; readonly expectedGeneration: string | null
+}
+export interface HideChapterInput extends HiddenMutation { readonly chapterId: string }
+export interface RestoreHiddenChapterInput extends HiddenMutation { readonly startOffset: number }
+export interface ChapterVisibilityContext {
+  readonly book: ChapterBookSnapshot; readonly hidden: ChapterHiddenState; readonly items: readonly StoredTxtChapter[]
+}
+export type AssertChapterVisibility = (current: ChapterVisibilityContext) => void
 
 function invalid(): never { throw new AppError('INVALID_REQUEST', '章节存储请求无效。') }
 function corrupt(): never { throw new StorageError('CORRUPT') }
@@ -116,6 +139,31 @@ function readChapters(database: DatabaseSync, book: ChapterBookSnapshot, afterOr
     ORDER BY c.sort_order LIMIT ?`).all(book.bookId, afterOrder ?? -1, includeHidden ? 1 : 0, limit)
     .map((row) => storedChapter(row, book))
 }
+export { snapshot as readChapterSnapshot, readChapters as readStoredChapters }
+
+/** Also used inside write transactions; it never starts a nested read transaction. */
+export function readChapterVisibility(database: DatabaseSync, bookId: string): ChapterVisibilityContext {
+  const book = snapshot(database, bookId)
+  const items = book.analysis ? readChapters(database, book, null, true, MAX_TXT_CHAPTERS + 1) : []
+  if (items.length !== (book.analysis?.chapterCount ?? 0) || items.some((item, index) =>
+    item.order !== index || (index > 0 && item.start.offset <= items[index - 1].start.offset))) corrupt()
+  return Object.freeze({ book, items: Object.freeze(items), hidden: hiddenState(database, bookId) })
+}
+
+function checkHiddenMutation(input: unknown, field: 'chapterId' | 'startOffset', assertCurrent?: AssertChapterVisibility): asserts input is HiddenMutation {
+  if (!chapterRecord(input) || !chapterKeys(input, ['bookId', 'contentHash', 'expectedRevision', 'expectedGeneration', field]) ||
+    !identifier(input.bookId) || !isChapterHash(input.contentHash) || !chapterInteger(input.expectedRevision, Number.MAX_SAFE_INTEGER) ||
+    !nullableGeneration(input.expectedGeneration) || (field === 'chapterId' ? !identifier(input.chapterId)
+      : !chapterInteger(input.startOffset, MAX_BOOK_BYTES * 2 - 1)) ||
+    (assertCurrent !== undefined && (typeof assertCurrent !== 'function' || assertCurrent.constructor.name === 'AsyncFunction'))) invalid()
+}
+
+function checkVisibility(current: ChapterVisibilityContext, input: HiddenMutation, assertCurrent?: AssertChapterVisibility): void {
+  const { book, hidden } = current
+  if (book.format !== 'txt' || book.deletedAt !== null || book.contentHash !== input.contentHash ||
+    hidden.revision !== input.expectedRevision || (book.analysis?.generation ?? null) !== input.expectedGeneration) conflict()
+  if (assertCurrent && assertCurrent(current) !== undefined) invalid()
+}
 
 export class SqliteChaptersRepository {
   private readDatabase: DatabaseSync | undefined
@@ -191,6 +239,87 @@ export class SqliteChaptersRepository {
     })
   }
 
+  getHiddenSnapshot(bookId: string): HiddenChapterSnapshot {
+    if (!identifier(bookId)) invalid()
+    return this.withReadSnapshot(() => this.connection.run((db) => {
+      const book = snapshot(db, bookId), state = hiddenState(db, bookId)
+      const count = db.prepare('SELECT count(*) AS n FROM chapter_hidden_choices WHERE book_id = ? AND content_hash = ?')
+        .get(bookId, book.contentHash)?.n
+      if (!chapterInteger(count, state.totalChoices)) corrupt()
+      return Object.freeze({ book, ...state, matchingChoices: count })
+    }))
+  }
+
+  getHiddenPage(bookId: string, request: HiddenChapterPageRequest): HiddenChapterPage {
+    if (!identifier(bookId) || !chapterRecord(request) || !chapterKeys(request,
+      ['contentHash', 'afterOffset', 'limit', 'expectedRevision', 'expectedGeneration']) || !isChapterHash(request.contentHash) ||
+      !(request.afterOffset === null || chapterInteger(request.afterOffset, MAX_BOOK_BYTES * 2 - 1)) ||
+      !chapterInteger(request.limit, MAX_CHAPTER_PAGE_SIZE, 1) || !chapterInteger(request.expectedRevision, Number.MAX_SAFE_INTEGER) ||
+      !nullableGeneration(request.expectedGeneration)) invalid()
+    return this.withReadSnapshot(() => this.connection.run((db) => {
+      const book = snapshot(db, bookId), state = hiddenState(db, bookId)
+      if (book.contentHash !== request.contentHash || state.revision !== request.expectedRevision ||
+        (book.analysis?.generation ?? null) !== request.expectedGeneration) conflict()
+      const count = db.prepare('SELECT count(*) AS n FROM chapter_hidden_choices WHERE book_id = ? AND content_hash = ?')
+        .get(bookId, request.contentHash)?.n
+      if (!chapterInteger(count, state.totalChoices)) corrupt()
+      const rows = db.prepare(`${HIDDEN_CHOICE_SELECT} WHERE book_id = ? AND content_hash = ? AND start_offset > ?
+        ORDER BY start_offset LIMIT ?`).all(bookId, request.contentHash, request.afterOffset ?? -1, request.limit + 1).map(hiddenChoice)
+      if (rows.some((row) => row.contentLength !== book.contentLength)) corrupt()
+      const items = Object.freeze(rows.slice(0, request.limit))
+      return Object.freeze({ book, ...state, matchingChoices: count, items,
+        nextOffset: rows.length > request.limit ? items.at(-1)!.start.offset : null })
+    }))
+  }
+
+  hideChapter(input: HideChapterInput, assertCurrent?: AssertChapterVisibility): ChapterHiddenState {
+    checkHiddenMutation(input, 'chapterId', assertCurrent)
+    const createdAt = this.now()
+    if (!timestamp(createdAt)) throw new StorageError('FAILED')
+    return this.connection.transaction((db) => {
+      const current = readChapterVisibility(db, input.bookId)
+      checkVisibility(current, input, assertCurrent)
+      if (current.book.state !== 'ready') conflict()
+      const chapter = current.items.find((item) => item.id === input.chapterId)
+      if (!chapter) conflict()
+      const existing = db.prepare(`${HIDDEN_CHOICE_SELECT} WHERE book_id = ? AND content_hash = ? AND start_offset = ?`)
+        .get(input.bookId, input.contentHash, chapter.start.offset)
+      if (existing) {
+        const choice = hiddenChoice(existing)
+        if (choice.contentLength !== current.book.contentLength) corrupt()
+      }
+      else {
+        if (current.hidden.totalChoices >= MAX_HIDDEN_CHAPTER_CHOICES) throw new AppError('STORAGE_FAILED', '隐藏记录已达每书十万项上限，请先恢复不需要的记录。')
+        db.prepare(`INSERT INTO chapter_hidden_choices
+          (book_id, locator_format, content_hash, content_length, start_offset, title, created_at) VALUES (?, 'txt', ?, ?, ?, ?, ?)`)
+          .run(input.bookId, input.contentHash, current.book.contentLength, chapter.start.offset, chapter.title, createdAt)
+      }
+      if (db.prepare('UPDATE chapters SET hidden = 1 WHERE book_id = ? AND id = ?').run(input.bookId, chapter.id).changes !== 1) conflict()
+      return hiddenState(db, input.bookId)
+    })
+  }
+
+  restoreHiddenChapter(input: RestoreHiddenChapterInput, assertCurrent?: AssertChapterVisibility): ChapterHiddenState {
+    checkHiddenMutation(input, 'startOffset', assertCurrent)
+    return this.connection.transaction((db) => {
+      const current = readChapterVisibility(db, input.bookId)
+      checkVisibility(current, input, assertCurrent)
+      const existing = db.prepare(`${HIDDEN_CHOICE_SELECT} WHERE book_id = ? AND content_hash = ? AND start_offset = ?`)
+        .get(input.bookId, input.contentHash, input.startOffset)
+      if (existing) {
+        const choice = hiddenChoice(existing)
+        if (choice.contentLength !== current.book.contentLength) corrupt()
+        db.prepare('DELETE FROM chapter_hidden_choices WHERE book_id = ? AND content_hash = ? AND start_offset = ?')
+          .run(input.bookId, input.contentHash, input.startOffset)
+      }
+      // The independent choice is authoritative, including an idempotent restore
+      // after a projection-only edit. Never report success while leaving it hidden.
+      db.prepare('UPDATE chapters SET hidden = 0 WHERE book_id = ? AND id = ?')
+        .run(input.bookId, createTxtChapterId(input.bookId, input.contentHash, input.startOffset))
+      return hiddenState(db, input.bookId)
+    })
+  }
+
   /** Synchronous Main transaction: no await, worker work, body reads, or partial publication. */
   replace(input: ReplaceTxtChaptersInput, assertSourceCurrent?: () => void): ChapterAnalysisState {
     if (!chapterRecord(input) || !chapterKeys(input, ['bookId', 'contentHash', 'expectedGeneration', 'generation', 'outline']) ||
@@ -209,6 +338,9 @@ export class SqliteChaptersRepository {
         (book.analysis?.generation ?? null) !== expectedGeneration || (book.analysis && book.analysis.ruleVersion > outline.ruleVersion)) conflict()
       // BEGIN IMMEDIATE may have waited on another writer. Probe after acquiring the lock.
       assertSource()
+      hiddenState(db, bookId)
+      if (db.prepare(`SELECT 1 FROM chapter_hidden_choices WHERE book_id = ? AND content_hash = ?
+        AND content_length != ? LIMIT 1`).get(bookId, contentHash, outline.contentLength)) corrupt()
       const previous = db.prepare('SELECT sort_order AS "order" FROM chapters WHERE book_id = ? LIMIT ?').all(bookId, MAX_TXT_CHAPTERS + 1)
       if (previous.length > MAX_TXT_CHAPTERS || previous.some((row) => !chapterInteger(row.order, MAX_TXT_CHAPTERS - 1)) ||
         (book.analysis && previous.length !== book.analysis.chapterCount)) corrupt()
@@ -217,16 +349,18 @@ export class SqliteChaptersRepository {
       db.prepare('UPDATE chapters SET sort_order = sort_order + ? WHERE book_id = ?').run(MAX_TXT_CHAPTERS, bookId)
       const ids = outline.chapters.map((entry) => createTxtChapterId(bookId, contentHash, entry.start.offset))
       const upsert = db.prepare(`INSERT INTO chapters (id, book_id, parent_id, title, level, sort_order,
-        locator_schema_version, locator_format, start_locator_json, end_locator_json, rule_version)
-        VALUES (?, ?, ?, ?, ?, ?, 1, 'txt', ?, ?, ?)
+        locator_schema_version, locator_format, start_locator_json, end_locator_json, rule_version, hidden)
+        VALUES (?, ?, ?, ?, ?, ?, 1, 'txt', ?, ?, ?, EXISTS (SELECT 1 FROM chapter_hidden_choices
+          WHERE book_id = ? AND content_hash = ? AND start_offset = ?))
         ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, title = excluded.title, level = excluded.level,
           sort_order = excluded.sort_order, locator_schema_version = excluded.locator_schema_version,
           locator_format = excluded.locator_format, start_locator_json = excluded.start_locator_json,
-          end_locator_json = excluded.end_locator_json, rule_version = excluded.rule_version
+          end_locator_json = excluded.end_locator_json, rule_version = excluded.rule_version, hidden = excluded.hidden
         WHERE chapters.book_id = excluded.book_id`)
       for (const entry of outline.chapters) {
         if (upsert.run(ids[entry.order], bookId, entry.parentOrder === null ? null : ids[entry.parentOrder], entry.title,
-          entry.level, entry.order, JSON.stringify(entry.start), JSON.stringify(entry.end), outline.ruleVersion).changes !== 1) conflict()
+          entry.level, entry.order, JSON.stringify(entry.start), JSON.stringify(entry.end), outline.ruleVersion,
+          bookId, contentHash, entry.start.offset).changes !== 1) conflict()
       }
       // Removed headings lose only the obsolete relation, never the annotation or its display title.
       db.prepare(`UPDATE annotations SET chapter_title = coalesce(chapter_title, (SELECT title FROM chapters WHERE id = annotations.chapter_id))

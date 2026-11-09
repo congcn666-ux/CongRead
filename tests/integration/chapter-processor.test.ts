@@ -83,7 +83,7 @@ async function fixture(content = text) {
   const directory = path.join(userData, 'books', id), filename = path.join(directory, 'content.txt')
   await files.mkdir(directory, { recursive: true }); await files.writeFile(filename, content)
   const job = { bookId: id, contentHash: book.contentHash }, db = connection.database
-  const data = () => Object.fromEntries(['books', 'reading_progress', 'reader_settings', 'chapters', 'annotations', 'chapter_analyses']
+  const data = () => Object.fromEntries(['books', 'reading_progress', 'reader_settings', 'chapters', 'annotations', 'chapter_analyses', 'chapter_hidden_choices', 'chapter_hidden_state']
     .map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]))
   const page = () => repository.chapters.getPage(id, { afterOrder: null, limit: 128, includeHidden: true,
     expectedGeneration: repository.chapters.getSnapshot(id).analysis?.generation ?? null })
@@ -280,7 +280,8 @@ describe('F01-05C3 真线程到 Main 章节事务', () => {
     f.db.prepare(`INSERT INTO annotations (id, book_id, kind, chapter_id, locator_schema_version, locator_format,
       start_locator_json, created_at, updated_at) VALUES ('bookmark', ?, 'bookmark', ?, 1, 'txt', ?, ?, ?)`)
       .run(f.book.id, chapter.id, JSON.stringify(chapter.start), now, now)
-    f.db.prepare('UPDATE chapters SET hidden = 1 WHERE id = ?').run(chapter.id)
+    f.repository.chapters.hideChapter({ bookId: f.book.id, contentHash: f.book.contentHash, chapterId: chapter.id,
+      expectedRevision: 0, expectedGeneration: f.repository.chapters.getSnapshot(f.book.id).analysis!.generation })
     const before = f.data(), beforeState = f.repository.chapters.getSnapshot(f.book.id)
     f.db.exec(stage === 'chapter-upsert'
       ? "CREATE TRIGGER fault BEFORE INSERT ON chapters WHEN NEW.sort_order = 1 BEGIN SELECT RAISE(ABORT, 'fault'); END"
