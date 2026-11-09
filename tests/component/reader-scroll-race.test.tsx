@@ -69,4 +69,21 @@ describe('阅读定位回调不能覆盖更晚滚动', () => {
     expect(virtualizer.measure).toHaveBeenCalledOnce()
     expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
   })
+  it.each(['awaiting-settings', 'queued-frame'] as const)('字号 %s 后切到新书不测量或重定位新会话', async (phase) => {
+    await open(); await flushFrames(); virtualizer.scrollToIndex.mockClear()
+    let resolve!: () => void
+    const saving = new Promise<void>((done) => { resolve = done })
+    useAppStore.setState({ setFontSize: async (fontSize) => { useAppStore.setState({ fontSize }); await saving } })
+    fireEvent.click(screen.getByRole('button', { name: '增大字号' }))
+    if (phase === 'queued-frame') await act(async () => { resolve(); await saving })
+    const nextBook = { ...book, id: '22222222-2222-4222-8222-222222222222', title: '新会话书籍' }
+    vi.mocked(window.congRead.readBook).mockResolvedValue({ ok: true, value: { book: nextBook, text: '新书正文' } })
+    act(() => useAppStore.setState({ selectedBookId: nextBook.id }))
+    await screen.findByRole('heading', { name: nextBook.title })
+    if (phase === 'awaiting-settings') await act(async () => { resolve(); await saving })
+    await flushFrames()
+    expect(virtualizer.measure).not.toHaveBeenCalled()
+    // Only the new book's initial restore is allowed to run.
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledExactlyOnceWith(0, { align: 'start' })
+  })
 })

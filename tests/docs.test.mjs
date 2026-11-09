@@ -42,6 +42,9 @@ if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.m
 const chapterAnalysisPath = path.join(repositoryRoot, 'docs', 'chapter-analysis.md')
 if (!existsSync(chapterAnalysisPath)) throw new Error('缺少章节分析说明')
 const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
+if (!readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8').includes('(docs/chapter-analysis.md)')) {
+  throw new Error('阅读器说明未关联章节识别与目录使用说明')
+}
 for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts',
   'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08',
   'F01-05B', 'SqliteChaptersRepository', '128', '预期分析代次', 'upsert', 'F01-05C—08',
@@ -49,7 +52,8 @@ for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', '
   'F01-05C2', 'chapter-worker.js', 'runChapterWorker', '共享原子', '实际 exit', 'F01-05C3',
   'createChapterProcessor', 'BEGIN IMMEDIATE', 'finalizing', 'F01-05D', 'ChapterMaintenance',
   'F01-05D2A', 'captureChapterSearchSources', 'F01-06A', 'ChapterNavigation', 'getVisibleOutline()',
-  'chapters.status', 'chapters.page', 'chapters.locate', '20,000', 'F01-06B/C']) {
+  'chapters.status', 'chapters.page', 'chapters.locate', '20,000', 'F01-06B/C',
+  'F01-06B', 'ChapterPanel', 'rangeExtractor', '可见焦点', 'F01-06C']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 

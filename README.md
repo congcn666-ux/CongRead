@@ -2,6 +2,8 @@
 
 CongRead 是一款离线优先的本地 TXT 电子书阅读器。当前 MVP 支持 UTF-8、GB18030 中文文本导入，提供本地书架、纵向阅读、字号设置与自动续读。
 
+阅读工具栏的“目录”可浏览已识别的 TXT 卷章并跳转，长目录可继续加载；支持方向键、Home/End、Enter/Space，按 Escape 关闭并返回目录按钮。识别与定位的行为、验证范围及后续任务见[章节分析说明](docs/chapter-analysis.md)。
+
 ## 开发运行
 
 环境要求：Node.js 24.12 或更高版本（数据库连接使用 defensive 模式）；受 Electron Packager 上游回归影响，打包暂不支持 Node.js 24.16.x，仓库脚本会明确报错而不会假成功。
