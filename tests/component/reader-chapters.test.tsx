@@ -8,10 +8,14 @@ import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 
 const scrollToIndex = vi.hoisted(() => vi.fn())
+const renderedReaderWindow = vi.hoisted(() => ({ indices: null as number[] | null }))
 vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-virtual')>(),
   useVirtualizer: (options: { count: number }) => ({ scrollToIndex, measure: vi.fn(), measureElement: vi.fn(),
-    getTotalSize: () => 2000, getVirtualItems: () => Array.from({ length: Math.min(options.count, 5) }, (_, index) => ({ index, start: index * 100, end: (index + 1) * 100 })) }),
+    getVirtualItemForOffset: (offset: number) => ({ index: Math.max(0, Math.min(options.count - 1, Math.floor(offset / 100))) }),
+    getTotalSize: () => 2000, getVirtualItems: () => (options.count === 3 && renderedReaderWindow.indices
+      ? renderedReaderWindow.indices : Array.from({ length: Math.min(options.count, 5) }, (_, index) => index))
+      .map((index) => ({ index, start: index * 100, end: (index + 1) * 100 })) }),
 }))
 const text = '前言🧭\n　　第一章 夜航\n正文\n'
 const book: Book = { id: '11111111-1111-4111-8111-111111111111', title: '测试目录书', originalFileName: 'book.txt', originalPath: '',
@@ -25,12 +29,15 @@ let frames: Map<number, FrameRequestCallback>, frameId: number
 let locate: ReturnType<typeof vi.fn>, save: ReturnType<typeof vi.fn>
 beforeEach(() => {
   vi.clearAllMocks(); frames = new Map(); frameId = 0
+  renderedReaderWindow.indices = null
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   useAppStore.setState({ selectedBookId: book.id, fontSize: 20, error: null, books: [book] })
-  locate = vi.fn().mockResolvedValue(located)
+  locate = vi.fn(async (request) => request.locator.offset < chapter.start.offset
+    ? { ...located, value: { ...located.value, chapter: null } } : located)
   save = vi.fn().mockResolvedValue({ ok: true, value: book })
   window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }), updateProgress: save,
+    tasks: { subscribe: vi.fn(() => () => undefined), cancel: vi.fn() },
     chapters: { status: vi.fn().mockResolvedValue({ ok: true, value: { schemaVersion: 1, bookId: book.id, task: null,
       facts: { state: 'ready', revision: 'rev', contentHash: book.contentHash, contentLength: text.length, visibleCount: 1 } } }),
     page: vi.fn().mockResolvedValue({ ok: true, value: { schemaVersion: 1, bookId: book.id, revision: 'rev', items: [chapter], nextCursor: null } }), locate } } as unknown as CongReadApi
@@ -50,6 +57,61 @@ async function open() {
 }
 
 describe('目录与阅读位置会话', () => {
+  it('旧末尾虚拟窗口下原生滚动回顶部时，当前章与持久进度统一恢复前言0', async () => {
+    const reader = await open()
+    reader.scrollTop = 800; fireEvent.scroll(reader)
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent(chapter.title))
+    renderedReaderWindow.indices = [2]
+    // The native scroll fires while getVirtualItems() still contains only the old tail.
+    reader.scrollTop = 0; fireEvent.scroll(reader); fireEvent.blur(window)
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent('前言或章节之外'))
+    expect(save).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 0 })
+    expect(screen.getByRole('progressbar', { name: '阅读进度' })).toHaveAttribute('aria-valuenow', '0')
+    expect(scrollToIndex).not.toHaveBeenCalled()
+    expect(reader.scrollTop).toBe(0)
+  })
+
+  it.each([['tail-to-middle', [2], 110, text.indexOf('　　')],
+    ['head-to-middle', [0], 250, text.indexOf('正文')]] as const)('大跨度%s按实际offset查完整布局，旧可见窗口不改变保存锚点', async (_, oldWindow, scrollTop, expected) => {
+    const reader = await open()
+    renderedReaderWindow.indices = [...oldWindow]
+    reader.scrollTop = scrollTop; fireEvent.scroll(reader); fireEvent.blur(window)
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ bookId: book.id, anchorOffset: expected }))
+    expect(scrollToIndex).not.toHaveBeenCalled()
+  })
+
+  it('自然滚动和EOF发布真实UTF-16锚点并更新当前章，不自动跳转或立即写进度', async () => {
+    const reader = await open()
+    expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent('前言或章节之外')
+    const first = screen.getByRole('button', { name: chapter.title })
+    first.focus(); scrollToIndex.mockClear()
+    reader.scrollTop = 250; fireEvent.scroll(reader)
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent(chapter.title))
+    expect(first).toHaveAttribute('aria-current', 'location')
+    expect(first).toHaveFocus()
+    expect(scrollToIndex).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(locate).toHaveBeenLastCalledWith(expect.objectContaining({ locator: { schemaVersion: 1, format: 'txt', offset: text.indexOf('正文') } }))
+    reader.scrollTop = 800; fireEvent.scroll(reader)
+    await waitFor(() => expect(locate).toHaveBeenLastCalledWith(expect.objectContaining({ locator: { schemaVersion: 1, format: 'txt', offset: text.length } })))
+    expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent(chapter.title)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('恢复的精确锚点用于当前章查询，随后手动输入同步撤销在途跟随结果', async () => {
+    vi.mocked(window.congRead.readBook).mockResolvedValueOnce({ ok: true, value: {
+      book: { ...book, progress: { ...book.progress, anchorOffset: chapter.start.offset } }, text } })
+    const pending = deferred<ChapterLocateResponse>()
+    locate.mockReturnValueOnce(pending.promise)
+    const reader = await open()
+    expect(locate).toHaveBeenCalledWith(expect.objectContaining({ locator: chapter.start }))
+    fireEvent.wheel(reader)
+    await act(async () => pending.resolve(located))
+    expect(screen.getByRole('status', { name: '当前章节' })).not.toHaveTextContent(chapter.title)
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent(chapter.title))
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('键盘打开/Escape关闭恢复触发器焦点，重开后可按Enter跳转', async () => {
     render(<ReaderPage />)
     const trigger = await screen.findByRole('button', { name: '目录' })

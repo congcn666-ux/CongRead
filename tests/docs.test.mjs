@@ -53,7 +53,8 @@ for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', '
   'createChapterProcessor', 'BEGIN IMMEDIATE', 'finalizing', 'F01-05D', 'ChapterMaintenance',
   'F01-05D2A', 'captureChapterSearchSources', 'F01-06A', 'ChapterNavigation', 'getVisibleOutline()',
   'chapters.status', 'chapters.page', 'chapters.locate', '20,000', 'F01-06B/C',
-  'F01-06B', 'ChapterPanel', 'rangeExtractor', '可见焦点', 'F01-06C']) {
+  'F01-06B', 'ChapterPanel', 'rangeExtractor', '可见焦点', 'F01-06C',
+  'useChapterStatus', 'useCurrentChapter', 'getVirtualItemForOffset', 'aria-current', '150 ms']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 

@@ -6,6 +6,7 @@ import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
+import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
 import { useAppStore } from '../stores/app-store'
 
@@ -38,6 +39,23 @@ export function ReaderPage() {
   const exactAnchorRef = useRef(false)
   const programmaticTopRef = useRef(0)
   const positionFrameRef = useRef<number | null>(null)
+  const contentHashRef = useRef<string | null>(null)
+  const chapterPositionListeners = useRef(new Set<() => void>())
+  const publishChapterPosition = useCallback(() => {
+    for (const listener of chapterPositionListeners.current) listener()
+  }, [])
+  const chapterPositionSource = useMemo<ChapterPositionSource>(() => ({
+    getSnapshot: () => loadedBookRef.current && loadedBookRef.current === activeBookRef.current && contentHashRef.current
+      ? { bookId: loadedBookRef.current, contentHash: contentHashRef.current, offset: pendingAnchorRef.current,
+        session: sessionRevisionRef.current, scrollRevision: scrollRevisionRef.current } : null,
+    isCurrent: (position) => loadedBookRef.current === position.bookId && activeBookRef.current === position.bookId &&
+      contentHashRef.current === position.contentHash && sessionRevisionRef.current === position.session &&
+      scrollRevisionRef.current === position.scrollRevision && pendingAnchorRef.current === position.offset,
+    subscribe: (listener) => {
+      chapterPositionListeners.current.add(listener)
+      return () => { chapterPositionListeners.current.delete(listener) }
+    },
+  }), [])
 
   const blocks = useMemo(() => splitTextIntoBlocks(content?.text ?? ''), [content?.text])
   const virtualizer = useVirtualizer({
@@ -80,6 +98,8 @@ export function ReaderPage() {
     ++sessionRevisionRef.current
     ++scrollRevisionRef.current
     loadedBookRef.current = null
+    contentHashRef.current = null
+    publishChapterPosition()
     exactAnchorRef.current = false
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
@@ -94,6 +114,8 @@ export function ReaderPage() {
       }
       pendingAnchorRef.current = result.value.book.progress.anchorOffset
       loadedBookRef.current = selectedBookId
+      contentHashRef.current = result.value.book.contentHash
+      publishChapterPosition()
       setReadingPercentage(result.value.book.progress.percentage)
       setContent(result.value)
       setLoading(false)
@@ -102,9 +124,11 @@ export function ReaderPage() {
       active = false
       ++sessionRevisionRef.current
       loadedBookRef.current = null
+      contentHashRef.current = null
+      publishChapterPosition()
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     }
-  }, [selectedBookId, setError])
+  }, [selectedBookId, setError, publishChapterPosition])
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
@@ -196,14 +220,20 @@ export function ReaderPage() {
       : Math.min(100, Math.max(0, Math.round((scrollTop / scrollableDistance) * 1_000) / 10))
     setReadingPercentage(isAtBottom ? 100 : visiblePercentage)
 
-    const visible = virtualizer.getVirtualItems().find((item) => item.end >= scrollTop)
-    if (isAtBottom && content) {
+    // Native scroll can arrive before the virtual window updates. Query the complete
+    // measured/estimated layout by the real DOM offset, never the previous rendered rows.
+    const visible = virtualizer.getVirtualItemForOffset(Math.max(0, scrollTop))
+    if (scrollTop <= 0) {
+      pendingAnchorRef.current = 0
+      scheduleSave()
+    } else if (isAtBottom && content) {
       pendingAnchorRef.current = content.text.length
       scheduleSave()
     } else if (visible && blocks[visible.index]) {
       pendingAnchorRef.current = blocks[visible.index].startOffset
       scheduleSave()
     }
+    publishChapterPosition()
   }
 
   const changeFontSize = async (nextSize: number) => {
@@ -226,6 +256,7 @@ export function ReaderPage() {
   const manualInput = () => {
     exactAnchorRef.current = false
     ++scrollRevisionRef.current
+    publishChapterPosition()
   }
 
   const closeChapters = () => {
@@ -245,6 +276,7 @@ export function ReaderPage() {
     pendingAnchorRef.current = item.start.offset
     setReadingPercentage(Math.round(item.start.offset / Math.max(1, content.text.length) * 1000) / 10)
     ++scrollRevisionRef.current
+    publishChapterPosition()
     positionAt(item.start.offset, scrollRevisionRef.current)
     await saveProgress()
     return null
@@ -313,7 +345,8 @@ export function ReaderPage() {
       </header>
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>
-      {chaptersOpen && <ChapterPanel key={content.book.id} bookId={content.book.id} onClose={closeChapters} onNavigate={navigateChapter} />}
+      {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
+        positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>

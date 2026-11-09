@@ -6,6 +6,7 @@ import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 
 const virtualizer = vi.hoisted(() => ({ scrollToIndex: vi.fn(), measure: vi.fn(), measureElement: vi.fn(),
+  getVirtualItemForOffset: () => ({ index: 0, start: 0, end: 1000, key: 'first', size: 1000, lane: 0 }),
   getTotalSize: () => 2000, getVirtualItems: () => [{ index: 0, start: 0, end: 1000, key: 'first', size: 1000, lane: 0 }] }))
 vi.mock('@tanstack/react-virtual', () => ({ useVirtualizer: () => virtualizer }))
 const book: Book = { id: '11111111-1111-4111-8111-111111111111', title: '测试书', originalFileName: 'book.txt', originalPath: '',

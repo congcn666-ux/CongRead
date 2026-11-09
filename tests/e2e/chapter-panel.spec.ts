@@ -1,4 +1,4 @@
-import { _electron as electron, expect, test, type Page } from '@playwright/test'
+import { _electron as electron, expect, test, type Locator, type Page } from '@playwright/test'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -68,6 +68,20 @@ async function headingDelta(page: Page, title: string) {
   }, title)
 }
 
+async function wheelToBoundary(page: Page, reader: Locator, bottom: boolean) {
+  await reader.hover()
+  // Dynamic rows can enlarge the sizer after a distant gesture. Establish the
+  // actual boundary before asserting the EOF/zero anchor, using bounded gestures.
+  for (let stroke = 0; stroke < 5; stroke++) {
+    const metrics = await reader.evaluate((element) => ({ top: element.scrollTop, height: element.scrollHeight, view: element.clientHeight }))
+    if (bottom ? metrics.height - metrics.view - metrics.top <= 1 : metrics.top === 0) break
+    await page.mouse.wheel(0, (bottom ? 1 : -1) * Math.max(1_000, metrics.height))
+    await reader.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  }
+  await expect.poll(() => reader.evaluate((element, atBottom) => atBottom
+    ? element.scrollHeight - element.clientHeight - element.scrollTop : element.scrollTop, bottom)).toBeLessThanOrEqual(1)
+}
+
 test('真实目录面板按需分页并用键盘跳转，精确 Locator 在字号变化及重启后保留', async ({}, info) => {
   test.setTimeout(60_000)
   const userData = info.outputPath('data'), source = info.outputPath('目录面板样书.txt')
@@ -85,6 +99,20 @@ test('真实目录面板按需分页并用键盘跳转，精确 Locator 在字�
     await expect(trigger).toBeFocused()
     await trigger.press('Enter')
     await expect(panel.getByRole('button', { name: volume, exact: true })).toBeVisible()
+    const current = panel.getByRole('status', { name: '当前章节' })
+    await expect(current).toContainText('前言')
+    const reader = page.getByTestId('reader-scroll')
+    await wheelToBoundary(page, reader, true)
+    await expect(current).toContainText(titles[129])
+    await expect.poll(() => savedLocator(userData, book.id)).toEqual({ schemaVersion: 1, format: 'txt', offset: text.length })
+    // Following a chapter outside the loaded page must not fetch the whole list.
+    await expect(panel.getByRole('button', { name: '加载更多章节' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: titles[129], exact: true })).toHaveCount(0)
+    await wheelToBoundary(page, reader, false)
+    await expect.poll(() => reader.evaluate((element) => element.scrollTop)).toBe(0)
+    await expect(current).toContainText('前言')
+    await expect.poll(() => savedLocator(userData, book.id)).toEqual({ schemaVersion: 1, format: 'txt', offset: 0 })
+    await expect(panel.getByRole('button', { name: '跳转到当前章起点' })).toHaveCount(0)
     expect(await panel.getByRole('button').count()).toBeLessThan(60)
     await panel.getByRole('button', { name: '加载更多章节' }).click()
     await expect(panel.getByRole('button', { name: '加载更多章节' })).toBeHidden()
@@ -95,6 +123,8 @@ test('真实目录面板按需分页并用键盘跳转，精确 Locator 在字�
     await expect(chapter).toBeVisible()
     expect(await panel.getByRole('button').count()).toBeLessThan(60)
     await chapter.press('Enter')
+    await expect(current).toContainText(target)
+    await expect(chapter).toHaveAttribute('aria-current', 'location')
     await expect.poll(() => savedLocator(userData, book.id)).toEqual({ schemaVersion: 1, format: 'txt', offset })
     await expect.poll(async () => (await topVisibleText(page)).text).toContain(target)
     await expect.poll(async () => Math.abs(await headingDelta(page, target) ?? Infinity)).toBeLessThan(3)
@@ -118,6 +148,7 @@ test('真实目录面板按需分页并用键盘跳转，精确 Locator 在字�
     await page.waitForTimeout(1_700)
     expect(savedLocator(userData, book.id)).toEqual({ schemaVersion: 1, format: 'txt', offset })
     await page.getByRole('button', { name: '目录', exact: true }).click()
+    await expect(page.getByRole('status', { name: '当前章节' })).toContainText(target)
     await page.screenshot({ path: info.outputPath('chapter-panel-wide.png') })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 650))
     await expect(page.getByRole('navigation', { name: '书籍目录' })).toBeVisible()
