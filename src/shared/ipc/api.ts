@@ -23,6 +23,7 @@ import type {
   SearchQueryResponse,
   SearchStatusRequest,
   SearchStatusResponse,
+  ChapterHideRequest, ChapterHiddenStatusResponse, ChapterHiddenPageRequest, ChapterHiddenPageResponse, ChapterRestoreRequest, ChapterMutationResponse,
   ChapterLocateRequest,
   ChapterLocateResponse,
   ChapterPageRequest,
@@ -61,6 +62,10 @@ export interface CongReadV1Api {
     status(request: SearchStatusRequest): Promise<SearchStatusResponse>
   }
   readonly chapters: {
+    hide(request: ChapterHideRequest): Promise<ChapterMutationResponse>
+    hiddenStatus(request: ChapterStatusRequest): Promise<ChapterHiddenStatusResponse>
+    hiddenPage(request: ChapterHiddenPageRequest): Promise<ChapterHiddenPageResponse>
+    restore(request: ChapterRestoreRequest): Promise<ChapterMutationResponse>
     status(request: ChapterStatusRequest): Promise<ChapterStatusResponse>
     page(request: ChapterPageRequest): Promise<ChapterPageResponse>
     locate(request: ChapterLocateRequest): Promise<ChapterLocateResponse>

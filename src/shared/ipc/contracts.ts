@@ -140,3 +140,5 @@ export type SearchStatusResponse = IpcResult<SearchIndexStatus>
 
 export type { ChapterLocateRequest, ChapterLocateResponse, ChapterPageRequest, ChapterPageResponse,
   ChapterStatusRequest, ChapterStatusResponse } from '../chapters/contracts'
+
+export type { ChapterHideRequest, ChapterHiddenStatus, ChapterHiddenStatusResponse, ChapterHiddenPageRequest, ChapterHiddenPageResponse, ChapterRestoreRequest, ChapterMutationResponse } from '../chapters/contracts'

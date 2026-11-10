@@ -27,6 +27,7 @@ import {
   type SearchQueryResponse,
   type SearchStatusRequest,
   type SearchStatusResponse,
+  type ChapterHideRequest, type ChapterHiddenStatusResponse, type ChapterHiddenPageRequest, type ChapterHiddenPageResponse, type ChapterRestoreRequest, type ChapterMutationResponse,
   type ChapterLocateRequest,
   type ChapterLocateResponse,
   type ChapterPageRequest,
@@ -165,6 +166,10 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<SearchStatusResponse>(V1_IPC_CHANNELS.search.status, request),
   }),
   chapters: Object.freeze({
+    hide: (request: ChapterHideRequest) => invokeV1<ChapterMutationResponse>(V1_IPC_CHANNELS.chapters.hide, request),
+    hiddenStatus: (request: ChapterStatusRequest) => invokeV1<ChapterHiddenStatusResponse>(V1_IPC_CHANNELS.chapters.hiddenStatus, request),
+    hiddenPage: (request: ChapterHiddenPageRequest) => invokeV1<ChapterHiddenPageResponse>(V1_IPC_CHANNELS.chapters.hiddenPage, request),
+    restore: (request: ChapterRestoreRequest) => invokeV1<ChapterMutationResponse>(V1_IPC_CHANNELS.chapters.restore, request),
     status: (request: ChapterStatusRequest) => invokeV1<ChapterStatusResponse>(V1_IPC_CHANNELS.chapters.status, request),
     page: (request: ChapterPageRequest) => invokeV1<ChapterPageResponse>(V1_IPC_CHANNELS.chapters.page, request),
     locate: (request: ChapterLocateRequest) => invokeV1<ChapterLocateResponse>(V1_IPC_CHANNELS.chapters.locate, request),

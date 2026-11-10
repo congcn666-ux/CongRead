@@ -107,3 +107,44 @@ export function chapterLocationMatches(value: unknown, request: ChapterLocateReq
   return value.chapter === null || (item(value.chapter) && value.chapter.start.offset <= request.locator.offset &&
     request.locator.offset <= value.chapter.end.offset)
 }
+
+export function hiddenCursor(revision: string, offset: number): string { return `${revision}:${offset}` }
+export function readHiddenCursor(value: unknown): { revision: string; offset: number } | null {
+  if (typeof value !== 'string' || value.length > 76 || !/^[0-9a-f]{64}:(?:0|[1-9][0-9]{0,9})$/.test(value)) return null
+  const offset = Number(value.slice(65))
+  return integer(offset, MAX_CANONICAL_TEXT_UNITS - 1) ? { revision: value.slice(0, 64), offset } : null
+}
+export function isChapterHideRequest(value: unknown): value is import('./contracts').ChapterHideRequest {
+  return base(value) && keys(value, ['schemaVersion', 'bookId', 'contentHash', 'revision', 'hiddenRevision', 'chapterId']) &&
+    isSearchHash(value.contentHash) && isSearchHash(value.revision) && isSearchHash(value.hiddenRevision) && chapterId(value.chapterId)
+}
+export function isChapterHiddenPageRequest(value: unknown): value is import('./contracts').ChapterHiddenPageRequest {
+  return base(value) && keys(value, ['schemaVersion', 'bookId', 'revision', 'cursor', 'pageSize']) &&
+    isSearchHash(value.revision) && (value.cursor === null || readHiddenCursor(value.cursor) !== null) && integer(value.pageSize, MAX_CHAPTER_PAGE_SIZE, 1)
+}
+export function isChapterRestoreRequest(value: unknown): value is import('./contracts').ChapterRestoreRequest {
+  return base(value) && keys(value, ['schemaVersion', 'bookId', 'revision', 'startOffset']) &&
+    isSearchHash(value.revision) && integer(value.startOffset, MAX_CANONICAL_TEXT_UNITS - 1)
+}
+export function hiddenStatusMatches(value: unknown, request: ChapterStatusRequest): boolean {
+  return base(value) && keys(value, ['schemaVersion', 'bookId', 'contentHash', 'contentLength', 'revision', 'count']) &&
+    value.bookId === request.bookId && isSearchHash(value.contentHash) && integer(value.contentLength, MAX_CANONICAL_TEXT_UNITS) &&
+    isSearchHash(value.revision) && integer(value.count, 100000)
+}
+export function hiddenPageMatches(value: unknown, request: import('./contracts').ChapterHiddenPageRequest): boolean {
+  if (!base(value) || !keys(value, ['schemaVersion', 'bookId', 'revision', 'items', 'nextCursor']) ||
+    value.bookId !== request.bookId || value.revision !== request.revision || !Array.isArray(value.items) || value.items.length > request.pageSize) return false
+  const cursor = readHiddenCursor(request.cursor)
+  if (cursor && cursor.revision !== request.revision) return false
+  let previous = cursor?.offset ?? -1
+  for (const choice of value.items) {
+    if (!record(choice) || !keys(choice, ['startOffset', 'title', 'recognized']) || typeof choice.recognized !== 'boolean' || !integer(choice.startOffset, MAX_CANONICAL_TEXT_UNITS - 1) ||
+      choice.startOffset <= previous || typeof choice.title !== 'string' || !choice.title.length || choice.title.length > 64 ||
+      choice.title.trim() !== choice.title || !isSearchText(choice.title) || /[\u0000-\u0008\u000a-\u001f\u007f]/u.test(choice.title)) return false
+    previous = choice.startOffset
+  }
+  return value.nextCursor === null || (value.items.length === request.pageSize && value.nextCursor === hiddenCursor(request.revision, previous))
+}
+export function chapterMutationMatches(value: unknown, request: ChapterStatusRequest): boolean {
+  return base(value) && keys(value, ['schemaVersion', 'bookId', 'accepted']) && value.bookId === request.bookId && value.accepted === true
+}

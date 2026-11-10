@@ -49,7 +49,7 @@ export interface HiddenChapterPageRequest {
   readonly expectedRevision: number; readonly expectedGeneration: string | null
 }
 export interface HiddenChapterPage extends HiddenChapterSnapshot {
-  readonly items: readonly HiddenChapterChoice[]; readonly nextOffset: number | null
+  readonly items: readonly (HiddenChapterChoice & { readonly recognized: boolean })[]; readonly nextOffset: number | null
 }
 interface HiddenMutation {
   readonly bookId: string; readonly contentHash: string
@@ -64,7 +64,10 @@ export type AssertChapterVisibility = (current: ChapterVisibilityContext) => voi
 
 function invalid(): never { throw new AppError('INVALID_REQUEST', '章节存储请求无效。') }
 function corrupt(): never { throw new StorageError('CORRUPT') }
-function conflict(): never { throw new AppError('STORAGE_FAILED', '章节事实或代次已变更，请重新分析。') }
+export class ChapterFactsConflict extends AppError {
+  constructor() { super('STORAGE_FAILED', '章节事实或代次已变更，请重新分析。') }
+}
+function conflict(): never { throw new ChapterFactsConflict() }
 function identifier(value: unknown): value is string { return isTaskId(value) && value.length <= 128 && value.trim() === value }
 function timestamp(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
@@ -160,9 +163,9 @@ function checkHiddenMutation(input: unknown, field: 'chapterId' | 'startOffset',
 
 function checkVisibility(current: ChapterVisibilityContext, input: HiddenMutation, assertCurrent?: AssertChapterVisibility): void {
   const { book, hidden } = current
+  if (assertCurrent && assertCurrent(current) !== undefined) invalid()
   if (book.format !== 'txt' || book.deletedAt !== null || book.contentHash !== input.contentHash ||
     hidden.revision !== input.expectedRevision || (book.analysis?.generation ?? null) !== input.expectedGeneration) conflict()
-  if (assertCurrent && assertCurrent(current) !== undefined) invalid()
 }
 
 export class SqliteChaptersRepository {
@@ -266,7 +269,8 @@ export class SqliteChaptersRepository {
       const rows = db.prepare(`${HIDDEN_CHOICE_SELECT} WHERE book_id = ? AND content_hash = ? AND start_offset > ?
         ORDER BY start_offset LIMIT ?`).all(bookId, request.contentHash, request.afterOffset ?? -1, request.limit + 1).map(hiddenChoice)
       if (rows.some((row) => row.contentLength !== book.contentLength)) corrupt()
-      const items = Object.freeze(rows.slice(0, request.limit))
+      const recognized = new Set(book.state === 'ready' ? readChapters(db, book, null, true, MAX_TXT_CHAPTERS + 1).map((chapter) => chapter.start.offset) : [])
+      const items = Object.freeze(rows.slice(0, request.limit).map((choice) => Object.freeze({ ...choice, recognized: recognized.has(choice.start.offset) })))
       return Object.freeze({ book, ...state, matchingChoices: count, items,
         nextOffset: rows.length > request.limit ? items.at(-1)!.start.offset : null })
     }))

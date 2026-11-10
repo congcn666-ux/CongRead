@@ -1,3 +1,4 @@
+import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreRequest, hiddenStatusMatches, hiddenPageMatches, chapterMutationMatches } from '../chapters/validation'
 import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
@@ -61,6 +62,10 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.chapters.status
   | typeof V1_IPC_CHANNELS.chapters.page
   | typeof V1_IPC_CHANNELS.chapters.locate
+  | typeof V1_IPC_CHANNELS.chapters.hide
+  | typeof V1_IPC_CHANNELS.chapters.hiddenStatus
+  | typeof V1_IPC_CHANNELS.chapters.hiddenPage
+  | typeof V1_IPC_CHANNELS.chapters.restore
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set([
   'INVALID_REQUEST',
@@ -278,8 +283,15 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       try { parseBookSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
       return hasExactKeys(value, ['schemaVersion', 'bookId']) && value.schemaVersion === 1 && isSearchBookId(value.bookId)
+    case V1_IPC_CHANNELS.chapters.hiddenStatus:
     case V1_IPC_CHANNELS.chapters.status:
       return isChapterStatusRequest(value)
+    case V1_IPC_CHANNELS.chapters.hide:
+      return isChapterHideRequest(value)
+    case V1_IPC_CHANNELS.chapters.hiddenPage:
+      return isChapterHiddenPageRequest(value)
+    case V1_IPC_CHANNELS.chapters.restore:
+      return isChapterRestoreRequest(value)
     case V1_IPC_CHANNELS.chapters.page:
       return isChapterPageRequest(value)
     case V1_IPC_CHANNELS.chapters.locate:
@@ -332,6 +344,14 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
           isSearchIndexStatus(candidate) && candidate.bookId === (request as SearchStatusRequest).bookId) && boundedSearchResponse(value)
       } catch { return false }
+    case V1_IPC_CHANNELS.chapters.hiddenStatus:
+      try { return isChapterStatusRequest(request) && isResult(value, (candidate) => hiddenStatusMatches(candidate, request)) } catch { return false }
+    case V1_IPC_CHANNELS.chapters.hiddenPage:
+      try { return isChapterHiddenPageRequest(request) && isResult(value, (candidate) => hiddenPageMatches(candidate, request)) } catch { return false }
+    case V1_IPC_CHANNELS.chapters.hide:
+      try { return isChapterHideRequest(request) && isResult(value, (candidate) => chapterMutationMatches(candidate, request)) } catch { return false }
+    case V1_IPC_CHANNELS.chapters.restore:
+      try { return isChapterRestoreRequest(request) && isResult(value, (candidate) => chapterMutationMatches(candidate, request)) } catch { return false }
     case V1_IPC_CHANNELS.chapters.status:
       try { return isChapterStatusRequest(request) && isResult(value, (candidate) => chapterStatusMatches(candidate, request)) }
       catch { return false }

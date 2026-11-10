@@ -50,7 +50,7 @@ function setup() {
   const contents = { mainFrame: frame }, event = { sender: contents, senderFrame: frame }
   const revoke = trustIpcWebContents(contents as never, { mainBundleDirectory, rendererName: 'main_window' })
   cleanups.push(revoke)
-  const service = { status: vi.fn(async () => structuredClone(status)), page: vi.fn(async () => structuredClone(page)),
+  const service = { hide: vi.fn(), hiddenStatus: vi.fn(), hiddenPage: vi.fn(), restore: vi.fn(), status: vi.fn(async () => structuredClone(status)), page: vi.fn(async () => structuredClone(page)),
     locate: vi.fn(async () => structuredClone(location)) }
   const dispose = registerChapterIpc(service); cleanups.push(dispose)
   transport.event = event
@@ -63,10 +63,11 @@ function setup() {
 }
 
 describe('只读章节 Main / Preload 安全边界', () => {
-  it('仅调用三个固定白名单，状态和分页绑定原请求，定位引用在两侧被剥离', async () => {
+  it('仅注册七个固定白名单，只读状态和分页绑定原请求，定位引用在两侧被剥离', async () => {
     const { service, event } = setup()
     expect(Object.isFrozen(api)).toBe(true)
-    expect([...transport.handlers.keys()]).toEqual([channels.status, channels.page, channels.locate])
+    expect([...transport.handlers.keys()]).toEqual([channels.status, channels.page, channels.locate,
+      channels.hide, channels.hiddenStatus, channels.hiddenPage, channels.restore])
     await expect(api.status(statusRequest)).resolves.toEqual({ ok: true, value: status })
     await expect(api.page(pageRequest)).resolves.toEqual({ ok: true, value: page })
     await expect(api.locate(locateRequest)).resolves.toEqual({ ok: true, value: location })
@@ -169,7 +170,7 @@ describe('只读章节 Main / Preload 安全边界', () => {
   })
 
   it('部分注册失败撤销已装 handler，注销幂等且允许重新注册', () => {
-    const service = { status: vi.fn(), page: vi.fn(), locate: vi.fn() }
+    const service = { hide: vi.fn(), hiddenStatus: vi.fn(), hiddenPage: vi.fn(), restore: vi.fn(), status: vi.fn(), page: vi.fn(), locate: vi.fn() }
     transport.failChannel = channels.page
     expect(() => registerChapterIpc(service)).toThrow('private registration failure')
     expect(transport.handlers.size).toBe(0)
@@ -178,6 +179,6 @@ describe('只读章节 Main / Preload 安全边界', () => {
     expect(() => registerChapterIpc(service)).toThrow('already registered')
     dispose(); dispose()
     cleanups.push(registerChapterIpc(service))
-    expect(transport.handlers.size).toBe(3)
+    expect(transport.handlers.size).toBe(7)
   })
 })

@@ -32,5 +32,9 @@ export const V1_IPC_CHANNELS = {
     status: 'chapters:v1:status',
     page: 'chapters:v1:page',
     locate: 'chapters:v1:locate',
+    hide: 'chapters:v1:hide',
+    hiddenStatus: 'chapters:v1:hidden-status',
+    hiddenPage: 'chapters:v1:hidden-page',
+    restore: 'chapters:v1:restore',
   },
 } as const

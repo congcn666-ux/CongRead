@@ -178,7 +178,7 @@ app.whenReady().then(async () => {
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
-        storage.backend === 'sqlite' ? storage.repositories.chapters : undefined))
+        storage.backend === 'sqlite' ? storage.repositories.chapters : undefined, (bookId) => chaptersCommitted(bookId)))
       disposeTasks = registerTaskIpc(coordinator)
       try {
         const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue, { chapters,

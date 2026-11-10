@@ -55,7 +55,9 @@ for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', '
   'chapters.status', 'chapters.page', 'chapters.locate', '20,000', 'F01-06B/C',
   'F01-06B', 'ChapterPanel', 'rangeExtractor', '可见焦点', 'F01-06C',
   'useChapterStatus', 'useCurrentChapter', 'getVirtualItemForOffset', 'aria-current', '150 ms',
-  'F01-07A1', 'chapter_hidden_choices', 'chapter_hidden_state', '100,000', 'data.id']) {
+  'F01-07A1', 'chapter_hidden_choices', 'chapter_hidden_state', '100,000', 'data.id',
+  'F01-07A2', 'chapters.hide', 'chapters.hiddenStatus', 'chapters.hiddenPage', 'chapters.restore',
+  'hiddenRevision', 'BEGIN IMMEDIATE', 'chaptersCommitted']) {
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 

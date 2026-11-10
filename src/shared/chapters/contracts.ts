@@ -50,3 +50,20 @@ export interface ChapterLocation extends ChapterStatusRequest {
 export type ChapterStatusResponse = IpcResult<ChapterStatus>
 export type ChapterPageResponse = IpcResult<ChapterPage>
 export type ChapterLocateResponse = IpcResult<ChapterLocation>
+
+export interface ChapterHideRequest extends ChapterStatusRequest {
+  readonly contentHash: string
+  readonly revision: string
+  /** Independent monotonic hidden-choice identity; also prevents hide/restore/hide replay. */
+  readonly hiddenRevision: string
+  readonly chapterId: string
+}
+export interface ChapterHiddenStatus extends ChapterStatusRequest { readonly contentHash: string; readonly contentLength: number; readonly revision: string; readonly count: number }
+export interface ChapterHiddenPageRequest extends ChapterStatusRequest { readonly revision: string; readonly cursor: string | null; readonly pageSize: number }
+export interface ChapterHiddenChoice { readonly startOffset: number; readonly title: string; readonly recognized: boolean }
+export interface ChapterHiddenPage extends ChapterStatusRequest { readonly revision: string; readonly items: readonly ChapterHiddenChoice[]; readonly nextCursor: string | null }
+export interface ChapterRestoreRequest extends ChapterStatusRequest { readonly revision: string; readonly startOffset: number }
+export interface ChapterMutation extends ChapterStatusRequest { readonly accepted: true }
+export type ChapterHiddenStatusResponse = IpcResult<ChapterHiddenStatus>
+export type ChapterHiddenPageResponse = IpcResult<ChapterHiddenPage>
+export type ChapterMutationResponse = IpcResult<ChapterMutation>

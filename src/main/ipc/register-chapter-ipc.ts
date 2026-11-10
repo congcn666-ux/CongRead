@@ -1,5 +1,5 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { V1_IPC_CHANNELS, type ChapterLocateRequest, type ChapterPageRequest, type ChapterStatusRequest,
+import { V1_IPC_CHANNELS, type ChapterHideRequest, type ChapterHiddenPageRequest, type ChapterRestoreRequest, type ChapterLocateRequest, type ChapterPageRequest, type ChapterStatusRequest,
   type IpcErrorCode, type IpcResult } from '../../shared/ipc'
 import { validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { ChapterNavigationError, type ChapterNavigation } from '../services/chapters/navigation'
@@ -22,7 +22,13 @@ const messages: Record<ErrorCode, string> = {
 }
 const failure = (code: ErrorCode): IpcResult<never> => ({ ok: false, error: { code, message: messages[code] } })
 
+// Keep this capability failure intact through SQLite's transaction error mapping.
+class SenderRevoked extends AppError {
+  constructor() { super('CANCELLED', '请求权限已撤销。') }
+}
+
 function errorCode(error: unknown): ErrorCode {
+  if (error instanceof SenderRevoked) return 'PERMISSION_DENIED'
   if (error instanceof ChapterNavigationError) return error.code
   if (error instanceof AppError) {
     switch (error.code) {
@@ -36,7 +42,7 @@ function errorCode(error: unknown): ErrorCode {
 }
 
 let registered = false
-export function registerChapterIpc(service: Pick<ChapterNavigation, 'status' | 'page' | 'locate'>): () => void {
+export function registerChapterIpc(service: Pick<ChapterNavigation, 'status' | 'page' | 'locate' | 'hide' | 'hiddenStatus' | 'hiddenPage' | 'restore'>): () => void {
   if (registered) throw new Error('Chapter IPC already registered')
   registered = true
   let disposed = false
@@ -49,10 +55,18 @@ export function registerChapterIpc(service: Pick<ChapterNavigation, 'status' | '
       if (!validateV1IpcRequest(channel, request)) return failure('INVALID_REQUEST')
     } catch { return failure('INVALID_REQUEST') }
 
+    const assertActive = () => {
+      try { assertTrustedSender(event) } catch { throw new SenderRevoked() }
+      if (disposed) throw new AppError('CANCELLED', '请求已取消。')
+    }
     let result: IpcResult<unknown>
     try {
       let value: unknown
-      if (channel === chapters.status) value = await service.status(request as ChapterStatusRequest)
+      if (channel === chapters.hide) value = await service.hide(request as ChapterHideRequest, assertActive)
+      else if (channel === chapters.restore) value = await service.restore(request as ChapterRestoreRequest, assertActive)
+      else if (channel === chapters.hiddenStatus) value = await service.hiddenStatus(request as ChapterStatusRequest)
+      else if (channel === chapters.hiddenPage) value = await service.hiddenPage(request as ChapterHiddenPageRequest)
+      else if (channel === chapters.status) value = await service.status(request as ChapterStatusRequest)
       else if (channel === chapters.page) value = await service.page(request as ChapterPageRequest)
       else {
         const { bookId, revision, contentHash, locator } = request as ChapterLocateRequest
@@ -62,6 +76,11 @@ export function registerChapterIpc(service: Pick<ChapterNavigation, 'status' | '
       result = { ok: true, value }
     } catch (error) { result = failure(errorCode(error)) }
 
+    // A committed write returns only the original book identity and acceptance.
+    // Never report it as cancelled/denied after it already changed durable facts.
+    // Validate this minimal acknowledgement before bypassing the read-result gate.
+    if (result.ok && (channel === chapters.hide || channel === chapters.restore) &&
+      validateV1IpcResponse(channel, result, request)) return result
     try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }
     if (disposed) return failure('CANCELLED')
     return validateV1IpcResponse(channel, result, request) ? result : failure('INTERNAL_ERROR')
@@ -74,7 +93,7 @@ export function registerChapterIpc(service: Pick<ChapterNavigation, 'status' | '
     registered = false
   }
   try {
-    for (const channel of [chapters.status, chapters.page, chapters.locate]) {
+    for (const channel of [chapters.status, chapters.page, chapters.locate, chapters.hide, chapters.hiddenStatus, chapters.hiddenPage, chapters.restore]) {
       ipcMain.handle(channel, handle(channel))
       installed.push(channel)
     }

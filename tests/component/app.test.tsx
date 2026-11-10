@@ -51,6 +51,8 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       status: vi.fn().mockResolvedValue(unavailable),
     },
     chapters: {
+      hide: vi.fn().mockResolvedValue(unavailable), hiddenStatus: vi.fn().mockResolvedValue(unavailable),
+      hiddenPage: vi.fn().mockResolvedValue(unavailable), restore: vi.fn().mockResolvedValue(unavailable),
       status: vi.fn().mockResolvedValue(unavailable),
       page: vi.fn().mockResolvedValue(unavailable),
       locate: vi.fn().mockResolvedValue(unavailable),
