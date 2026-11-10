@@ -23,10 +23,12 @@ export function useChapterStatus(bookId: string) {
     let latest: ChapterStatus | null = null
     let cancellation: Cancellation | null = null
     let taskFingerprint: string | null = null
+    let requestGeneration = 0
     setOwner(bookId); setStatus(null); setLoading(true); setError(null); setSubscriptionError(null)
     setPending(null); setCancelError(null)
 
     const request = (immediate = false) => {
+      if (immediate) ++requestGeneration
       dirty = true
       if (!active || running) return
       if (immediate && timer !== null) { clearTimeout(timer); timer = null }
@@ -37,16 +39,17 @@ export function useChapterStatus(bookId: string) {
     const run = async () => {
       if (!active || running) return
       running = true; dirty = false
+      const generation = requestGeneration
       try {
         const response = await window.congRead.chapters.status({ schemaVersion: 1, bookId })
-        if (!active) return
+        if (!active || generation !== requestGeneration) return
         if (!response.ok) { setError(response.error.message); return }
         latest = response.value
         if (cancellation && (latest.task?.id !== cancellation.id || !latest.task.canCancel)) {
           cancellation = null; setPending(null)
         }
         setStatus(latest); setError(null); setCheckVersion((version) => version + 1)
-      } catch { if (active) setError('无法加载目录，请重试。') }
+      } catch { if (active && generation === requestGeneration) setError('无法加载目录，请重试。') }
       finally {
         running = false
         if (active) { setLoading(false); if (dirty) request() }

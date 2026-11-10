@@ -57,6 +57,37 @@ async function open() {
 }
 
 describe('目录与阅读位置会话', () => {
+  it('隐藏当前章和撤销只刷新目录跟随，不移动正文、不保存或改变阅读进度', async () => {
+    let hidden = false, generation = 0
+    const api = window.congRead.chapters
+    vi.mocked(api.status).mockImplementation(async () => ({ ok: true, value: { schemaVersion: 1, bookId: book.id, task: null,
+      facts: { state: 'ready', revision: hidden ? 'empty' : 'rev', contentHash: book.contentHash,
+        contentLength: text.length, visibleCount: hidden ? 0 : 1 } } }))
+    vi.mocked(api.page).mockImplementation(async () => ({ ok: true, value: { schemaVersion: 1, bookId: book.id,
+      revision: hidden ? 'empty' : 'rev', items: hidden ? [] : [chapter], nextCursor: null } }))
+    api.hiddenStatus = vi.fn<CongReadApi['chapters']['hiddenStatus']>(async () => ({ ok: true, value: { schemaVersion: 1, bookId: book.id,
+      contentHash: book.contentHash, contentLength: text.length, revision: `hidden-${generation}`, count: hidden ? 1 : 0 } }))
+    api.hide = vi.fn<CongReadApi['chapters']['hide']>(async () => { hidden = true; ++generation; return { ok: true, value: { schemaVersion: 1, bookId: book.id, accepted: true } } })
+    api.restore = vi.fn<CongReadApi['chapters']['restore']>(async () => { hidden = false; ++generation; return { ok: true, value: { schemaVersion: 1, bookId: book.id, accepted: true } } })
+    const reader = await open()
+    fireEvent.click(screen.getByRole('button', { name: chapter.title }))
+    await waitFor(() => expect(save).toHaveBeenCalledOnce()); await flush()
+    const percentage = screen.getByRole('progressbar', { name: '阅读进度' }).getAttribute('aria-valuenow')
+    const top = reader.scrollTop
+    save.mockClear(); scrollToIndex.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: `隐藏 ${chapter.title}` }))
+    await screen.findByRole('button', { name: '撤销隐藏' })
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent('没有可用章节'))
+    expect(save).not.toHaveBeenCalled(); expect(reader.scrollTop).toBe(top)
+    expect(screen.getByRole('progressbar', { name: '阅读进度' })).toHaveAttribute('aria-valuenow', percentage)
+    fireEvent.click(screen.getByRole('button', { name: '撤销隐藏' }))
+    await waitFor(() => expect(screen.getByRole('status', { name: '当前章节' })).toHaveTextContent(chapter.title))
+    expect(save).not.toHaveBeenCalled(); expect(reader.scrollTop).toBe(top)
+    expect(scrollToIndex).not.toHaveBeenCalled()
+    fireEvent.blur(window)
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ bookId: book.id, anchorOffset: chapter.start.offset }))
+  })
+
   it('旧末尾虚拟窗口下原生滚动回顶部时，当前章与持久进度统一恢复前言0', async () => {
     const reader = await open()
     reader.scrollTop = 800; fireEvent.scroll(reader)

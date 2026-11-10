@@ -38,11 +38,13 @@ describe('层级目录面板', () => {
     await screen.findByRole('button', { name: '第一卷 夜航' })
     expect(pages).toHaveBeenCalledTimes(1)
     expect(pages).toHaveBeenCalledWith({ schemaVersion: 1, bookId, revision: 'rev', cursor: null, pageSize: 128 })
-    expect(screen.getAllByRole('button').length).toBeLessThan(20)
+    expect(screen.getAllByRole('listitem').length).toBeLessThanOrEqual(10)
+    expect(screen.getAllByRole('button').length).toBeLessThan(32)
     await userEvent.click(screen.getByRole('button', { name: '加载更多章节' }))
     await waitFor(() => expect(pages).toHaveBeenCalledTimes(2))
     expect(pages.mock.calls[1][0]).toMatchObject({ cursor: 'next', pageSize: 128 })
-    expect(screen.getAllByRole('button').length).toBeLessThan(20)
+    expect(screen.getAllByRole('listitem').length).toBeLessThanOrEqual(10)
+    expect(screen.getAllByRole('button').length).toBeLessThan(32)
   })
 
   it('方向键/Home/End保证虚拟列表焦点可用，Enter和Space激活原生按钮，Escape关闭', async () => {

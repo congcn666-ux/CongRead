@@ -346,6 +346,7 @@ export function ReaderPage() {
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>
       {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
+        contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
         positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
