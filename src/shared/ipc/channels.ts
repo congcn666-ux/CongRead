@@ -27,6 +27,8 @@ export const V1_IPC_CHANNELS = {
   search: {
     query: 'search:v1:query',
     status: 'search:v1:status',
+    queryCancellable: 'search:v1:query-cancellable',
+    cancel: 'search:v1:cancel',
   },
   chapters: {
     status: 'chapters:v1:status',

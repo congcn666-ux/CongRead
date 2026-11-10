@@ -177,6 +177,6 @@ describe('搜索 Main / Preload 安全边界', () => {
     expect(() => registerSearchIpc(service)).toThrow('already registered')
     dispose(); dispose()
     cleanups.push(registerSearchIpc(service))
-    expect(transport.handlers.size).toBe(2)
+    expect(transport.handlers.size).toBe(4)
   })
 })

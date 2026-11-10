@@ -138,6 +138,19 @@ export interface SearchStatusRequest {
 }
 export type SearchStatusResponse = IpcResult<SearchIndexStatus>
 
+/** Transport identity only; never part of a search fingerprint or worker input. */
+export interface SearchCancelRequest {
+  readonly schemaVersion: 1
+  readonly clientId: string
+  readonly requestId: number
+}
+export interface SearchCancellableRequest extends SearchCancelRequest {
+  readonly query: SearchQueryInput
+}
+export type SearchCancellableResponse = IpcResult<SearchCancelRequest & { readonly page: SearchPage }>
+/** accepted acknowledges an abort request, not worker exit or query completion. */
+export type SearchCancelResponse = IpcResult<SearchCancelRequest & { readonly accepted: boolean }>
+
 export type { ChapterLocateRequest, ChapterLocateResponse, ChapterPageRequest, ChapterPageResponse,
   ChapterStatusRequest, ChapterStatusResponse } from '../chapters/contracts'
 

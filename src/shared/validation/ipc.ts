@@ -24,6 +24,7 @@ import type {
   TaskSnapshotsEvent,
   TaskSubscriptionRequest,
   SearchStatusRequest,
+  SearchCancellableRequest, SearchCancelRequest,
 } from '../ipc/contracts'
 import type { IpcError, IpcErrorCode } from '../ipc/result'
 
@@ -59,6 +60,8 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.tasks.cancel
   | typeof V1_IPC_CHANNELS.search.query
   | typeof V1_IPC_CHANNELS.search.status
+  | typeof V1_IPC_CHANNELS.search.queryCancellable
+  | typeof V1_IPC_CHANNELS.search.cancel
   | typeof V1_IPC_CHANNELS.chapters.status
   | typeof V1_IPC_CHANNELS.chapters.page
   | typeof V1_IPC_CHANNELS.chapters.locate
@@ -210,6 +213,28 @@ export function parseBookSearchRequest(value: unknown): SearchQuery {
   return query
 }
 
+export function isSearchCancelRequest(value: unknown): value is SearchCancelRequest {
+  return isRecord(value) && hasExactKeys(value, ['schemaVersion', 'clientId', 'requestId']) &&
+    value.schemaVersion === 1 && isSearchBookId(value.clientId) && typeof value.requestId === 'number' &&
+    Number.isSafeInteger(value.requestId) && value.requestId > 0
+}
+
+/** Detach/normalize the inner query without admitting transport fields into it. */
+export function parseCancellableSearchRequest(value: unknown): SearchCancellableRequest {
+  if (!isRecord(value) || !hasExactKeys(value, ['schemaVersion', 'clientId', 'requestId', 'query']) ||
+    !isSearchCancelRequest({ schemaVersion: value.schemaVersion, clientId: value.clientId, requestId: value.requestId })) {
+    throw new TypeError('Invalid cancellable search request')
+  }
+  const { sort: _sort, ...query } = parseBookSearchRequest(value.query)
+  return Object.freeze({ schemaVersion: 1, clientId: value.clientId as string, requestId: value.requestId as number,
+    query: Object.freeze(query) })
+}
+
+function searchControlMatches(value: unknown, request: SearchCancelRequest, extra: string): value is Record<string, unknown> {
+  return isRecord(value) && hasExactKeys(value, ['schemaVersion', 'clientId', 'requestId', extra]) &&
+    value.schemaVersion === 1 && value.clientId === request.clientId && value.requestId === request.requestId
+}
+
 function boundedSearchResponse(value: unknown): boolean {
   try { return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_SEARCH_RESPONSE_BYTES } catch { return false }
 }
@@ -283,6 +308,10 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       try { parseBookSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
       return hasExactKeys(value, ['schemaVersion', 'bookId']) && value.schemaVersion === 1 && isSearchBookId(value.bookId)
+    case V1_IPC_CHANNELS.search.queryCancellable:
+      try { parseCancellableSearchRequest(value); return true } catch { return false }
+    case V1_IPC_CHANNELS.search.cancel:
+      return isSearchCancelRequest(value)
     case V1_IPC_CHANNELS.chapters.hiddenStatus:
     case V1_IPC_CHANNELS.chapters.status:
       return isChapterStatusRequest(value)
@@ -343,6 +372,17 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       try {
         return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
           isSearchIndexStatus(candidate) && candidate.bookId === (request as SearchStatusRequest).bookId) && boundedSearchResponse(value)
+      } catch { return false }
+    case V1_IPC_CHANNELS.search.queryCancellable:
+      try {
+        const normalized = parseCancellableSearchRequest(request)
+        return isResult(value, (candidate) => searchControlMatches(candidate, normalized, 'page') &&
+          searchPageMatches(candidate.page, normalized.query)) && boundedSearchResponse(value)
+      } catch { return false }
+    case V1_IPC_CHANNELS.search.cancel:
+      try {
+        return isSearchCancelRequest(request) && isResult(value, (candidate) =>
+          searchControlMatches(candidate, request, 'accepted') && typeof candidate.accepted === 'boolean') && boundedSearchResponse(value)
       } catch { return false }
     case V1_IPC_CHANNELS.chapters.hiddenStatus:
       try { return isChapterStatusRequest(request) && isResult(value, (candidate) => hiddenStatusMatches(candidate, request)) } catch { return false }

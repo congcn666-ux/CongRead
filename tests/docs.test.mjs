@@ -30,6 +30,11 @@ for (const name of ['search-query.md', 'search-cache.md', 'search-fts5-spike.md'
     throw new Error(`搜索说明未关联正式性能验收：${name}`)
   }
 }
+const searchQuery = readFileSync(path.join(repositoryRoot, 'docs', 'search-query.md'), 'utf8')
+for (const requiredText of ['F02-01', 'search.queryCancellable', 'search.cancel', 'clientId', 'requestId',
+  'accepted:true', '不表示 Worker 已退出', 'SearchQuerySessions', '32', '64', '旧 finally', '旧 query/status']) {
+  if (!searchQuery.includes(requiredText)) throw new Error(`搜索取消说明缺少必要内容：${requiredText}`)
+}
 const packageScripts = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).scripts
 if (!readFileSync(path.join(repositoryRoot, 'scripts/build.mjs'), 'utf8').includes('src/main/services/chapters/worker-entry.ts') ||
   !readFileSync(path.join(repositoryRoot, 'forge.config.ts'), 'utf8').includes('vite.chapter-worker.config.ts') ||

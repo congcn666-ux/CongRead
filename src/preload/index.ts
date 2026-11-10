@@ -27,6 +27,7 @@ import {
   type SearchQueryResponse,
   type SearchStatusRequest,
   type SearchStatusResponse,
+  type SearchCancellableRequest, type SearchCancellableResponse, type SearchCancelRequest, type SearchCancelResponse,
   type ChapterHideRequest, type ChapterHiddenStatusResponse, type ChapterHiddenPageRequest, type ChapterHiddenPageResponse, type ChapterRestoreRequest, type ChapterMutationResponse,
   type ChapterLocateRequest,
   type ChapterLocateResponse,
@@ -40,6 +41,7 @@ import type { ReaderSettings } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
   parseBookSearchRequest,
+  parseCancellableSearchRequest,
   type V1IpcChannel,
   validateV1IpcRequest,
   validateV1IpcResponse,
@@ -61,6 +63,11 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
       request = normalized
     } else if (channel === V1_IPC_CHANNELS.search.status) {
       request = { schemaVersion: 1, bookId: (request as SearchStatusRequest).bookId }
+    } else if (channel === V1_IPC_CHANNELS.search.queryCancellable) {
+      request = parseCancellableSearchRequest(request)
+    } else if (channel === V1_IPC_CHANNELS.search.cancel) {
+      const { clientId, requestId } = request as SearchCancelRequest
+      request = { schemaVersion: 1, clientId, requestId }
     } else if (channel === V1_IPC_CHANNELS.chapters.locate) {
       const { bookId, revision, contentHash, locator } = request as ChapterLocateRequest
       request = { schemaVersion: 1, bookId, revision, contentHash,
@@ -164,6 +171,10 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<SearchQueryResponse>(V1_IPC_CHANNELS.search.query, request),
     status: (request: SearchStatusRequest): Promise<SearchStatusResponse> =>
       invokeV1<SearchStatusResponse>(V1_IPC_CHANNELS.search.status, request),
+    queryCancellable: (request: SearchCancellableRequest): Promise<SearchCancellableResponse> =>
+      invokeV1<SearchCancellableResponse>(V1_IPC_CHANNELS.search.queryCancellable, request),
+    cancel: (request: SearchCancelRequest): Promise<SearchCancelResponse> =>
+      invokeV1<SearchCancelResponse>(V1_IPC_CHANNELS.search.cancel, request),
   }),
   chapters: Object.freeze({
     hide: (request: ChapterHideRequest) => invokeV1<ChapterMutationResponse>(V1_IPC_CHANNELS.chapters.hide, request),

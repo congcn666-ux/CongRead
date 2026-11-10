@@ -20,9 +20,19 @@ TXT 正文 Locator 在分块原始锚点上加本块命中偏移；标题等非�
 
 ## 单书 IPC
 
-Renderer 仅能调用冻结白名单 `window.congRead.search.query(SearchQueryInput)` 和 `search.status({schemaVersion:1,bookId})`，对应 `search:v1:query/status`；返回 `IpcResult<SearchPage/SearchIndexStatus>`。当前仅接受规范 UUID v4 单书 ID；全库 scope 尚不开放。Main 和 Preload 都校验版本、未知字段、关键词、过滤器、分页和游标，成功响应绑定原请求的 bookId、页大小、字段、格式及高亮文字；单书覆盖总数不得超过 1。整份编码响应不超过 2 MiB，也不返回整书正文或原始文件路径。
+冻结白名单的原有入口是 `window.congRead.search.query(SearchQueryInput)` 和 `search.status({schemaVersion:1,bookId})`，对应 `search:v1:query/status`；返回 `IpcResult<SearchPage/SearchIndexStatus>`。交互取消另使用下述两个固定入口。当前仅接受规范 UUID v4 单书 ID；全库 scope 尚不开放。Main 和 Preload 都校验版本、未知字段、关键词、过滤器、分页和游标，成功响应绑定原请求的 bookId、页大小、字段、格式及高亮文字；单书覆盖总数不得超过 1。整份编码响应不超过 2 MiB，也不返回整书正文或原始文件路径。
 
-Main 在查询前及线程返回后重新校验受信主 frame，窗口导航/撤销信任或接口关闭后不交付片段。异常使用固定错误码与提示，绝不转发原异常 message/stack、路径、搜索词或原文。应用退出先关闭查询服务和接口、中止只读查询，再等待既有后台任务的关键提交/清理；搜索关闭异常不能阻止事实存储安全关闭。中途注册失败回收已注册接口，卸载幂等。界面搜索面板和交互取消由 F02 接入，不在本项提前实现。
+Main 在查询前及线程返回后重新校验受信主 frame，窗口导航/撤销信任或接口关闭后不交付片段。异常使用固定错误码与提示，绝不转发原异常 message/stack、路径、搜索词或原文。应用退出先关闭查询服务和接口、中止只读查询，再等待既有后台任务的关键提交/清理；搜索关闭异常不能阻止事实存储安全关闭。中途注册失败回收已注册接口，卸载幂等。F02-01 增加下述交互取消接口；搜索面板、导航与正文高亮仍待后续任务。
+
+## 交互取消接口（F02-01）
+
+旧 `search.query/status` 的请求、响应与基准语义保持原样。新增 `search.queryCancellable({schemaVersion:1,clientId,requestId,query})`，内部 `query` 使用原单书查询契约；成功返回 `{schemaVersion:1,clientId,requestId,page}`，`page` 复用原 SearchPage 及请求对应校验。`clientId` 是当前 Renderer 文档的规范小写 UUID v4，`requestId` 为该文档公共传输调用方维护的正安全整数，严格递增；面板重开不能重置或换 clientId。传输身份不进入查询指纹、游标或 Worker 输入。Main 和 Preload 均精确拒绝未知字段及身份、书籍、页大小、字段或片段错配的响应，整份响应仍不超过 2 MiB。
+
+`search.cancel({schemaVersion:1,clientId,requestId})` 返回带相同身份的 `{accepted:boolean}`。`accepted:true` 只确认已请求中止，**不表示 Worker 已退出**；同一活动请求重复取消仍为 true，未知、已完成或旧 clientId 为 false，也不会绑定新的所有者。如果已启动线程，原查询 Promise 等待真实线程 `exit` 后返回 `CANCELLED`；若尚未启动，查询在中止检查后结束。活动槽只在原 Promise 收敛后的 finally 释放；即使服务忽略 signal 而迟到返回成功页，Main 也拒绝交付。发起替代查询的界面应等旧 Promise 结束，仅保留最新待发输入，不能把取消确认当作资源已回收。
+
+`SearchQuerySessions` 以实际受信 WebContents/frame 和当前文档绑定身份；登记与 requestId 消费发生在首次 await 前，重复、倒退或已完成 ID 复用均明确拒绝。至多 2 个活动可取消查询，包括导航后尚未收敛的旧查询；现有服务的查询/状态总并发 2 上限不变。至多 32 个当前所有者，每个 WebContents 最多保留 64 个退休 clientId，禁止静默淘汰后复用身份；退休容量耗尽明确拒绝新的可取消查询，旧 query/status 不受影响。退休集合仅随该 WebContents 存活，不跨窗口永久消耗容量。
+
+主 frame 的跨文档导航、render-process-gone、destroyed 或接口注销会中止其活动请求并移除生命周期监听；子 frame 与同文档导航不更换当前主文档身份。新文档须用新 clientId，旧取消不能影响它；旧 finally 只清理自身记录，不删除新所有者或提前释放旧槽。未注册窗口、子 frame 和撤销信任继续按受信发送者规则拒绝。本阶段不交付 F02 搜索 UI，也不替代既有 300 ms 基准或后续真实搜索面板首屏验收。
 
 ## 当前事实与线程验证
 

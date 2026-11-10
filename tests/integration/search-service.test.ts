@@ -209,6 +209,38 @@ it('并发有上限，关闭会取消进行中的查询并拒绝后续访问', a
   await expect(search.getStatus(book.id)).rejects.toMatchObject({ code: 'CANCELLED' })
 })
 
+it('单次signal取消等待真实查询线程退出，其他查询及后续容量仍可用，不改事实或缓存', async () => {
+  const { library, tasks, importService } = setup('sqlite'), book = await importService.import(source)
+  await terminal(tasks)
+  const before = await library.get(book.id), sourceBytes = await files.readFile(source)
+  const canonical = path.join(userData, 'books', book.id, 'content.txt'), bodyBytes = await files.readFile(canonical)
+  const { SearchCacheFiles } = await import('../../src/main/services/search/cache-files')
+  const cache = await SearchCacheFiles.open(userData), file = await cache.inspectPublished(book.id)
+  expect(file).not.toBeNull()
+  const cacheBytes = await files.readFile(file!.filename)
+  const started = deferred(); let exited = false, first = true
+  const search = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    if (!first) return runSearchQueryWorker(...args)
+    first = false
+    const pending = runSearchQueryWorker(...args)
+    started.resolve()
+    try { return await pending } finally { exited = true }
+  } }); services.push(search)
+  const controller = new AbortController()
+  const cancelled = search.query(query(book.id), { signal: controller.signal })
+  const rejected = expect(cancelled).rejects.toMatchObject({ code: 'CANCELLED' })
+  await started.promise; controller.abort()
+  const other = search.query(query(book.id))
+  await rejected
+  expect(exited).toBe(true)
+  expect((await other).total).toBe(2)
+  expect((await search.query(query(book.id))).total).toBe(2)
+  expect(await library.get(book.id)).toEqual(before)
+  expect((await files.readFile(source)).equals(sourceBytes)).toBe(true)
+  expect((await files.readFile(canonical)).equals(bodyBytes)).toBe(true)
+  expect((await files.readFile(file!.filename)).equals(cacheBytes)).toBe(true)
+})
+
 it('线程不可用或定位超过当前正文边界时明确失败，恢复查询后清除失败状态', async () => {
   const { library, tasks, importService } = setup('json'), book = await importService.import(source)
   await terminal(tasks)

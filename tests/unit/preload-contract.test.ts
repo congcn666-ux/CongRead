@@ -52,7 +52,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
     expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])
-    expect(Object.keys(api.search).sort()).toEqual(['query', 'status'])
+    expect(Object.keys(api.search).sort()).toEqual(['cancel', 'query', 'queryCancellable', 'status'])
     expect(Object.keys(api.chapters).sort()).toEqual(['hiddenPage', 'hiddenStatus', 'hide', 'locate', 'page', 'restore', 'status'])
     expect([
       api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks, api.search, api.chapters,
