@@ -83,3 +83,11 @@ npm run test:search-benchmark -- --packaged
 F02-03 的 Reader 输入、提交、防抖、关闭、焦点恢复与首 20 项正文片段接入后，完整 `npm run verify` 退出 0，1,749 项通过、1 项既有条件跳过、文档和 35 项真实桌面流程通过；同一 10 MiB/SHA、默认过滤器、8 类×8 轮的查询全部正确，最慢 217.4 ms。随后新构建的 Windows x64 ASAR 明确验证 `isPackaged=true`、`asar=true`，30 项专项及另 64 次查询通过，最慢 260.7 ms，打包验收命令退出 0。运行时仍为 Electron 44.1.1 / Node 24.19.0 / Chromium 152.0.7977.65 / SQLite 3.53.3，宿主 Node 24.22.1。
 
 原始记录保存在 `playwright-report/verify-f02-input.log`、`verify-f02-input-benchmark.json`、`packaged-f02-input.log` 和 `packaged-f02-input-benchmark.json`；最大值包含所有轮次，没有预热丢弃或更改 300 ms 门槛。以上延续原 IPC 查询计时边界。真实面板键盘/布局与精确锚点已独立验收，但不能用此 IPC 数值代替尚待后续任务测量的“用户提交到结果绘制”首屏性能。
+
+## 2026-11-18 有界导航契约回归
+
+F02-04A 首次完整验证有 1,763 项测试、文档和 36 项真实桌面流程通过，64 次查询全部正确，但首次一字中文为 302.5 ms，退出 1。随后对照未包含导航改动的 F02-03 已验收 ASAR（3,895,125 bytes，SHA-256 `ee48463eb11e71f9851206b768e886cd197e67450cd54bb9e21ab75e3aca4344`），64 次同样正确、最慢 451.6 ms，退出 1。一次只读采样为平衡方案、CPU 负载 15%、电池状态原值 2、剩余 100%；不据此判断此前变慢原因。
+
+新 Windows x64 ASAR 的 31 项专项与相同 8×8 查询通过，最慢 247.9 ms；明确验证打包和 ASAR 运行时。代码不变的最终完整 `npm run verify` 再次通过全部 1,763 项、1 项既有条件跳过、文档和 36 项桌面流程，64 次全部正确且最慢 212.5 ms，退出 0。实现未改变旧默认 DTO、指纹、游标字节、算法、样本、轮数或计时边界；请求明确 opt-in 才带导航元数据。
+
+原始失败/对照、成功和环境采样分别保存在 `playwright-report/verify-f02-navigation-api*`、`benchmark-f02-navigation-prior-package*`、`verify-f02-navigation-api-final*`、`packaged-f02-navigation-api*` 和 `environment-f02-navigation-api.json`。未放宽门槛、丢弃首轮或调整用户环境；先前波动根因仍未确认，成功记录不等同于已修复该原因。此阶段仍不代替 F02 用户界面首屏性能验收。

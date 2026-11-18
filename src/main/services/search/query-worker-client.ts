@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { parseSearchQuery, type SearchIndexStatus, type SearchPage } from '../../../shared/search'
 import { AppError } from '../errors'
 import type { CacheFile } from './cache-files'
-import { foldSearchEnglish, invalidQuery, validateSearchBookFacts, type SearchBookFacts } from './query-book'
+import { foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchBookFacts } from './query-book'
 import { isQueryWorkerMessage, type QueryWorkerInput, type QueryWorkerMessage } from './query-worker-protocol'
 
 export interface QueryWorkerResult { readonly page: SearchPage; readonly status: SearchIndexStatus }
@@ -53,7 +53,7 @@ export async function runSearchQueryWorker(workerFile: string, cache: CacheFile,
   const message = await runReadOnlyWorker(workerFile, { ...capability(cache, book), query: request }, options.signal)
   if (message.type !== 'result' || !validStatus(message.status, book)) throw failed()
   const { page, status } = message
-  if (page.items.length > query.pageSize || page.items.some((item) => item.bookId !== book.id || item.locator.format !== book.format ||
+  if (!matchesBookNavigation(page, book, query) || page.items.length > query.pageSize || page.items.some((item) => item.bookId !== book.id || item.locator.format !== book.format ||
     item.matchLength !== query.keyword.length || !query.filters.fields.includes(item.field) ||
     foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword))) throw failed()
   return { page, status }

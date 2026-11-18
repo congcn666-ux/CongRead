@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookFormat, isBookStatus, type BookFormat, type BookStatus } from '../../../shared/domain'
-import { isSearchHash, isSearchIdentifier, isSearchPage, MAX_SEARCH_SNIPPET_LENGTH,
+import { encodeSearchCursor, isSearchHash, isSearchIdentifier, isSearchPage, lastSearchPageStart, MAX_SEARCH_SNIPPET_LENGTH, searchNavigationMatches,
   type SearchHit, type SearchIndexStatus, type SearchPage, type SearchQuery } from '../../../shared/search'
 import { StorageError } from '../../db/connection'
 import { AppError } from '../errors'
@@ -53,8 +53,24 @@ function decodeCursor(token: string | null, generation: string, queryHash: strin
     return cursor.o
   } catch { return invalidQuery() }
 }
-function encodeCursor(generation: string, queryHash: string, offset: number): string {
-  return Buffer.from(JSON.stringify({ v: 1, g: generation, q: queryHash, o: offset })).toString('base64url')
+function navigationFields(query: SearchQuery, generation: string, queryHash: string, contentHash: string, start: number, total: number) {
+  if (!query.navigation) return {}
+  const previous = Math.max(0, start - query.pageSize), last = lastSearchPageStart(total, query.pageSize)
+  return { navigation: Object.freeze({ startIndex: start, contentHash, snapshotId: hash([generation, queryHash]),
+    previousCursor: previous === 0 ? null : encodeSearchCursor(generation, queryHash, previous),
+    lastCursor: last === 0 ? null : encodeSearchCursor(generation, queryHash, last) }) }
+}
+export function matchesBookNavigation(page: SearchPage, book: SearchBookFacts, query: SearchQuery): boolean {
+  if (!query.navigation || page.state === 'unavailable') return page.navigation === undefined
+  const queryHash = fingerprint(book, query)
+  return page.navigation?.contentHash === book.contentHash && page.navigation.snapshotId === hash([page.indexGeneration, queryHash]) &&
+    searchNavigationMatches(page, query, queryHash)
+}
+export function filteredSearchPage(book: SearchBookFacts, query: SearchQuery, generation: string): SearchPage {
+  if (query.cursor !== null) invalidQuery()
+  return checkedPage({ schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
+    ...(query.navigation ? navigationFields(query, generation, fingerprint(book, query), book.contentHash, 0, 0) : {}),
+    coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } })
 }
 function safeBoundary(text: string, offset: number): number {
   const code = text.charCodeAt(offset)
@@ -82,14 +98,12 @@ function checkedPage(page: SearchPage): SearchPage {
 export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, query: SearchQuery,
   status: SearchIndexStatus, generation: string): SearchPage {
   if (query.scope.kind !== 'book' || query.scope.bookId !== book.id) invalidQuery()
-  const queryHash = fingerprint(book, query), offset = decodeCursor(query.cursor, generation, queryHash)
   const included = query.filters.formats.includes(book.format) && query.filters.statuses.includes(book.status) &&
     (query.filters.includeDeleted || book.deletedAt === null) && query.filters.tagIds.every((id) => book.tagIds.includes(id))
-  if (!included) {
-    if (query.cursor !== null) invalidQuery()
-    return checkedPage({ schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
-      coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } })
-  }
+  if (!included) return filteredSearchPage(book, query, generation)
+  const queryHash = fingerprint(book, query), offset = decodeCursor(query.cursor, generation, queryHash)
+  if (query.navigation && query.cursor !== null &&
+    (offset % query.pageSize !== 0 || query.cursor !== encodeSearchCursor(generation, queryHash, offset))) invalidQuery()
   if (status.state !== 'ready') {
     if (query.cursor !== null) invalidQuery()
     return checkedPage({ schemaVersion: 1, state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
@@ -122,6 +136,7 @@ export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, q
   }
   if (query.cursor !== null && offset >= total) invalidQuery()
   return checkedPage({ schemaVersion: 1, state: 'ready', items, total,
-    nextCursor: offset + items.length < total ? encodeCursor(generation, queryHash, offset + items.length) : null,
+    nextCursor: offset + items.length < total ? encodeSearchCursor(generation, queryHash, offset + items.length) : null,
+    ...navigationFields(query, generation, queryHash, book.contentHash, offset, total),
     indexGeneration: generation, coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } })
 }

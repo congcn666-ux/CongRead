@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { isSearchHit, isSearchIndexStatus, isSearchPage, isSearchText, MAX_SEARCH_PAGE_SIZE,
-  MAX_SEARCH_QUERY_LENGTH, MAX_SEARCH_SNIPPET_LENGTH, parseSearchQuery, SEARCH_FIELDS,
+  MAX_SEARCH_QUERY_LENGTH, MAX_SEARCH_SNIPPET_LENGTH, parseSearchQuery, searchNavigationMatches, SEARCH_FIELDS,
   type SearchHit, type SearchIndexStatus, type SearchPage } from '../../src/shared/search'
 import { isSearchDocument, SEARCH_CHUNK_LENGTH, SEARCH_CHUNK_OVERLAP, type SearchDocument } from '../../src/main/services/search/contracts'
 import type { EpubLocator, PdfLocator, TxtLocator } from '../../src/shared/locator'
@@ -29,6 +29,39 @@ function document(): SearchDocument<'txt'> {
 }
 
 describe('SEARCH-CORE-02 查询契约', () => {
+  it('仅单书可以显式请求导航，未请求的规范 DTO 仍无该属性', () => {
+    expect(parseSearchQuery(baseQuery)).not.toHaveProperty('navigation')
+    expect(parseSearchQuery({ ...baseQuery, navigation: true }).navigation).toBe(true)
+    for (const navigation of [false, null, undefined, 1, 'true', {}]) {
+      expect(() => parseSearchQuery({ ...baseQuery, navigation })).toThrow()
+    }
+    expect(() => parseSearchQuery({ ...baseQuery, scope: { kind: 'library' }, navigation: true })).toThrow()
+  })
+
+  it('校验正向、反向和末页游标的版本、代次、指纹和实际页起点', () => {
+    const token = (o: number, q = hash, g = 'generation-1') => Buffer.from(JSON.stringify({ v: 1, g, q, o })).toString('base64url')
+    const request = parseSearchQuery({ ...baseQuery, navigation: true, pageSize: 1, cursor: token(2) })
+    const nav = { startIndex: 2, previousCursor: token(1), lastCursor: token(3), snapshotId: hash, contentHash: hash }
+    const valid = { ...page(), total: 4, nextCursor: nav.lastCursor, navigation: nav }
+    expect(searchNavigationMatches(valid, request)).toBe(true)
+    for (const candidate of [{ ...valid, navigation: undefined }, { ...valid, total: 2 }, { ...valid, items: [] },
+      { ...valid, nextCursor: null }, { ...valid, nextCursor: token(4) }, { ...valid, nextCursor: token(3, 'b'.repeat(64)) },
+      { ...valid, navigation: { ...nav, startIndex: 1 } }, { ...valid, navigation: { ...nav, previousCursor: null } },
+      { ...valid, navigation: { ...nav, previousCursor: token(1, hash, 'other') } },
+      { ...valid, navigation: { ...nav, lastCursor: token(2) } }]) {
+      expect(searchNavigationMatches(candidate, request)).toBe(false)
+    }
+    expect(searchNavigationMatches(valid, { ...request, cursor: null })).toBe(false)
+    expect(searchNavigationMatches(valid, parseSearchQuery(baseQuery))).toBe(false)
+    for (const malformed of [{ ...nav, startIndex: -1 }, { ...nav, snapshotId: 'wrong' },
+      { ...nav, contentHash: null }, { ...nav, previousCursor: '=' }, { ...nav, extra: true }, undefined]) {
+      expect(isSearchPage({ ...valid, navigation: malformed })).toBe(false)
+    }
+    const unavailable = { ...page(), state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
+      coverage: { indexedBooks: 0, pendingBooks: 1, failedBooks: 0, unsupportedBooks: 0 } }
+    expect(isSearchPage(unavailable)).toBe(true)
+    expect(isSearchPage({ ...unavailable, navigation: nav })).toBe(false)
+  })
   it('默认排除回收站、按文档位置排序，区分单书和全库作用域', () => {
     const query = parseSearchQuery(baseQuery)
     expect(query).toMatchObject({ pageSize: 20, cursor: null, sort: 'document-order',

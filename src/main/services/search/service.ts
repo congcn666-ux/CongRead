@@ -6,7 +6,7 @@ import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { PostImportQueue } from '../import/post-processing-queue'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { SearchCacheFiles, type CacheFile } from './cache-files'
-import { foldSearchEnglish, invalidQuery, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
+import { filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
 import { runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
 import type { ChapterSearchSources } from './chapter-sources'
 
@@ -119,10 +119,7 @@ export class SearchService {
       const snapshot = await this.snapshot(query.scope.bookId)
       this.check(controller.signal)
       if (!includes(snapshot, query)) {
-        if (query.cursor !== null) invalidQuery()
-        return Object.freeze({ schemaVersion: 1, state: 'ready', items: Object.freeze([]), total: 0, nextCursor: null,
-          indexGeneration: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'),
-          coverage: Object.freeze({ indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 }) })
+        return filteredSearchPage(snapshot.book, query, createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'))
       }
       const cache = await this.cache(snapshot, controller.signal, false)
       this.check(controller.signal)
@@ -138,7 +135,8 @@ export class SearchService {
         const latest = await this.snapshot(snapshot.book.id), after = await cache.owner.inspectPublished(snapshot.book.id)
         if (JSON.stringify(latest) !== JSON.stringify(snapshot) || !after || !sameFile(cache.file, after)) invalidQuery()
         if (!isSearchIndexStatus(result.status) || result.status.bookId !== snapshot.book.id || result.status.contentHash !== snapshot.book.contentHash ||
-          !isSearchPage(result.page) || result.page.items.length > query.pageSize || result.page.items.some((item) =>
+          !isSearchPage(result.page) || !matchesBookNavigation(result.page, snapshot.book, query) ||
+          result.page.items.length > query.pageSize || result.page.items.some((item) =>
             item.bookId !== snapshot.book.id || item.locator.format !== snapshot.book.format || item.matchLength !== query.keyword.length ||
             !query.filters.fields.includes(item.field) ||
             foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword) ||

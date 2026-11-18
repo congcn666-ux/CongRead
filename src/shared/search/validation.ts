@@ -62,7 +62,8 @@ export class SearchContractError extends Error {
 }
 /** Normalize an untrusted request into a detached, deeply frozen contract. No implicit coercion. */
 export function parseSearchQuery(value: unknown): SearchQuery {
-  if (!record(value) || !keys(value, ['schemaVersion', 'scope', 'keyword'], ['cursor', 'pageSize', 'filters']) ||
+  if (!record(value) || !keys(value, ['schemaVersion', 'scope', 'keyword'], ['cursor', 'pageSize', 'filters', 'navigation']) ||
+    (Object.hasOwn(value, 'navigation') && (value.navigation !== true || !record(value.scope) || value.scope.kind !== 'book')) ||
     value.schemaVersion !== 1 || !record(value.scope) ||
     !((value.scope.kind === 'library' && keys(value.scope, ['kind'])) ||
       (value.scope.kind === 'book' && keys(value.scope, ['kind', 'bookId']) && isSearchIdentifier(value.scope.bookId))) ||
@@ -86,6 +87,7 @@ export function parseSearchQuery(value: unknown): SearchQuery {
     ? { kind: 'book' as const, bookId: value.scope.bookId as string }
     : { kind: 'library' as const }
   return Object.freeze({ schemaVersion: 1, scope: Object.freeze(scope), keyword: value.keyword, pageSize, cursor: next,
+    ...(value.navigation === true ? { navigation: true as const } : {}),
     sort: 'document-order', filters: Object.freeze({ fields: Object.freeze([...normalizedFilters.fields]),
       formats: Object.freeze([...normalizedFilters.formats]), statuses: Object.freeze([...normalizedFilters.statuses]),
       tagIds: Object.freeze([...normalizedFilters.tagIds]), includeDeleted: normalizedFilters.includeDeleted }) })
@@ -129,7 +131,7 @@ export function isSearchHit(value: unknown): value is SearchHit {
 }
 
 export function isSearchPage(value: unknown): value is SearchPage {
-  if (!record(value) || !keys(value, ['schemaVersion', 'state', 'items', 'total', 'nextCursor', 'indexGeneration', 'coverage']) ||
+  if (!record(value) || !keys(value, ['schemaVersion', 'state', 'items', 'total', 'nextCursor', 'indexGeneration', 'coverage'], ['navigation']) ||
     value.schemaVersion !== 1 || !Array.isArray(value.items) || value.items.length > MAX_SEARCH_PAGE_SIZE || !value.items.every(isSearchHit) ||
     new Set(value.items.map((item) => item.id)).size !== value.items.length ||
     !(value.total === null || (units(value.total) && value.total >= value.items.length)) || !cursor(value.nextCursor) ||
@@ -138,6 +140,13 @@ export function isSearchPage(value: unknown): value is SearchPage {
   const coverage = value.coverage as unknown as SearchPage['coverage']
   const unavailable = coverage.pendingBooks + coverage.failedBooks + coverage.unsupportedBooks
   if (!Number.isSafeInteger(coverage.indexedBooks + unavailable)) return false
+  if (Object.hasOwn(value, 'navigation')) {
+    const nav = value.navigation
+    if (value.state === 'unavailable' || !record(nav) ||
+      !keys(nav, ['startIndex', 'previousCursor', 'lastCursor', 'snapshotId', 'contentHash']) ||
+      !units(nav.startIndex) || !cursor(nav.previousCursor) || !cursor(nav.lastCursor) ||
+      !isSearchHash(nav.snapshotId) || !isSearchHash(nav.contentHash)) return false
+  }
   if (value.state === 'unavailable') return coverage.indexedBooks === 0 && unavailable > 0 && value.total === null && value.items.length === 0 && value.nextCursor === null && value.indexGeneration === null
   if (value.total === null || value.indexGeneration === null || (value.nextCursor !== null && (value.items.length === 0 || value.total === value.items.length))) return false
   if (value.state === 'ready') return unavailable === 0 && (coverage.indexedBooks > 0 || (value.total === 0 && value.items.length === 0))

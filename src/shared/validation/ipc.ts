@@ -5,7 +5,7 @@ import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isCha
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
 import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
-import { isSearchIndexStatus, isSearchPage, parseSearchQuery, type SearchQuery } from '../search'
+import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
 import type {
   AnnotationCreateRequest,
   AnnotationRecord,
@@ -245,7 +245,7 @@ function searchPageMatches(value: unknown, request: unknown): boolean {
   const coverage = value.coverage
   if (coverage.indexedBooks + coverage.pendingBooks + coverage.failedBooks + coverage.unsupportedBooks > 1 || value.state === 'partial') return false
   const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-  return value.items.length <= query.pageSize && value.items.every((item) =>
+  return searchNavigationMatches(value, query) && value.items.length <= query.pageSize && value.items.every((item) =>
     query.scope.kind === 'book' && item.bookId === query.scope.bookId && query.filters.fields.includes(item.field) &&
     query.filters.formats.includes(item.locator.format) && item.matchLength === query.keyword.length &&
     fold(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) === fold(query.keyword))

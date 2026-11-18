@@ -241,6 +241,27 @@ it('单次signal取消等待真实查询线程退出，其他查询及后续容�
   expect((await files.readFile(file!.filename)).equals(cacheBytes)).toBe(true)
 })
 
+it('服务快捷空页也绑定当前正文，独立复核注入线程返回的快照和正文身份', async () => {
+  const { library, tasks, search, importService } = setup('sqlite'), book = await importService.import(source)
+  await terminal(tasks)
+  const request = query(book.id, { navigation: true, pageSize: 1 })
+  const excluded = await search.query({ ...request, filters: { formats: ['pdf'] } })
+  expect(excluded).toMatchObject({ state: 'ready', total: 0, coverage: { indexedBooks: 0 },
+    navigation: { startIndex: 0, previousCursor: null, lastCursor: null, contentHash: book.contentHash } })
+  const first = await search.query(request)
+  expect((await search.query({ ...request, cursor: first.nextCursor })).navigation).toMatchObject({
+    startIndex: 1, snapshotId: first.navigation!.snapshotId, contentHash: book.contentHash })
+  for (const key of ['contentHash', 'snapshotId'] as const) {
+    const broken = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+      const result = await runSearchQueryWorker(...args)
+      return { ...result, page: { ...result.page, navigation: { ...result.page.navigation!, [key]: 'f'.repeat(64) } } }
+    } }); services.push(broken)
+    const failed = await broken.query(request)
+    expect(failed).toMatchObject({ state: 'unavailable', total: null, items: [], coverage: { failedBooks: 1 } })
+    expect(failed).not.toHaveProperty('navigation')
+  }
+})
+
 it('线程不可用或定位超过当前正文边界时明确失败，恢复查询后清除失败状态', async () => {
   const { library, tasks, importService } = setup('json'), book = await importService.import(source)
   await terminal(tasks)

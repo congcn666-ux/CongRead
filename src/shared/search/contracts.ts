@@ -28,6 +28,7 @@ export interface SearchQueryInput {
   readonly cursor?: string | null
   readonly pageSize?: number
   readonly filters?: Partial<SearchFilters>
+  readonly navigation?: true
 }
 export interface SearchQuery extends SearchQueryInput {
   readonly cursor: string | null
@@ -83,4 +84,12 @@ export interface SearchPage {
   /** Snapshot identity; cursors must bind this generation AND normalized query/filter/sort fingerprint. */
   readonly indexGeneration: string | null
   readonly coverage: SearchCoverage
+  readonly navigation?: {
+    /** Zero-based ordinal within this exact query and facts snapshot. */
+    readonly startIndex: number
+    readonly previousCursor: string | null
+    readonly lastCursor: string | null
+    readonly snapshotId: string
+    readonly contentHash: string
+  }
 }

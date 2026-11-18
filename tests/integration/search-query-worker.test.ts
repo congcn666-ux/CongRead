@@ -43,6 +43,20 @@ async function publish(text = '阅读星河\n阅读星河') {
 async function run(file: CacheFile, input: unknown = query, target = book) { return runSearchQueryWorker(workerFile, file, target, input) }
 
 describe('真实只读查询线程', () => {
+  it('首页无游标仍在 Main 绑定受信正文和事实指纹，拒绝索引线程返回的错模式或伪造摘要', async () => {
+    const { file } = await publish(), faults = path.resolve('tests/fixtures/search-query-fault-worker.cjs')
+    const genuine = await run(file, { ...query, navigation: true })
+    expect(genuine.page.navigation?.contentHash).toBe(book.contentHash)
+    const last = await run(file, { ...query, navigation: true, cursor: genuine.page.navigation!.lastCursor })
+    expect(last.page.navigation).toMatchObject({ startIndex: 1, snapshotId: genuine.page.navigation!.snapshotId })
+    const synthetic = (keyword: string, navigation = true) => runSearchQueryWorker(faults, file, book,
+      { ...query, keyword, ...(navigation ? { navigation: true } : {}) })
+    expect((await synthetic('nav-valid')).page.navigation?.startIndex).toBe(0)
+    for (const mode of ['nav-wrong-hash', 'nav-wrong-snapshot', 'missing-navigation']) {
+      await expect(synthetic(mode)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+    }
+    await expect(synthetic('nav-valid', false)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+  })
   it('返回有界片段及状态，分页正确，发布文件字节及目录内容不变', async () => {
     const { cache, file } = await publish(), before = await files.readFile(file.filename)
     const result = await run(file)

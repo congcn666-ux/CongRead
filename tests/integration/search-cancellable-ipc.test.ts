@@ -66,6 +66,24 @@ function gate() {
 }
 
 describe('F02-01 可取消搜索传输', () => {
+  it('Main 和 Preload 分别拒绝缺失、多余及错页的导航元数据，两种查询入口保持请求对应', async () => {
+    const f = setup(), navQuery = { ...query, navigation: true as const }
+    const nav = { startIndex: 0, previousCursor: null, lastCursor: null, snapshotId: 'a'.repeat(64), contentHash: 'b'.repeat(64) }
+    const valid = { ...page, navigation: nav }
+    f.service.query.mockResolvedValueOnce(valid)
+    await expect(api.search.query(navQuery)).resolves.toEqual({ ok: true, value: valid })
+    let requestId = 0
+    for (const [original, returned] of [[navQuery, page], [query, valid],
+      [navQuery, { ...valid, navigation: { ...nav, startIndex: 1 } }]] as const) {
+      const wrapped = { ...request(++requestId), query: original }
+      f.service.query.mockResolvedValueOnce(returned)
+      await expect(f.invoke(channels.queryCancellable, wrapped)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+      transport.invoke.mockResolvedValueOnce({ ok: true, value: { ...control(requestId), page: returned } })
+      await expect(api.search.queryCancellable(wrapped)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+      transport.invoke.mockResolvedValueOnce({ ok: true, value: returned })
+      await expect(api.search.query(original)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+    }
+  })
   it('独立白名单与包装关联，内部只传原查询及signal，旧query不接受传输字段', async () => {
     const f = setup()
     const response = { ok: true, value: { ...control(), page } }

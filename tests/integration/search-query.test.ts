@@ -29,6 +29,59 @@ function oracle(text: string, keyword: string): number[] {
 }
 
 describe('SEARCH-CORE-04A 原文精确查询', () => {
+  it.each([[0, 20], [1, 20], [20, 20], [21, 20], [40, 20], [43, 20], [3, 1], [91_716, 20]])(
+    '全局 %i 处命中、每页 %i 项可一次直达末页，再退一页和回首', (total, size) => {
+      const { repository } = fixture()
+      repository.replaceBook(book, documents('a'.repeat(total) + '。'))
+      const input = query('A', { pageSize: size, navigation: true })
+      const first = repository.queryBook(book, input), { navigation, ...original } = first
+      expect(original).toEqual(repository.queryBook(book, query('a', { pageSize: size })))
+      expect(first.total).toBe(total)
+      expect(navigation).toMatchObject({ startIndex: 0, previousCursor: null, contentHash: book.contentHash })
+      const lastStart = total === 0 ? 0 : total - 1 - (total - 1) % size
+      expect(navigation!.lastCursor === null).toBe(lastStart === 0)
+      const last = repository.queryBook(book, { ...input, cursor: navigation!.lastCursor })
+      expect(last.navigation).toMatchObject({ startIndex: lastStart, snapshotId: navigation!.snapshotId, lastCursor: navigation!.lastCursor })
+      expect(last.nextCursor).toBeNull()
+      expect(last.items.map((hit) => hit.matchOffset)).toEqual(Array.from({ length: total - lastStart }, (_, i) => lastStart + i))
+      const previous = repository.queryBook(book, { ...input, cursor: last.navigation!.previousCursor })
+      expect(previous.navigation!.startIndex).toBe(Math.max(0, lastStart - size))
+      if (lastStart > 0) expect(previous.nextCursor).toBe(navigation!.lastCursor)
+      expect(repository.queryBook(book, { ...input, cursor: null })).toEqual(first)
+    })
+
+  it('快照绑定当前事实和查询，导航只接受整页起点，保留旧查询游标语义', () => {
+    const { repository } = fixture()
+    repository.replaceBook(book, documents('aaaaa'))
+    const input = query('a', { navigation: true, pageSize: 2, filters: { includeDeleted: true } })
+    const first = repository.queryBook(book, input), token = first.nextCursor!
+    const payload = JSON.parse(Buffer.from(token, 'base64url').toString())
+    const cursor = (offset: number) => Buffer.from(JSON.stringify({ ...payload, o: offset })).toString('base64url')
+    for (const changed of [{ ...book, status: 'finished' as const }, { ...book, tagIds: [] },
+      { ...book, deletedAt: '2026-11-18T00:00:00.000Z' }]) {
+      const fresh = repository.queryBook(changed, input)
+      expect(fresh.indexGeneration).toBe(first.indexGeneration)
+      expect(fresh.navigation!.snapshotId).not.toBe(first.navigation!.snapshotId)
+      expect(() => repository.queryBook(changed, { ...input, cursor: token })).toThrow('分页已过期')
+    }
+    // A filter-excluded page is ready even when the published body/chapters are stale.
+    const excluded = { ...input, filters: { formats: ['pdf' as const] } }, empty = repository.queryBook(book, excluded)
+    for (const changed of [{ ...book, chapterRevision: 'c'.repeat(64) }, { ...book, contentHash: 'd'.repeat(64) }]) {
+      const fresh = repository.queryBook(changed, excluded)
+      expect(fresh.indexGeneration).toBe(empty.indexGeneration)
+      expect(fresh.navigation!.contentHash).toBe(changed.contentHash)
+      expect(fresh.navigation!.snapshotId).not.toBe(empty.navigation!.snapshotId)
+      expect(() => repository.queryBook(changed, { ...input, cursor: token })).toThrow('分页已过期')
+    }
+    for (const invalid of [cursor(1), cursor(3), cursor(6), 'not-a-cursor']) {
+      expect(() => repository.queryBook(book, { ...input, cursor: invalid })).toThrow('分页已过期')
+    }
+    const { navigation: _navigation, ...legacy } = input
+    expect(repository.queryBook(book, { ...legacy, cursor: cursor(1) }).items[0].matchOffset).toBe(1)
+    repository.replaceBook(book, documents('aaaaa'))
+    expect(() => repository.queryBook(book, { ...input, cursor: token })).toThrow('分页已过期')
+    expect(repository.queryBook(book, input).navigation!.snapshotId).not.toBe(first.navigation!.snapshotId)
+  })
   it('中文、ASCII 英文、标点/FTS 语法、emoji 与 NUL 后短词均与原文 oracle 一致', () => {
     const { repository } = fixture()
     const text = '前\0A a Ab AB ab abc ABC 阅读星河 阅读星河🚀🚀🚀 "OR" NEAR(a) * % _ <script>literal</script> Ä ä É é aaaa'
