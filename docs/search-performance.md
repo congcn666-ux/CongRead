@@ -77,3 +77,9 @@ npm run test:search-benchmark -- --packaged
 一次只读采样为平衡电源方案、电池供电剩余 63%、CPU 负载 46%；此采样只记录运行背景，不作根因结论。原始报告与完整失败日志保存在 `playwright-report/verify-f01-ui-finish.log`、`benchmark-f01-finish-oldpackage.json`、`packaged-f01-ui-finish-benchmark.json`。本轮未缩小数据或轮次、放宽 300 ms 门槛、丢弃失败或宣布性能通过；F01 收尾及后续 F02 用户首屏仍须完成正式验收。
 
 后续最终复核（2026-11-10）：加入 F02-01 取消传输后，完整 `npm run verify` 的 1,716 项测试、文档与 33 项桌面流程全部通过，原样 8×8 查询全部正确且最慢 244.7 ms，退出 0；新 Windows x64 ASAR 的 28 项专项及另 64 次查询全部通过，最慢 216.3 ms，打包验证命令退出 0。新取消入口没有修改原查询算法或既有基准，样本、轮数、默认过滤器、计时边界和 300 ms 门槛均保持。此结果完成当前 F01 收尾和 F02-01 底座回归，但不证明先前变慢的根因已修复，也不替代尚待实现的 F02 搜索面板首屏。
+
+## 2026-11-17—18 搜索输入接入后的回归
+
+F02-03 的 Reader 输入、提交、防抖、关闭、焦点恢复与首 20 项正文片段接入后，完整 `npm run verify` 退出 0，1,749 项通过、1 项既有条件跳过、文档和 35 项真实桌面流程通过；同一 10 MiB/SHA、默认过滤器、8 类×8 轮的查询全部正确，最慢 217.4 ms。随后新构建的 Windows x64 ASAR 明确验证 `isPackaged=true`、`asar=true`，30 项专项及另 64 次查询通过，最慢 260.7 ms，打包验收命令退出 0。运行时仍为 Electron 44.1.1 / Node 24.19.0 / Chromium 152.0.7977.65 / SQLite 3.53.3，宿主 Node 24.22.1。
+
+原始记录保存在 `playwright-report/verify-f02-input.log`、`verify-f02-input-benchmark.json`、`packaged-f02-input.log` 和 `packaged-f02-input-benchmark.json`；最大值包含所有轮次，没有预热丢弃或更改 300 ms 门槛。以上延续原 IPC 查询计时边界。真实面板键盘/布局与精确锚点已独立验收，但不能用此 IPC 数值代替尚待后续任务测量的“用户提交到结果绘制”首屏性能。

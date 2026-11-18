@@ -57,6 +57,54 @@ async function open() {
 }
 
 describe('目录与阅读位置会话', () => {
+  it('搜索可键盘打开、Escape与关闭恢复焦点，和目录互斥且不保存或改变正文', async () => {
+    const reader = await open()
+    const user = userEvent.setup()
+    const trigger = screen.getByRole('button', { name: '搜索' })
+    trigger.focus(); await user.keyboard('{Enter}')
+    expect(screen.getByRole('textbox', { name: '搜索正文' })).toHaveFocus()
+    expect(screen.queryByRole('navigation', { name: '书籍目录' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '目录' })).toHaveAttribute('aria-expanded', 'false')
+    expect(reader.scrollTop).toBe(0); expect(save).not.toHaveBeenCalled()
+    const paragraph = reader.querySelector('.text-block')!
+    expect(paragraph.childNodes).toHaveLength(1); expect(paragraph.firstChild?.nodeType).toBe(Node.TEXT_NODE)
+    await user.keyboard('{Escape}'); expect(trigger).toHaveFocus()
+    expect(screen.queryByRole('region', { name: '书内搜索' })).not.toBeInTheDocument()
+    await user.keyboard('{Enter}'); fireEvent.click(screen.getByRole('button', { name: '关闭搜索' }))
+    expect(trigger).toHaveFocus()
+    fireEvent.click(trigger); fireEvent.click(screen.getByRole('button', { name: '目录' }))
+    await screen.findByRole('button', { name: chapter.title })
+    expect(screen.queryByRole('region', { name: '书内搜索' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关闭目录' })).toHaveFocus()
+    expect(save).not.toHaveBeenCalled(); expect(reader.scrollTop).toBe(0)
+  })
+
+  it('搜索开关后保留缩进章节精确UTF16锚点、正文单Text及后续flush', async () => {
+    const reader = await open()
+    fireEvent.click(screen.getByRole('button', { name: chapter.title }))
+    await waitFor(() => expect(save).toHaveBeenCalledOnce()); await flush(); save.mockClear()
+    const percentage = screen.getByRole('progressbar').getAttribute('aria-valuenow')
+    fireEvent.click(screen.getByRole('button', { name: '搜索' })); await flush()
+    fireEvent.click(screen.getByRole('button', { name: '关闭搜索' })); await flush()
+    expect(save).not.toHaveBeenCalled()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', percentage)
+    for (const paragraph of reader.querySelectorAll('.text-block')) {
+      expect(paragraph.childNodes).toHaveLength(1); expect(paragraph.firstChild?.nodeType).toBe(Node.TEXT_NODE)
+    }
+    fireEvent.scroll(reader); fireEvent.blur(window)
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({ bookId: book.id, anchorOffset: chapter.start.offset }))
+  })
+
+  it('切书在新书读取完成前同步卸载搜索面板', async () => {
+    await open(); fireEvent.click(screen.getByRole('button', { name: '搜索' }))
+    const pending = deferred<Result<{ book: Book; text: string }>>()
+    vi.mocked(window.congRead.readBook).mockReturnValueOnce(pending.promise)
+    act(() => useAppStore.setState({ selectedBookId: '22222222-2222-4222-8222-222222222222' }))
+    expect(screen.queryByRole('region', { name: '书内搜索' })).not.toBeInTheDocument()
+    expect(screen.getByText('正在打开书籍…')).toBeInTheDocument()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('隐藏当前章和撤销只刷新目录跟随，不移动正文、不保存或改变阅读进度', async () => {
     let hidden = false, generation = 0
     const api = window.congRead.chapters

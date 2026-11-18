@@ -6,6 +6,7 @@ import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
+import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
 import { useAppStore } from '../stores/app-store'
@@ -26,6 +27,8 @@ export function ReaderPage() {
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
   const [chaptersOpen, setChaptersOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const chapterTriggerRef = useRef<HTMLButtonElement>(null)
   const scrollElementRef = useRef<HTMLDivElement>(null)
   const pendingAnchorRef = useRef(0)
@@ -104,6 +107,7 @@ export function ReaderPage() {
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
     setChaptersOpen(false)
+    setSearchOpen(false)
     setLoading(true)
     void window.congRead.readBook(selectedBookId).then((result) => {
       if (!active) return
@@ -191,7 +195,7 @@ export function ReaderPage() {
       if (scrollRevisionRef.current === revision && exactAnchorRef.current) positionAt(anchor, revision)
     })
     return () => cancelAnimationFrame(frame)
-  }, [chaptersOpen, positionAt])
+  }, [chaptersOpen, searchOpen, positionAt])
 
   useEffect(() => {
     const flush = () => void saveProgress()
@@ -264,6 +268,11 @@ export function ReaderPage() {
     chapterTriggerRef.current?.focus()
   }
 
+  const closeSearch = () => {
+    setSearchOpen(false)
+    searchTriggerRef.current?.focus({ preventScroll: true })
+  }
+
   const navigateChapter = async (item: ChapterItem, revision: string, current: () => boolean) => {
     if (!content || content.book.id !== selectedBookId) return null
     const bookId = selectedBookId
@@ -320,7 +329,15 @@ export function ReaderPage() {
           <span aria-hidden="true">←</span> 书架
         </button>
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
-          aria-controls="book-chapters" onClick={() => chaptersOpen ? closeChapters() : setChaptersOpen(true)}>目录</button></div>
+          aria-controls="book-chapters" onClick={() => {
+            if (chaptersOpen) closeChapters()
+            else { setSearchOpen(false); setChaptersOpen(true) }
+          }}>目录</button>
+        <button ref={searchTriggerRef} className="toolbar-button search-trigger" type="button" aria-expanded={searchOpen}
+          aria-controls="book-search" onClick={() => {
+            if (searchOpen) closeSearch()
+            else { setChaptersOpen(false); setSearchOpen(true) }
+          }}>搜索</button></div>
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
           <div className="font-controls" aria-label="字号设置">
@@ -348,6 +365,7 @@ export function ReaderPage() {
       {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
         positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
+      {searchOpen && <BookSearchPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id} onClose={closeSearch} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>
