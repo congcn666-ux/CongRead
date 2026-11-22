@@ -17,32 +17,29 @@ export function isProbablyReadableText(text: string): boolean {
   return controls / Math.max(1, text.length) < 0.01
 }
 
-function splitLongPart(text: string, startOffset: number, maxLength: number): TextBlock[] {
-  const blocks: TextBlock[] = []
-  for (let index = 0; index < text.length; index += maxLength) {
-    const chunk = text.slice(index, index + maxLength)
-    const start = startOffset + index
-    blocks.push({
-      id: `${start}-${start + chunk.length}`,
-      text: chunk,
-      startOffset: start,
-      endOffset: start + chunk.length,
-    })
-  }
-  return blocks
-}
-
+/** 每个块保留原文的 UTF-16 偏移。块长为 1 时，完整代理对可独占 2 个单位。 */
 export function splitTextIntoBlocks(text: string, maxLength = DEFAULT_BLOCK_LENGTH): TextBlock[] {
   if (!text) return []
   if (!Number.isFinite(maxLength) || maxLength < 1) throw new Error('maxLength 必须是正整数')
 
+  const blockLength = Math.floor(maxLength)
   const blocks: TextBlock[] = []
-  const parts = text.match(/.*(?:\n|$)/g)?.filter(Boolean) ?? [text]
-  let offset = 0
-
-  for (const part of parts) {
-    blocks.push(...splitLongPart(part, offset, Math.floor(maxLength)))
-    offset += part.length
+  let start = 0
+  while (start < text.length) {
+    const newline = text.indexOf('\n', start)
+    const lineEnd = newline === -1 ? text.length : newline + 1
+    while (start < lineEnd) {
+      let end = Math.min(start + blockLength, lineEnd)
+      if (end < lineEnd) {
+        const before = text.charCodeAt(end - 1)
+        const after = text.charCodeAt(end)
+        if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+          end += blockLength === 1 ? 1 : -1
+        }
+      }
+      blocks.push({ id: `${start}-${end}`, text: text.slice(start, end), startOffset: start, endOffset: end })
+      start = end
+    }
   }
 
   return blocks
