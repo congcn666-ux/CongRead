@@ -177,6 +177,31 @@ describe('SEARCH-CORE-06B 保留旧字节的修复发布', () => {
     expect(await retained(f.cache)).toHaveLength(1)
     expect(await f.working.cleanup()).toBe(true); expect(await another.cleanup()).toBe(true)
   })
+  it('等待旧读者及等待其他发布者都可取消，取消后立刻允许读取且旧目标和封存副本逐字节完整', async () => {
+    const f = await fixture(), releaseOriginal = f.cache.tryReadPublished(book.id)!
+    const repair = new AbortController(), queued = new AbortController(), commit = vi.fn(() => true)
+    const second = await f.cache.create(book.id, book.contentHash); build(second)
+    const operation = f.working.publishRepair(commit, f.previous, repair.signal)
+    const cancelledRepair = expect(operation).rejects.toMatchObject({ code: 'CANCELLED' })
+    try {
+      await vi.waitFor(() => {
+        const release = f.cache.tryReadPublished(book.id)
+        release?.(); expect(release).toBeNull()
+      })
+      const cancelledQueued = expect(second.publish(commit, undefined, queued.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
+      queued.abort(); await cancelledQueued
+      expect(f.cache.tryReadPublished(book.id)).toBeNull()
+      repair.abort(); await cancelledRepair
+      const allowed = f.cache.tryReadPublished(book.id)
+      expect(allowed).toBeTypeOf('function'); allowed?.()
+      expect(commit).not.toHaveBeenCalled(); expect(await files.readFile(f.filename)).toEqual(f.bytes)
+      const [backup] = await retained(f.cache)
+      expect(await files.readFile(path.join(f.cache.directory, backup!, 'index.sqlite'))).toEqual(f.bytes)
+    } finally { releaseOriginal(); repair.abort(); queued.abort(); await Promise.allSettled([operation]) }
+    await second.publishRepair(commit, f.previous)
+    expect(commit).toHaveBeenCalledOnce()
+    expect(await f.working.cleanup()).toBe(true); expect(await second.cleanup()).toBe(true)
+  })
   it.each(['read-failure', 'zero-write'] as const)('保留副本发生 %s 时不进入提交，旧文件仍是唯一有效来源', async (mode) => {
     const f = await fixture(Buffer.from('多块原数据'.repeat(8000))), commit = vi.fn(() => true)
     vi.mocked(files.open).mockImplementation(async (filename, flags, permissions) => {

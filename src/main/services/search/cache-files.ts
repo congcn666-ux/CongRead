@@ -8,6 +8,7 @@ import { StorageError } from '../../db/connection'
 import { AppError } from '../errors'
 import { inspectImportPath, normalizeImportPath } from '../import/source'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
+import { cachePublications, publishedCacheAccess } from './cache-access'
 import { SEARCH_CACHE_APPLICATION_ID } from './repository'
 
 export const MAX_SEARCH_CACHE_BYTES = 512 * 1024 * 1024
@@ -24,20 +25,6 @@ function missing(error: unknown): boolean { return (error as NodeJS.ErrnoExcepti
 function reject(): never { throw new StorageError('FAILED') }
 function checkCancellation(signal?: AbortSignal): void {
   if (signal?.aborted) throw new AppError('CANCELLED', '索引任务已取消。')
-}
-const publications = new Map<string, Promise<void>>()
-async function serializePublication<T>(filename: string, action: () => Promise<T>): Promise<T> {
-  const key = process.platform === 'win32' ? filename.toLowerCase() : filename
-  const previous = publications.get(key) ?? Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => { release = resolve })
-  const tail = previous.then(() => gate)
-  publications.set(key, tail)
-  await previous
-  try { return await action() } finally {
-    release()
-    if (publications.get(key) === tail) publications.delete(key)
-  }
 }
 function validateBookId(id: string): void {
   if (typeof id !== 'string' || !IMPORT_DIRECTORY_ID.test(id)) throw new AppError('INVALID_REQUEST', '搜索缓存标识无效。')
@@ -83,6 +70,11 @@ async function header(filename: string): Promise<BigIntStats> {
 export class SearchCacheFiles {
   private constructor(readonly directory: string, private readonly userData: string,
     private readonly root: BigIntStats, private readonly parent: BigIntStats) {}
+
+  tryReadPublished(bookId: string): (() => void) | null {
+    validateBookId(bookId)
+    return publishedCacheAccess.tryRead(path.join(this.directory, `${bookId}.sqlite`))
+  }
 
   static async open(userDataPath: string): Promise<SearchCacheFiles> {
     const userData = normalizeImportPath(userDataPath)
@@ -216,10 +208,17 @@ export class SearchCacheWorkspace {
     } finally { await source.close() }
   }
 
-  async publish(enterCommit: () => boolean, expectedPrevious?: CacheFile | null): Promise<void> {
+  async publish(enterCommit: () => boolean, expectedPrevious?: CacheFile | null, signal?: AbortSignal): Promise<void> {
     this.assertNamespace()
+    const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
     const expected = expectedPrevious ? Object.freeze({ filename: expectedPrevious.filename, identity: stamp(expectedPrevious.identity) }) : expectedPrevious
-    await serializePublication(path.join(this.owner.directory, `${this.bookId}.sqlite`), () => this.publishLocked(enterCommit, expected))
+    if (expected && expected.filename !== destination) reject()
+    await cachePublications.write(destination, signal, async () => {
+      const prepared = await this.preparedPublication(), inspectTarget = () => this.owner.inspectPublished(this.bookId)
+      const previous = await inspectTarget()
+      if (expected === null && previous !== null || expected && (!previous || !unchanged(previous.identity, expected.identity))) reject()
+      await this.replacePrepared(destination, prepared, previous, inspectTarget, enterCommit, signal)
+    })
   }
 
   private async preparedPublication(): Promise<BigIntStats> {
@@ -236,32 +235,31 @@ export class SearchCacheWorkspace {
     return prepared
   }
 
-  private async publishLocked(enterCommit: () => boolean, expected?: { readonly filename: string; readonly identity: FileStamp } | null): Promise<void> {
-    if (expected && expected.filename !== path.join(this.owner.directory, `${this.bookId}.sqlite`)) reject()
-    const prepared = await this.preparedPublication()
-    const previous = await this.owner.inspectPublished(this.bookId)
-    if (expected === null && previous !== null) reject()
-    if (expected && (!previous || !unchanged(previous.identity, expected.identity))) reject()
-    const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
-    const current = await this.assertOwned()
-    if (!unchanged(prepared, current)) reject()
-    const latest = await this.owner.inspectPublished(this.bookId)
-    if (previous ? !latest || !unchanged(previous.identity, latest.identity) : latest !== null) reject()
-    if (!enterCommit()) throw new AppError('CANCELLED', '索引任务已取消。')
-    try { await rename(this.filename, destination) } catch (error) {
-      // A rename may take effect before its caller receives an error. Recognize only our own inode.
-      const actual = await this.owner.inspectPublished(this.bookId).catch(() => null)
-      if (!actual || !identity(prepared, actual.identity)) throw error
-    }
-    this.published = true
+  private async replacePrepared(destination: string, prepared: BigIntStats, previous: CacheFile | null,
+    inspectTarget: () => Promise<CacheFile | null>, enterCommit: () => boolean, signal?: AbortSignal): Promise<void> {
+    await publishedCacheAccess.write(destination, signal, async () => {
+      // Revalidate after the last SQLite reader has exited, immediately before entering commit.
+      if (!unchanged(prepared, await this.assertOwned()) || JSON.stringify(await readdir(this.directory)) !== '["index.sqlite"]') reject()
+      const latest = await inspectTarget()
+      if (previous ? !latest || !unchanged(previous.identity, latest.identity) : latest !== null) reject()
+      checkCancellation(signal)
+      if (!enterCommit()) throw new AppError('CANCELLED', '索引任务已取消。')
+      try { await rename(this.filename, destination) } catch (error) {
+        // A rename may take effect before its caller receives an error. Recognize only our own inode.
+        const actual = await this.owner.inspectPublished(this.bookId).catch(() => null)
+        if (!actual || !identity(prepared, actual.identity)) throw error
+      }
+      this.published = true
+    })
   }
 
   /** Explicit recovery only: retain old bytes before replacement, including unrecognizable headers/schema. */
   async publishRepair(enterCommit: () => boolean, expectedPrevious: CacheFile | null, signal?: AbortSignal): Promise<void> {
     this.assertNamespace()
+    const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
     const expected = expectedPrevious ? Object.freeze({ filename: expectedPrevious.filename, identity: stamp(expectedPrevious.identity) }) : null
-    if (expected && expected.filename !== path.join(this.owner.directory, `${this.bookId}.sqlite`)) reject()
-    await serializePublication(path.join(this.owner.directory, `${this.bookId}.sqlite`), async () => {
+    if (expected && expected.filename !== destination) reject()
+    await cachePublications.write(destination, signal, async () => {
       checkCancellation(signal)
       const prepared = await this.preparedPublication(), previous = await this.owner.inspectRepairTarget(this.bookId)
       const matches = (current: CacheFile | null) => expected ? current !== null && unchanged(current.identity, expected.identity) : current === null
@@ -276,17 +274,7 @@ export class SearchCacheWorkspace {
         if (!unchanged(prepared, current) || !matches(latest)) reject()
         checkCancellation(signal)
         await retained?.sealRetention()
-        // Sealing yields to the filesystem; never overwrite a cache published in that interval.
-        if (!unchanged(prepared, await this.assertOwned()) || !matches(await this.owner.inspectRepairTarget(this.bookId))) reject()
-        checkCancellation(signal)
-        // Keep the caller's synchronous fact check immediately next to the atomic publication.
-        if (!enterCommit()) throw new AppError('CANCELLED', '索引任务已取消。')
-        const destination = path.join(this.owner.directory, `${this.bookId}.sqlite`)
-        try { await rename(this.filename, destination) } catch (error) {
-          const actual = await this.owner.inspectPublished(this.bookId).catch(() => null)
-          if (!actual || !identity(prepared, actual.identity)) throw error
-        }
-        this.published = true
+        await this.replacePrepared(destination, prepared, previous, () => this.owner.inspectRepairTarget(this.bookId), enterCommit, signal)
       } finally { await retained?.cleanup() }
     })
   }

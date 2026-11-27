@@ -156,7 +156,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       }
       const gate = () => { current(); if (!context.enterCommit()) return false; current(); return true }
       if (options.retainPrevious) await workspace.publishRepair(gate, previous, context.signal)
-      else await workspace.publish(gate, previous)
+      else await workspace.publish(gate, previous, context.signal)
       current()
       if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引任务未完成。')
       current()

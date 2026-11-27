@@ -10,7 +10,7 @@ import { filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookNavigat
 import { runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
 import type { ChapterSearchSources } from './chapter-sources'
 
-interface CacheView { readonly owner: SearchCacheFiles | null; readonly file: CacheFile | null; readonly status: SearchIndexStatus | null }
+interface CacheView { readonly owner: SearchCacheFiles | null; readonly file: CacheFile | null; readonly status: SearchIndexStatus | null; readonly publishing?: true }
 export interface SearchServiceOptions {
   readonly supportedFormats?: readonly BookFormat[]
   readonly queryRunner?: typeof runSearchQueryWorker
@@ -76,12 +76,18 @@ export class SearchService {
       taskId: null, errorCode: 'STORAGE_FAILED' })
     return checkedStatus(status)
   }
-  private async cache(snapshot: SearchFactSnapshot, signal?: AbortSignal, readStatus = true): Promise<CacheView> {
+  private async cache(snapshot: SearchFactSnapshot, signal: AbortSignal, readStatus: boolean,
+    lease: { release?: () => void }): Promise<CacheView> {
     const empty = baseStatus(snapshot)
     if (!(this.options.supportedFormats ?? ['txt']).includes(snapshot.book.format)) return { owner: null, file: null,
       status: checkedStatus({ ...empty, state: 'unsupported' }) }
     try {
-      const owner = await SearchCacheFiles.open(this.userData), file = await owner.inspectPublished(snapshot.book.id)
+      const owner = await SearchCacheFiles.open(this.userData)
+      this.check(signal)
+      const release = owner.tryReadPublished(snapshot.book.id)
+      if (!release) return { owner, file: null, status: null, publishing: true }
+      lease.release = release
+      const file = await owner.inspectPublished(snapshot.book.id)
       if (!file) return { owner, file: null, status: checkedStatus(empty) }
       // A query worker returns status with its page; do not start a redundant metadata-only worker.
       if (!readStatus) return { owner, file, status: null }
@@ -99,12 +105,16 @@ export class SearchService {
     this.check()
     if (this.active.size >= 2) throw new AppError('STORAGE_FAILED', '搜索正在进行，请稍后重试。')
     const controller = new AbortController(); this.active.add(controller)
+    const lease: { release?: () => void } = {}
     try {
-      const snapshot = await this.snapshot(bookId), cache = await this.cache(snapshot, controller.signal)
+      const snapshot = await this.snapshot(bookId)
+      const cache = await this.cache(snapshot, controller.signal, true, lease)
       const latest = await this.snapshot(bookId)
       if (JSON.stringify(latest) !== JSON.stringify(snapshot)) invalidQuery()
-      return this.overlay(snapshot, cache.status ?? baseStatus(snapshot), cache.file)
-    } finally { this.active.delete(controller) }
+      const status = this.overlay(snapshot, cache.status ?? baseStatus(snapshot), cache.file)
+      if (cache.publishing && status.state !== 'indexing' && status.state !== 'queued') throw new AppError('STORAGE_FAILED', '索引正在发布，请稍后重试。')
+      return status
+    } finally { lease.release?.(); this.active.delete(controller) }
   }
   async query(input: unknown, options: { readonly signal?: AbortSignal } = {}): Promise<SearchPage> {
     let query: SearchQuery
@@ -115,17 +125,20 @@ export class SearchService {
     const controller = new AbortController(), abort = () => controller.abort()
     this.active.add(controller); options.signal?.addEventListener('abort', abort, { once: true })
     if (options.signal?.aborted) abort()
+    const lease: { release?: () => void } = {}
     try {
       const snapshot = await this.snapshot(query.scope.bookId)
       this.check(controller.signal)
       if (!includes(snapshot, query)) {
         return filteredSearchPage(snapshot.book, query, createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'))
       }
-      const cache = await this.cache(snapshot, controller.signal, false)
+      const cache = await this.cache(snapshot, controller.signal, false, lease)
       this.check(controller.signal)
       if (JSON.stringify(await this.snapshot(snapshot.book.id)) !== JSON.stringify(snapshot)) invalidQuery()
+      this.check(controller.signal)
       if (!cache.file || !cache.owner) {
         if (query.cursor !== null) invalidQuery()
+        if (cache.publishing) return unavailable(baseStatus(snapshot))
         return unavailable(this.overlay(snapshot, cache.status ?? baseStatus(snapshot), cache.file))
       }
       try {
@@ -133,6 +146,7 @@ export class SearchService {
         const result = await this.runner(this.workerFile, cache.file, snapshot.book, request, { signal: controller.signal })
         this.check(controller.signal)
         const latest = await this.snapshot(snapshot.book.id), after = await cache.owner.inspectPublished(snapshot.book.id)
+        this.check(controller.signal)
         if (JSON.stringify(latest) !== JSON.stringify(snapshot) || !after || !sameFile(cache.file, after)) invalidQuery()
         if (!isSearchIndexStatus(result.status) || result.status.bookId !== snapshot.book.id || result.status.contentHash !== snapshot.book.contentHash ||
           !isSearchPage(result.page) || !matchesBookNavigation(result.page, snapshot.book, query) ||
@@ -147,6 +161,7 @@ export class SearchService {
         if (result.page.state === 'unavailable') return unavailable(this.overlay(snapshot, result.status, cache.file))
         return result.page
       } catch (error) {
+        this.check(controller.signal)
         if (error instanceof AppError && (error.code === 'INVALID_REQUEST' || error.code === 'CANCELLED' || error.code === 'BOOK_NOT_FOUND')) throw error
         const key = `${snapshot.book.id}:${snapshot.book.contentHash}`
         this.failures.delete(key); this.failures.set(key, fileKey(cache.file))
@@ -154,7 +169,7 @@ export class SearchService {
         return unavailable(checkedStatus({ ...(cache.status ?? baseStatus(snapshot)), state: 'failed', staleReason: null,
           errorCode: 'STORAGE_FAILED', taskId: null }))
       }
-    } finally { options.signal?.removeEventListener('abort', abort); this.active.delete(controller) }
+    } finally { lease.release?.(); options.signal?.removeEventListener('abort', abort); this.active.delete(controller) }
   }
   dispose(): void { this.disposed = true; for (const controller of this.active) controller.abort() }
 }

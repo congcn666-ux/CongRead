@@ -95,7 +95,38 @@ test('重启精确修复自洽损坏章节缓存并保留原字节与目录事�
     try { generation = facts.database.prepare('SELECT generation FROM chapter_analyses WHERE book_id=?').get(book.id)?.generation }
     finally { facts.close() }
     ;({ app, page } = await launch(userData, source))
-    await ready(page, book.id, 17)
+    // Keep both public read paths active while startup maintenance repairs the
+    // cache. On Windows a live read-only SQLite handle can block replacement.
+    const recovery = await page.evaluate(async (bookId) => {
+      let tasks: readonly TaskSnapshot[] = [], attempts = 0
+      let observedMaintenance = false
+      const dispose = window.congRead.tasks.subscribe((snapshots) => { tasks = snapshots })
+      const deadline = performance.now() + 20_000
+      try {
+        while (performance.now() < deadline) {
+          ++attempts
+          const [response, status] = await Promise.all([
+            window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId }, keyword: '共同标题',
+              pageSize: 100, filters: { fields: ['chapter'] } }),
+            window.congRead.search.status({ schemaVersion: 1, bookId }),
+          ])
+          const maintenance = tasks.find((task) => task.type === 'index')
+          observedMaintenance ||= maintenance?.finishedAt === null
+          if (maintenance?.state === 'failed' || maintenance?.state === 'cancelled' ||
+            maintenance?.state === 'succeeded' && response.ok && response.value.total === 17 && status.ok && status.value.state === 'ready') {
+            return { response, status, maintenance, observedMaintenance, attempts }
+          }
+        }
+        return { maintenance: tasks.find((task) => task.type === 'index'), observedMaintenance, attempts }
+      } finally { dispose() }
+    }, book.id)
+    await files.writeFile(info.outputPath('concurrent-cache-repair.json'), JSON.stringify(recovery, null, 2))
+    expect(recovery).toMatchObject({ maintenance: { state: 'succeeded', errorCode: null },
+      response: { ok: true, value: { state: 'ready', total: 17 } }, status: { ok: true, value: { state: 'ready' } } })
+    if (!recovery.response?.ok) throw new Error('Expected recovered chapter hits')
+    const expectedOffsets = Array.from({ length: 17 }, (_, index) => text.indexOf(`第${index + 1}章 共同标题`))
+    expect(recovery.response.value.items.map((hit) => hit.locator.format === 'txt' ? hit.locator.offset : -1).sort((a, b) => a - b))
+      .toEqual(expectedOffsets)
     const retained = (await files.readdir(cacheRoot)).filter((name) => name.endsWith('.retained') && !existing.has(name))
     expect(retained.length).toBeGreaterThan(0)
     expect((await Promise.all(retained.map(async (name) => (await files.readFile(path.join(cacheRoot, name, 'index.sqlite'))).equals(damaged)))).some(Boolean)).toBe(true)

@@ -2,6 +2,7 @@
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
+import { BroadcastChannel } from 'node:worker_threads'
 import { build } from 'vite'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
@@ -13,6 +14,8 @@ import { PostImportQueue } from '../../src/main/services/import/post-processing-
 import { readPostImportWork } from '../../src/main/services/import/post-processing'
 import { TaskCoordinator } from '../../src/main/services/tasks/coordinator'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
+import { createRebuildIndexProcessor } from '../../src/main/services/search/rebuild-processor'
+import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { runSearchQueryWorker } from '../../src/main/services/search/query-worker-client'
 import { SearchService } from '../../src/main/services/search/service'
 import { isSearchIndexStatus, isSearchPage } from '../../src/shared/search'
@@ -180,18 +183,69 @@ it('线程返回期间事实改变或书籍删除时拒绝旧结果，不交付�
   await expect(removed.query(query(book.id))).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
 })
 
-it('线程返回期间原子重建缓存时拒绝混合代次，重试可得到新快照', async () => {
+it('线程返回期间外部替换文件时拒绝混合快照，重试可读取新文件', async () => {
   const { library, tasks, search, importService } = setup('json'), book = await importService.import(source)
   await terminal(tasks)
   const rebuilding = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
-    const result = await runSearchQueryWorker(...args), coordinator = new TaskCoordinator(); coordinators.push(coordinator)
-    coordinator.enqueue({ id: 'forced-rebuild', type: 'index', execute: (context) =>
-      createIndexProcessor(userData, library, indexWorker, { force: true })({ bookId: book.id, contentHash: book.contentHash }, context) })
-    await terminal(coordinator); return result
+    const result = await runSearchQueryWorker(...args), filename = args[1].filename
+    const replacement = path.join(root, 'external.sqlite')
+    await files.copyFile(filename, replacement); await files.rename(replacement, filename)
+    return result
   } }); services.push(rebuilding)
   await expect(rebuilding.query(query(book.id))).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
   expect((await search.query(query(book.id))).total).toBe(2)
 })
+
+it.each(['query', 'status'] as const)('%s 的真实 SQLite 线程退出后才原子发布，等待期间同书新读者回退且其他书可查', async (mode) => {
+  const { library, tasks, queue, search, importService } = setup('json')
+  const book = await importService.import(source); await terminal(tasks)
+  const another = path.join(root, 'another.txt')
+  await files.writeFile(another, '另一本书也会阅读星河')
+  const other = await importService.import(another)
+  await vi.waitFor(() => expect(queue.getTask({ bookId: other.id, contentHash: other.contentHash }, 'index')?.state).toBe('succeeded'))
+  const request = query(book.id, { pageSize: 1 }), first = await search.query(request)
+  expect(first.nextCursor).not.toBeNull()
+  const cache = await SearchCacheFiles.open(userData), previous = (await cache.inspectPublished(book.id))!
+  const oldBytes = await files.readFile(previous.filename)
+  const channel = new BroadcastChannel(previous.filename), ready = deferred()
+  channel.onmessage = () => ready.resolve()
+  const held = new SearchService(userData, library, path.resolve('tests/fixtures/search-held-reader.cjs'))
+  services.push(held)
+  const pending = mode === 'query' ? held.query(request) : held.getStatus(book.id)
+  const settled = Promise.allSettled([pending])
+  try {
+    await Promise.race([ready.promise, settled.then(() => { throw new Error('读取线程在打开受控句柄前已退出') })])
+    if (process.platform === 'win32') {
+      const probe = path.join(root, 'rename-probe.sqlite')
+      await files.copyFile(previous.filename, probe)
+      await expect(files.rename(probe, previous.filename)).rejects.toMatchObject({ code: 'EPERM' })
+    }
+    const job = { bookId: book.id, contentHash: book.contentHash }, id = 'repair'
+    const writer = new TaskCoordinator(); coordinators.push(writer)
+    writer.enqueue({ id, type: 'index', execute: (context) => createRebuildIndexProcessor(userData, library, indexWorker)(job, context) })
+    const observing = new SearchService(userData, library, queryWorker, { getTask: () => writer.get(id) })
+    services.push(observing)
+    const otherOwner = await SearchCacheFiles.open(process.platform === 'win32' ? userData.toUpperCase() : userData)
+    await vi.waitFor(() => {
+      const release = otherOwner.tryReadPublished(book.id)
+      release?.(); expect(release).toBeNull()
+    }, { timeout: 5000 })
+    expect(writer.get(id)).toMatchObject({ state: 'running', phase: 'computing' })
+    expect((await files.readFile(previous.filename)).equals(oldBytes)).toBe(true)
+    expect(await observing.getStatus(book.id)).toMatchObject({ state: 'indexing', taskId: id })
+    expect(await observing.query(request)).toMatchObject({ state: 'unavailable', total: null, coverage: { pendingBooks: 1, failedBooks: 0 } })
+    await expect(observing.query({ ...request, cursor: first.nextCursor })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect((await search.query(query(other.id))).total).toBe(1)
+    channel.postMessage('release')
+    expect((await settled)[0]).toMatchObject({ status: 'fulfilled', value: { state: 'ready' } })
+    await terminal(writer)
+    expect((await cache.inspectPublished(book.id))?.identity.ino).not.toBe(previous.identity.ino)
+    const backups = (await files.readdir(cache.directory)).filter((name) => name.endsWith('.retained'))
+    expect(backups).toHaveLength(1)
+    expect((await files.readFile(path.join(cache.directory, backups[0]!, 'index.sqlite'))).equals(oldBytes)).toBe(true)
+    expect((await search.query(request)).total).toBe(2)
+  } finally { channel.postMessage('release'); held.dispose(); channel.close(); await settled }
+}, 20_000)
 
 it('并发有上限，关闭会取消进行中的查询并拒绝后续访问', async () => {
   const { library, tasks, importService } = setup('json'), book = await importService.import(source)
@@ -239,6 +293,42 @@ it('单次signal取消等待真实查询线程退出，其他查询及后续容�
   expect((await files.readFile(source)).equals(sourceBytes)).toBe(true)
   expect((await files.readFile(canonical)).equals(bodyBytes)).toBe(true)
   expect((await files.readFile(file!.filename)).equals(cacheBytes)).toBe(true)
+})
+
+it.each(['cancel', 'dispose'] as const)('%s 后等待注入的查询执行器完成清理，才允许普通发布进入提交门', async (action) => {
+  const { library, tasks, search, importService } = setup('json'), book = await importService.import(source)
+  await terminal(tasks)
+  const cache = await SearchCacheFiles.open(userData), previous = (await cache.inspectPublished(book.id))!
+  const replacement = await cache.create(book.id, book.contentHash)
+  await replacement.seedFrom(previous)
+  const workerExited = deferred(), release = deferred(), controller = new AbortController()
+  let runnerSettled = false
+  const reader = new SearchService(userData, library, queryWorker, undefined, { queryRunner: async (...args) => {
+    await runSearchQueryWorker(...args)
+    workerExited.resolve(); await release.promise
+    runnerSettled = true
+    throw new Error('late runner failure')
+  } }); services.push(reader)
+  const cancelled = expect(reader.query(query(book.id), { signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' })
+  await workerExited.promise
+  const commit = vi.fn(() => runnerSettled), publishing = replacement.publish(commit, previous)
+  try {
+    await vi.waitFor(() => {
+      const lease = cache.tryReadPublished(book.id)
+      lease?.(); expect(lease).toBeNull()
+    })
+    if (action === 'cancel') controller.abort()
+    else reader.dispose()
+    expect(cache.tryReadPublished(book.id)).toBeNull()
+    expect(commit).not.toHaveBeenCalled()
+    expect((await cache.inspectPublished(book.id))?.identity.ino).toBe(previous.identity.ino)
+    release.resolve(); await cancelled; await publishing
+    expect(commit).toHaveBeenCalledOnce()
+    expect((await search.getStatus(book.id)).state).toBe('ready')
+  } finally {
+    release.resolve(); reader.dispose()
+    await Promise.allSettled([cancelled, publishing]); await replacement.cleanup()
+  }
 })
 
 it('服务快捷空页也绑定当前正文，独立复核注入线程返回的快照和正文身份', async () => {

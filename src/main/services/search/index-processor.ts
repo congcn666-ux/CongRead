@@ -120,7 +120,7 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
         if (!context.enterCommit()) return false
         current()
         return true
-      }, previous)
+      }, previous, context.signal)
       current()
       if (!context.enterFinalize()) throw new AppError('STORAGE_FAILED', '索引任务未完成。')
       current()
