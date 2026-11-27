@@ -7,6 +7,7 @@ import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
+import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
 import { useAppStore } from '../stores/app-store'
@@ -28,6 +29,7 @@ export function ReaderPage() {
   const [readingPercentage, setReadingPercentage] = useState(0)
   const [chaptersOpen, setChaptersOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const searchSessionRef = useRef(0)
   const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const chapterTriggerRef = useRef<HTMLButtonElement>(null)
   const scrollElementRef = useRef<HTMLDivElement>(null)
@@ -269,8 +271,31 @@ export function ReaderPage() {
   }
 
   const closeSearch = () => {
+    ++searchSessionRef.current
     setSearchOpen(false)
     searchTriggerRef.current?.focus({ preventScroll: true })
+  }
+
+  const captureSearchNavigation: CaptureSearchNavigation = () => {
+    const position = chapterPositionSource.getSnapshot()
+    if (!position || !content || content.book.id !== position.bookId) return null
+    const session = searchSessionRef.current
+    return (hit, freshHash, keyword, isIntentCurrent) => {
+      if (!isIntentCurrent() || searchSessionRef.current !== session || !chapterPositionSource.isCurrent(position)) return 'superseded'
+      if (freshHash !== position.contentHash || hit.bookId !== position.bookId || hit.field !== 'body' ||
+        hit.locator.format !== 'txt' || hit.matchLength !== keyword.length) return 'mismatch'
+      const offset = hit.locator.offset, end = offset + hit.matchLength
+      if (!Number.isSafeInteger(offset) || offset < 0 || end > content.text.length) return 'mismatch'
+      const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+      if (fold(content.text.slice(offset, end)) !== fold(keyword)) return 'mismatch'
+      pendingAnchorRef.current = offset
+      setReadingPercentage(Math.round(offset / Math.max(1, content.text.length) * 1000) / 10)
+      ++scrollRevisionRef.current
+      publishChapterPosition()
+      positionAt(offset, scrollRevisionRef.current)
+      void saveProgress()
+      return 'moved'
+    }
   }
 
   const navigateChapter = async (item: ChapterItem, revision: string, current: () => boolean) => {
@@ -292,6 +317,7 @@ export function ReaderPage() {
   }
 
   const leaveReader = async () => {
+    ++searchSessionRef.current
     const session = sessionRevisionRef.current
     const bookId = selectedBookId
     await saveProgress()
@@ -331,7 +357,7 @@ export function ReaderPage() {
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
           aria-controls="book-chapters" onClick={() => {
             if (chaptersOpen) closeChapters()
-            else { setSearchOpen(false); setChaptersOpen(true) }
+            else { ++searchSessionRef.current; setSearchOpen(false); setChaptersOpen(true) }
           }}>目录</button>
         <button ref={searchTriggerRef} className="toolbar-button search-trigger" type="button" aria-expanded={searchOpen}
           aria-controls="book-search" onClick={() => {
@@ -365,7 +391,8 @@ export function ReaderPage() {
       {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
         positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
-      {searchOpen && <BookSearchPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id} onClose={closeSearch} />}
+      {searchOpen && <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash}
+        captureNavigation={captureSearchNavigation} onClose={closeSearch} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>

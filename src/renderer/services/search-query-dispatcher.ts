@@ -2,7 +2,8 @@ import type { CongReadV1Api } from '../../shared/ipc/api'
 import type { SearchPage, SearchQueryInput } from '../../shared/search/contracts'
 
 type SearchApi = Pick<CongReadV1Api['search'], 'queryCancellable' | 'cancel'>
-export type SearchDispatchResult = { kind: 'page'; page: SearchPage } | { kind: 'cancelled' } | { kind: 'error'; message: string }
+export type SearchDispatchResult = { kind: 'page'; page: SearchPage } | { kind: 'cancelled' }
+  | { kind: 'error'; message: string; reason?: 'invalid-request' }
 export interface SearchDispatchHandle { result: Promise<SearchDispatchResult>; cancel(): void }
 interface Job {
   query: SearchQueryInput
@@ -67,7 +68,8 @@ export class SearchQueryDispatcher {
       const response = await job.api.queryCancellable({ ...job.identity, query: job.query })
       if (job.cancelled) return
       if (!response.ok) job.resolve(response.error.code === 'CANCELLED'
-        ? { kind: 'cancelled' } : { kind: 'error', message: QUERY_ERROR })
+        ? { kind: 'cancelled' } : { kind: 'error', message: QUERY_ERROR,
+          ...(response.error.code === 'INVALID_REQUEST' && { reason: 'invalid-request' as const }) })
       else job.resolve({ kind: 'page', page: response.value.page })
     } catch {
       if (!job.cancelled) job.resolve({ kind: 'error', message: QUERY_ERROR })

@@ -91,3 +91,7 @@ F02-04A 首次完整验证有 1,763 项测试、文档和 36 项真实桌面流�
 新 Windows x64 ASAR 的 31 项专项与相同 8×8 查询通过，最慢 247.9 ms；明确验证打包和 ASAR 运行时。代码不变的最终完整 `npm run verify` 再次通过全部 1,763 项、1 项既有条件跳过、文档和 36 项桌面流程，64 次全部正确且最慢 212.5 ms，退出 0。实现未改变旧默认 DTO、指纹、游标字节、算法、样本、轮数或计时边界；请求明确 opt-in 才带导航元数据。
 
 原始失败/对照、成功和环境采样分别保存在 `playwright-report/verify-f02-navigation-api*`、`benchmark-f02-navigation-prior-package*`、`verify-f02-navigation-api-final*`、`packaged-f02-navigation-api*` 和 `environment-f02-navigation-api.json`。未放宽门槛、丢弃首轮或调整用户环境；先前波动根因仍未确认，成功记录不等同于已修复该原因。此阶段仍不代替 F02 用户界面首屏性能验收。
+
+## 2026-11-27 导航与缓存发布协调回归
+
+完整开发验证和新 Windows ASAR 分别完成同一 10 MiB 样本的 64 次 IPC 查询，结果全部正确，最慢分别为 222.8 ms 和 244.8 ms，两次命令退出 0。开发验证通过 1,820 项自动化测试和 38 项真实桌面流程，新包通过 33 项桌面专项。查询与状态读取在缓存原子提交前按单书协调，相关真实线程故障和此前包验收失败见[搜索缓存说明](./search-cache.md)。原始结果在 `playwright-report/verify-f02-navigation-cache-access*` 与 `packaged-f02-navigation-cache-access*`。界面提交到首屏绘制将在后续独立测量。

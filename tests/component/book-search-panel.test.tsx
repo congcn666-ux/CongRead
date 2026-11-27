@@ -1,15 +1,19 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { SearchCancellableRequest, SearchCancellableResponse } from '../../src/shared/ipc/contracts'
 import type { SearchPage } from '../../src/shared/search/contracts'
+import { useBookSearch, type CaptureSearchNavigation } from '../../src/renderer/features/search/useBookSearch'
 import { BookSearchPanel } from '../../src/renderer/features/search/BookSearchPanel'
 
 const bookId = '11111111-1111-4111-8111-111111111111'
 const secondId = '22222222-2222-4222-8222-222222222222'
+const contentHash = 'a'.repeat(64)
+const commit = vi.fn<NonNullable<ReturnType<CaptureSearchNavigation>>>(() => 'moved')
+const navigationProps = { contentHash, captureNavigation: () => commit }
 const page: SearchPage = { schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null,
-  indexGeneration: 'test', coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } }
+  indexGeneration: 'test', navigation: { startIndex: 0, previousCursor: null, lastCursor: null, snapshotId: 'b'.repeat(64), contentHash }, coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } }
 function success(request: SearchCancellableRequest, nextPage = page): SearchCancellableResponse {
   return { ok: true, value: { schemaVersion: 1, clientId: request.clientId, requestId: request.requestId, page: nextPage } }
 }
@@ -21,7 +25,7 @@ let query: ReturnType<typeof vi.fn<CongReadApi['search']['queryCancellable']>>
 let cancel: ReturnType<typeof vi.fn<CongReadApi['search']['cancel']>>
 let unresolved: { resolve(value: SearchCancellableResponse): void; request: SearchCancellableRequest }[]
 beforeEach(() => {
-  vi.useFakeTimers(); unresolved = []
+  vi.useFakeTimers(); unresolved = []; commit.mockReset().mockReturnValue('moved')
   query = vi.fn<CongReadApi['search']['queryCancellable']>(async (request) => success(request))
   cancel = vi.fn<CongReadApi['search']['cancel']>(async (identity) => ({ ok: true, value: { ...identity, accepted: true } }))
   window.congRead = { search: { queryCancellable: query, cancel } } as unknown as CongReadApi
@@ -37,7 +41,7 @@ function change(value: string) { fireEvent.change(input(), { target: { value } }
 function submit() { fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' }) }
 async function tick(ms = 200) { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
 async function resolve(index: number, nextPage = page) { await act(async () => { unresolved[index].resolve(success(unresolved[index].request, nextPage)) }) }
-const renderPanel = () => render(<BookSearchPanel bookId={bookId} onClose={vi.fn()} />)
+const renderPanel = () => render(<BookSearchPanel {...navigationProps} bookId={bookId} onClose={vi.fn()} />)
 
 describe('书内搜索输入会话', () => {
   it('打开聚焦有标签的输入；键盘Enter立即提交且只检索body', async () => {
@@ -47,7 +51,7 @@ describe('书内搜索输入会话', () => {
     await user.type(input(), '  %"A*  '); await user.keyboard('{Enter}')
     expect(query).toHaveBeenCalledOnce()
     expect(query.mock.calls[0][0].query).toEqual({ schemaVersion: 1, scope: { kind: 'book', bookId },
-      keyword: '  %"A*  ', pageSize: 20, filters: { fields: ['body'] } })
+      keyword: '  %"A*  ', cursor: null, navigation: true, pageSize: 20, filters: { fields: ['body'] } })
     expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('未找到匹配内容')
     await act(async () => { await new Promise((done) => setTimeout(done, 250)) }); expect(query).toHaveBeenCalledOnce()
   })
@@ -67,7 +71,7 @@ describe('书内搜索输入会话', () => {
   })
 
   it('输入法期间撤销旧输入、Enter和Escape不提交或关闭，确认后只搜索最终文字', async () => {
-    const close = vi.fn(); render(<BookSearchPanel bookId={bookId} onClose={close} />)
+    const close = vi.fn(); render(<BookSearchPanel {...navigationProps} bookId={bookId} onClose={close} />)
     change('old'); fireEvent.compositionStart(input()); change('zhong')
     fireEvent.keyDown(input(), { key: 'Enter', isComposing: true }); fireEvent.keyDown(input(), { key: 'Escape', isComposing: true })
     fireEvent.click(screen.getByRole('button', { name: '查找' })); await tick(1000)
@@ -94,7 +98,7 @@ describe('书内搜索输入会话', () => {
     renderPanel(); query.mockImplementation(async (request) => success(request, hits('旧片段', 24)))
     change('old'); submit(); await tick(0)
     expect(screen.getAllByText('旧片段')).toHaveLength(20)
-    expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('共 24 处匹配；当前仅显示前 20 项')
+    expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('共 24 处匹配，尚未定位。显示第 1–20 项。')
     hold(); change('inflight'); expect(screen.queryByRole('list')).not.toBeInTheDocument(); submit()
     change('latest'); expect(screen.getByRole('status', { name: '搜索状态' })).not.toHaveTextContent('24')
     await tick(); expect(query).toHaveBeenCalledTimes(2); expect(cancel).toHaveBeenCalledOnce()
@@ -116,9 +120,9 @@ describe('书内搜索输入会话', () => {
 
   it('切书A→B→A同步销毁旧会话与未发pending，迟到页不会串书', async () => {
     hold(); const view = renderPanel(); change('old-A'); submit()
-    view.rerender(<BookSearchPanel bookId={secondId} onClose={vi.fn()} />)
+    view.rerender(<BookSearchPanel {...navigationProps} bookId={secondId} onClose={vi.fn()} />)
     expect(input()).toHaveValue(''); change('B'); submit()
-    view.rerender(<BookSearchPanel bookId={bookId} onClose={vi.fn()} />)
+    view.rerender(<BookSearchPanel {...navigationProps} bookId={bookId} onClose={vi.fn()} />)
     expect(input()).toHaveValue(''); change('new-A'); submit()
     expect(query).toHaveBeenCalledOnce(); await resolve(0, hits('旧A'))
     expect(screen.queryByText('旧A')).not.toBeInTheDocument()
@@ -134,12 +138,13 @@ describe('书内搜索输入会话', () => {
     expect(query).toHaveBeenCalledOnce()
   })
 
-  it('文本片段中的HTML作为文本，最多20项，没有虚假导航控件', async () => {
+  it('文本片段中的HTML作为文本，最多20项，结果支持键盘导航', async () => {
     query.mockImplementation(async (request) => success(request, hits('<img src=x onerror=alert(1)>', 30)))
     const view = renderPanel(); change('img'); submit(); await tick(0)
     expect(screen.getAllByRole('listitem')).toHaveLength(20); expect(view.container.querySelector('img')).toBeNull()
     expect(view.container.querySelector('mark')).toHaveTextContent('<img src=x onerror=alert(1)>')
-    expect(screen.queryByRole('button', { name: /上一|下一|跳转/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上一项' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '下一项' })).toBeEnabled()
   })
 
   it.each(['reject', 'cancelled', 'unavailable'] as const)('%s显示固定状态并可重试', async (mode) => {
@@ -151,5 +156,221 @@ describe('书内搜索输入会话', () => {
     const retry = screen.getByRole('button', { name: '重新搜索' }); retry.focus(); fireEvent.click(retry); await tick(0)
     expect(input()).toHaveFocus()
     expect(query).toHaveBeenCalledTimes(2); expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('未找到匹配内容')
+  })
+})
+
+function navigationPage(start: number, total: number, snapshotId = 'b'.repeat(64)): SearchPage {
+  const cursor = (offset: number) => offset > 0 ? String(offset) : null
+  return { ...page, total, nextCursor: start + 20 < total ? cursor(start + 20) : null,
+    navigation: { ...page.navigation!, startIndex: start, previousCursor: cursor(start - 20),
+      lastCursor: cursor(Math.floor((total - 1) / 20) * 20), snapshotId },
+    items: Array.from({ length: Math.min(20, total - start) }, (_, i) => ({
+      id: 'hit-' + (start + i), bookId, sourceId: 'body', field: 'body',
+      locator: { schemaVersion: 1, format: 'txt', offset: (start + i) * 2, quote: { exact: '文', prefix: '前', suffix: '后' } },
+      matchOffset: start + i, matchLength: 1, snippet: { text: '文字', highlight: { start: 0, end: 1 } },
+    })) }
+}
+
+async function openResults(total: number) {
+  query.mockImplementation(async (request) => success(request, navigationPage(Number(request.query.cursor), total)))
+  const view = renderPanel(); change('文'); submit(); await tick(0)
+  expect(commit).not.toHaveBeenCalled()
+  return view
+}
+function button(name: string | RegExp) { return screen.getByRole('button', { name }) }
+function resultRow(ordinal: number) { return button(new RegExp('^第' + ordinal + '处匹配')) }
+function currentRow() { return document.querySelector('[aria-current="location"]') }
+async function press(name: string | RegExp) { fireEvent.click(button(name)); await tick(0) }
+
+describe('书内搜索有界导航', () => {
+  it('保留旧行处理函数时，换页、同书同词ABA、关面板和卸载均不能复活旧跳转', async () => {
+    const first = navigationPage(0, 35), last = navigationPage(20, 35)
+    query.mockImplementation(async (req) => success(req, req.query.cursor ? last : first))
+    const capture = vi.fn(() => commit)
+    const hook = renderHook(() => useBookSearch(bookId, contentHash, capture))
+    const search = async (value: string) => { await act(async () => { hook.result.current.change(value); await hook.result.current.submit() }) }
+    await search('A')
+    const stale = hook.result.current.navigate, firstRow = { index: 0, hitId: first.items[0].id }
+    await act(async () => { await hook.result.current.navigate('previous'); await stale(firstRow) })
+    expect(capture).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(2)
+    // Both the object identity and all Main snapshot data are identical when A is submitted again.
+    await search('B'); await search('A')
+    await act(async () => { await stale(firstRow) })
+    expect(capture).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(4)
+    const beforeClose = hook.result.current.navigate
+    act(() => hook.result.current.closeSession())
+    await beforeClose(firstRow)
+    hook.unmount()
+    await beforeClose('next')
+    expect(capture).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(4)
+  })
+
+  it('换输入后尚未重新渲染的旧行与错页/错身份/越界序号均不占用请求槽', async () => {
+    query.mockImplementation(async (req) => success(req, navigationPage(0, 35)))
+    const capture = vi.fn(() => commit)
+    const hook = renderHook(() => useBookSearch(bookId, contentHash, capture))
+    await act(async () => { hook.result.current.change('A'); await hook.result.current.submit() })
+    const stale = hook.result.current.navigate
+    for (const index of [-1, 0.5, 20, 35, NaN, Infinity]) await stale({ index, hitId: 'hit-' + index })
+    await stale({ index: 0, hitId: 'hit-2' })
+    await act(async () => { hook.result.current.change('B'); await stale({ index: 0, hitId: 'hit-0' }) })
+    expect(capture).not.toHaveBeenCalled(); expect(query).toHaveBeenCalledOnce()
+  })
+
+  it.each([0, 1, 20, 21, 91716])('%i 处命中首次向前/向后、首尾循环每步只复查一页', async (total) => {
+    await openResults(total)
+    expect(currentRow()).toBeNull()
+    expect(screen.queryAllByRole('listitem')).toHaveLength(Math.min(total, 20))
+    if (!total) {
+      expect(screen.queryByRole('button', { name: '下一项' })).toBeNull()
+      return
+    }
+    const last = Math.floor((total - 1) / 20) * 20
+    await press('上一项')
+    expect(commit.mock.lastCall?.[0].locator).toMatchObject({ offset: (total - 1) * 2 })
+    expect(resultRow(total)).toHaveAttribute('aria-current', 'location')
+    expect(screen.getByRole('list')).toHaveAttribute('start', String(last + 1))
+    expect(screen.getAllByRole('listitem')).toHaveLength(total - last)
+    await press('下一项'); expect(resultRow(1)).toHaveAttribute('aria-current', 'location')
+    await press('上一项'); expect(resultRow(total)).toHaveAttribute('aria-current', 'location')
+    expect(query.mock.calls.map(([request]) => request.query.cursor)).toEqual([null, last ? String(last) : null, null, last ? String(last) : null])
+    submit(); await tick(0); expect(currentRow()).toBeNull()
+    await press('下一项'); expect(resultRow(1)).toHaveAttribute('aria-current', 'location')
+  })
+
+  it('同页点击复核后选中，跨相邻页、直达末页后左移和回首每次仅一次查询', async () => {
+    await openResults(65)
+    await press(/^第20处匹配/); expect(commit.mock.lastCall?.[0].locator).toMatchObject({ offset: 38 })
+    await press('下一项'); expect(resultRow(21)).toHaveAttribute('aria-current', 'location')
+    await press('上一项'); expect(resultRow(20)).toHaveAttribute('aria-current', 'location')
+    await press(/^第1处匹配/); await press('上一项')
+    await press(/^第61处匹配/); await press('上一项'); expect(resultRow(60)).toHaveAttribute('aria-current', 'location')
+    expect(query.mock.calls.map(([req]) => req.query.cursor)).toEqual([null, null, '20', null, null, '60', '60', '40'])
+    expect(screen.getAllByRole('listitem')).toHaveLength(20)
+  })
+
+  it.each(['id', 'offset', 'quote'] as const)('同页复查发现 %s 变化，拒绝提交原位置', async (field) => {
+    await openResults(2)
+    const fresh = navigationPage(0, 2), first = fresh.items[0]
+    const locator = { schemaVersion: 1 as const, format: 'txt' as const, offset: field === 'offset' ? 1 : 0,
+      quote: { exact: '文', prefix: field === 'quote' ? '异' : '前', suffix: '后' } }
+    query.mockImplementationOnce(async (req) => success(req, { ...fresh,
+      items: [{ ...first, locator, id: field === 'id' ? 'changed' : first.id }, fresh.items[1]] }))
+    await press('下一项')
+    expect(screen.getByRole('status')).toHaveTextContent('无法确认')
+    expect(commit).not.toHaveBeenCalled(); expect(currentRow()).toBeNull()
+  })
+
+  it.each(['snapshot', 'generation', 'total'] as const)('新页 %s 变化只置换显示并清选中', async (field) => {
+    await openResults(31); await press('下一项'); commit.mockClear()
+    const fresh = navigationPage(20, field === 'total' ? 32 : 31, field === 'snapshot' ? 'c'.repeat(64) : undefined)
+    query.mockImplementationOnce(async (req) => success(req, { ...fresh, indexGeneration: field === 'generation' ? 'new' : 'test' }))
+    await press('上一项')
+    expect(screen.getByRole('list')).toHaveAttribute('start', '21')
+    expect(screen.getByRole('status')).toHaveTextContent('搜索结果已更新')
+    expect(commit).not.toHaveBeenCalled(); expect(currentRow()).toBeNull(); expect(query).toHaveBeenCalledTimes(3)
+  })
+
+  it('初次查询和导航都拒绝显示不同正文hash；换书或同书换正文销毁旧查询', async () => {
+    const view = await openResults(2)
+    const foreign = navigationPage(0, 2)
+    const replaced = { ...foreign, navigation: { ...foreign.navigation!, contentHash: 'e'.repeat(64) } }
+    query.mockImplementation(async (req) => success(req, replaced))
+    await press('下一项')
+    expect(screen.queryByRole('list')).toBeNull(); expect(screen.getByRole('status')).toHaveTextContent('重新打开本书')
+    submit(); await tick(0)
+    expect(screen.queryByRole('list')).toBeNull(); expect(screen.getByRole('status')).toHaveTextContent('重新打开本书')
+    hold(); change('另'); submit()
+    view.rerender(<BookSearchPanel {...navigationProps} bookId={bookId} contentHash={'f'.repeat(64)} onClose={vi.fn()} />)
+    expect(input()).toHaveValue(''); await resolve(0, replaced); expect(screen.queryByRole('list')).toBeNull()
+    expect(commit).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('过期非首页游标最多补发一次首页且不重放定位，刷新成功=%s', async (works) => {
+    await openResults(91); await press('下一项'); commit.mockClear()
+    const invalid = { ok: false, error: { code: 'INVALID_REQUEST', message: 'private cursor' } } as const
+    query.mockResolvedValueOnce(invalid)
+    if (!works) query.mockResolvedValueOnce(invalid)
+    await press('上一项')
+    expect(query.mock.calls.map(([r]) => r.query.cursor)).toEqual([null, null, '80', null])
+    expect(commit).not.toHaveBeenCalled(); expect(screen.getByRole('status')).not.toHaveTextContent('private')
+    if (works) { expect(currentRow()).toBeNull(); expect(screen.getByRole('status')).toHaveTextContent('已更新') }
+    else { expect(resultRow(1)).toHaveAttribute('aria-current', 'location'); expect(screen.getByRole('status')).toHaveTextContent('暂时失败') }
+  })
+
+  it('首页请求失败保持旧页/焦点；点击原按钮即可重新定位', async () => {
+    await openResults(2); const row = resultRow(2); row.focus()
+    query.mockResolvedValueOnce({ ok: false, error: { code: 'INVALID_REQUEST', message: 'secret' } })
+    fireEvent.click(row); await tick(0); expect(row).toHaveFocus(); expect(currentRow()).toBeNull()
+    expect(query).toHaveBeenCalledTimes(2); expect(screen.getByRole('status')).toHaveTextContent('暂时失败')
+    fireEvent.click(row); await tick(0); expect(row).toHaveFocus(); expect(row).toHaveAttribute('aria-current', 'location')
+  })
+
+  it('同目标连按合并，点击另一行替换在途导航且等待旧传输真正结束', async () => {
+    await openResults(32); hold()
+    const next = button('下一项'); next.focus()
+    fireEvent.click(next); fireEvent.click(next); fireEvent.click(next)
+    expect(next).toHaveFocus(); expect(next).toBeEnabled(); expect(cancel).not.toHaveBeenCalled()
+    const second = resultRow(2); second.focus(); fireEvent.click(second)
+    expect(cancel).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(2)
+    await resolve(0, navigationPage(0, 32)); expect(commit).not.toHaveBeenCalled()
+    expect(query).toHaveBeenCalledTimes(3)
+    await resolve(1, navigationPage(0, 32))
+    expect(commit).toHaveBeenCalledOnce(); expect(second).toHaveFocus(); expect(second).toHaveAttribute('aria-current', 'location')
+  })
+
+  it.each([true, false])('旧结果行在跨页期间仍持焦才转给新选中行，仍持焦=%s', async (stays) => {
+    await openResults(30); await press(/^第20处匹配/); hold()
+    const row = resultRow(20); row.focus()
+    fireEvent.click(button('下一项'))
+    if (!stays) input().focus()
+    await resolve(0, navigationPage(20, 30))
+    expect(resultRow(21)).toHaveAttribute('aria-current', 'location')
+    expect(stays ? resultRow(21) : input()).toHaveFocus()
+  })
+
+  it.each([
+    ['上一项', 'unavailable'], ['下一项', 'empty'], ['下一项', 'changed-hash'],
+  ] as const)('聚焦的%s在返回 %s 后被移除，键盘焦点回到输入框', async (name, mode) => {
+    await openResults(2); hold()
+    const trigger = button(name)
+    trigger.focus(); fireEvent.click(trigger)
+    expect(trigger).toHaveFocus(); expect(trigger).toBeEnabled()
+    const empty = navigationPage(0, 0)
+    const fresh: SearchPage = mode === 'unavailable' ? { ...page, state: 'unavailable', total: null, navigation: undefined }
+      : mode === 'empty' ? empty : { ...empty, navigation: { ...empty.navigation!, contentHash: 'e'.repeat(64) } }
+    await resolve(0, fresh)
+    expect(screen.queryByRole('button', { name })).toBeNull(); expect(input()).toHaveFocus()
+  })
+
+  it('等待期间用户移到正文，方向按钮随后卸载不会抢回焦点', async () => {
+    await openResults(2); hold()
+    render(<div tabIndex={0} aria-label="阅读正文" role="region" />)
+    const reader = screen.getByRole('region', { name: '阅读正文' })
+    const next = button('下一项'); next.focus(); fireEvent.click(next)
+    reader.focus(); await resolve(0, navigationPage(0, 0))
+    expect(screen.queryByRole('button', { name: '下一项' })).toBeNull(); expect(reader).toHaveFocus()
+  })
+
+  it.each(['edit', 'ime', 'close', 'ABA'] as const)('待定位期间 %s 同步撤销，迟到成功不提交', async (action) => {
+    const view = await openResults(30); hold(); fireEvent.click(button('下一项'))
+    if (action === 'edit') change('新')
+    if (action === 'ime') fireEvent.compositionStart(input())
+    if (action === 'close') fireEvent.click(button('关闭搜索'))
+    if (action === 'ABA') {
+      view.rerender(<BookSearchPanel {...navigationProps} bookId={secondId} onClose={vi.fn()} />)
+      view.rerender(<BookSearchPanel {...navigationProps} bookId={bookId} onClose={vi.fn()} />)
+    }
+    await resolve(0, navigationPage(0, 30)); expect(commit).not.toHaveBeenCalled(); expect(currentRow()).toBeNull()
+  })
+
+  it('片段仅压缩前后文，保留代理对边界、完整命中与两端省略标记', async () => {
+    const before = '甲'.repeat(20) + '🧭' + '前'.repeat(23), match = '🧭AbC', after = '后'.repeat(79) + '🧭' + '末'
+    const first = navigationPage(0, 1)
+    query.mockImplementationOnce(async (req) => success(req, { ...first, items: [{ ...first.items[0],
+      snippet: { text: before + match + after, highlight: { start: before.length, end: before.length + match.length } } }] }))
+    renderPanel(); change(match); submit(); await tick(0)
+    expect(resultRow(1)).toHaveAccessibleName('第1处匹配：…' + '前'.repeat(23) + match + '后'.repeat(79) + '…')
+    expect(document.querySelector('mark')).toHaveTextContent(match)
   })
 })

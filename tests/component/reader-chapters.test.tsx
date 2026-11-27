@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChapterItem, ChapterLocateResponse } from '../../src/shared/chapters/contracts'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
+import type { SearchPage } from '../../src/shared/search/contracts'
+import type { SearchCancellableRequest, SearchCancellableResponse } from '../../src/shared/ipc/contracts'
 import type { Book, Result } from '../../src/shared/models'
 import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
 import { useAppStore } from '../../src/renderer/stores/app-store'
@@ -301,5 +303,91 @@ describe('目录与阅读位置会话', () => {
     expect(save).not.toHaveBeenCalled()
     expect(reader).not.toBeInTheDocument()
     expect(screen.getByText('正在打开书籍…')).toBeInTheDocument()
+  })
+})
+
+const mixedText = '前言🧭\n　　AbC\nABC\nabc\n'
+const offsets = [mixedText.indexOf('AbC'), mixedText.indexOf('ABC'), mixedText.indexOf('abc')]
+function readerSearchPage(): SearchPage {
+  return { schemaVersion: 1, state: 'ready', total: 3, indexGeneration: 'v1', nextCursor: null,
+    coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 },
+    navigation: { startIndex: 0, previousCursor: null, lastCursor: null, snapshotId: 'b'.repeat(64), contentHash: book.contentHash },
+    items: offsets.map((offset, index) => ({ id: 'hit-' + index, bookId: book.id, sourceId: book.id + ':body',
+      field: 'body', matchOffset: offset, matchLength: 3, locator: { schemaVersion: 1, format: 'txt', offset },
+      snippet: { text: mixedText.slice(offset, offset + 3), highlight: { start: 0, end: 3 } } })) }
+}
+function resultFor(request: SearchCancellableRequest, page: SearchPage): SearchCancellableResponse {
+  return { ok: true, value: { schemaVersion: 1, clientId: request.clientId, requestId: request.requestId, page } }
+}
+
+async function openReaderSearch(page = readerSearchPage(), keyword = 'aBc') {
+  const readerBook = { ...book, contentLength: mixedText.length }
+  vi.mocked(window.congRead.readBook).mockResolvedValueOnce({ ok: true, value: { book: readerBook, text: mixedText } })
+  const query = vi.fn<CongReadApi['search']['queryCancellable']>(async (request) => resultFor(request, page))
+  window.congRead = { ...window.congRead, search: { ...window.congRead.search, queryCancellable: query, cancel: vi.fn() } }
+  const reader = await open()
+  fireEvent.click(screen.getByRole('button', { name: '搜索' }))
+  const input = screen.getByRole('textbox', { name: '搜索正文' })
+  fireEvent.change(input, { target: { value: keyword } })
+  fireEvent.keyDown(input, { key: 'Enter' }); await screen.findByRole('button', { name: '下一项' })
+  return { reader, query, input, page }
+}
+
+describe('书内搜索同步提交阅读位置', () => {
+  it.each(['wheel', 'pointer', 'key', 'search', 'chapter', 'ABA'] as const)('点击候选后 %s 先于响应，原结果不滚动不保存', async (operation) => {
+    const { reader, query, page } = await openReaderSearch()
+    const delayed = deferred<SearchCancellableResponse>()
+    query.mockReturnValueOnce(delayed.promise)
+    fireEvent.click(screen.getByRole('button', { name: '下一项' }))
+    scrollToIndex.mockClear()
+    if (operation === 'wheel') fireEvent.wheel(reader, { deltaY: 20 })
+    if (operation === 'pointer') fireEvent.pointerDown(reader)
+    if (operation === 'key') fireEvent.keyDown(reader, { key: 'PageDown' })
+    if (operation === 'search') fireEvent.click(screen.getByRole('button', { name: '搜索' }))
+    if (operation === 'chapter') fireEvent.click(screen.getByRole('button', { name: '目录' }))
+    if (operation === 'ABA') {
+      act(() => useAppStore.setState({ selectedBookId: '22222222-2222-4222-8222-222222222222' }))
+      act(() => useAppStore.setState({ selectedBookId: book.id }))
+    }
+    await act(async () => { delayed.resolve(resultFor(query.mock.calls[1][0], page)) })
+    expect(scrollToIndex).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled()
+    expect(document.querySelector('.book-search-hit[aria-current]')).toBeNull()
+  })
+
+  it.each(['original', 'unicode', 'length', 'end', 'negative', 'field', 'book', 'format'] as const)('复核 %s 不匹配时不会保存或移动', async (mismatch) => {
+    const first = readerSearchPage(), original = first.items[0]
+    const offset = mismatch === 'original' ? 0 : mismatch === 'end' ? mixedText.length - 1 : mismatch === 'negative' ? -1 : offsets[0]
+    const changed = { ...original, bookId: mismatch === 'book' ? 'other' : book.id,
+      matchLength: mismatch === 'length' ? 2 : 3,
+      field: mismatch === 'field' ? 'title' as const : 'body' as const,
+      locator: mismatch === 'format' ? { schemaVersion: 1 as const, format: 'pdf' as const, pageIndex: 0 }
+        : { schemaVersion: 1 as const, format: 'txt' as const, offset } }
+    await openReaderSearch({ ...first, items: [changed, ...first.items.slice(1)] }, mismatch === 'unicode' ? 'ＡbC' : 'aBc')
+    scrollToIndex.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '下一项' }))
+    await waitFor(() => expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('无法确认'))
+    expect(document.querySelector('.book-search-hit[aria-current]')).toBeNull()
+    expect(save).not.toHaveBeenCalled(); expect(scrollToIndex).not.toHaveBeenCalled()
+  })
+
+  it('保存尚未完成就确认当前序号，键盘切换后旧保存返回不能改写新选择', async () => {
+    await openReaderSearch(); const user = userEvent.setup()
+    const firstSave = deferred<Result<Book>>(), secondSave = deferred<Result<Book>>()
+    save.mockReturnValueOnce(firstSave.promise).mockReturnValueOnce(secondSave.promise)
+    const next = screen.getByRole('button', { name: '下一项' })
+    next.focus(); await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: /^第1处匹配/ })).toHaveAttribute('aria-current', 'location')
+    expect(save).toHaveBeenNthCalledWith(1, { bookId: book.id, anchorOffset: offsets[0] })
+    expect(next).toHaveFocus()
+    await user.keyboard(' ')
+    const second = screen.getByRole('button', { name: /^第2处匹配/ })
+    expect(second).toHaveAttribute('aria-current', 'location')
+    expect(save).toHaveBeenNthCalledWith(2, { bookId: book.id, anchorOffset: offsets[1] })
+    await act(async () => { secondSave.resolve({ ok: true, value: book }); firstSave.resolve({ ok: false, error: { code: 'STORAGE_FAILED', message: '旧失败' } }) })
+    expect(second).toHaveAttribute('aria-current', 'location')
+    expect(screen.queryByText('旧失败')).toBeNull(); expect(next).toHaveFocus()
+    const last = screen.getByRole('button', { name: /^第3处匹配/ }); last.focus(); await user.keyboard('{Enter}')
+    expect(last).toHaveAttribute('aria-current', 'location'); expect(last).toHaveFocus()
+    expect(save).toHaveBeenNthCalledWith(3, { bookId: book.id, anchorOffset: offsets[2] })
   })
 })

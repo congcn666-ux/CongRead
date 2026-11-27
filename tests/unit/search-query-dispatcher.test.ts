@@ -103,6 +103,16 @@ describe('Renderer 文档级搜索调度', () => {
     expect(api2.queryCancellable.mock.calls[0][0]).toMatchObject({ clientId, requestId: 2 })
   })
 
+  it('只为无效请求保留内部分类，取消与传输错误不触发游标刷新或暴露原消息', async () => {
+    const s = setup()
+    const invalid = s.dispatcher.submit(query('invalid'))
+    s.pending[0].resolve({ ok: false, error: { code: 'INVALID_REQUEST', message: 'private cursor' } })
+    await expect(invalid.result).resolves.toEqual({ kind: 'error', reason: 'invalid-request', message: '搜索暂时失败，请重试。' })
+    const failed = s.dispatcher.submit(query('failed'))
+    s.pending[1].resolve({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'private details' } })
+    await expect(failed.result).resolves.toEqual({ kind: 'error', message: '搜索暂时失败，请重试。' })
+  })
+
   it('安全整数编号用尽明确失败，不发送或重置身份', async () => {
     const s = setup(); const dispatcher = new SearchQueryDispatcher(() => s.api, () => clientId, Number.MAX_SAFE_INTEGER - 1)
     const last = dispatcher.submit(query('last')); await s.settle(0); await last.result

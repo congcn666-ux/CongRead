@@ -42,7 +42,7 @@ test('书内搜索可键盘提交、换词与关闭，窄窗口可用并保持�
     await input.press('Enter')
     await expect(status).toContainText('共 24 处匹配')
     await expect(panel.getByRole('listitem')).toHaveCount(20)
-    await expect(status).toContainText('前 20 项')
+    await expect(status).toContainText('显示第 1–20 项')
     await expect(input).toBeFocused()
     expect(await panel.locator('mark').allTextContents()).toEqual(Array.from({ length: 20 }, (_, index) => ['AbC', 'abc', 'ABC'][index % 3]))
     // The current phase highlights snippets only; body Text nodes remain intact for exact positioning.
