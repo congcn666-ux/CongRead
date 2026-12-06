@@ -378,6 +378,9 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.text-block::highlight(congread-search-match) { color: #58351e; background-color: #f2ddb4; }
+.text-block::highlight(congread-search-current) { color: #fffdf8; background-color: #81462b; }
+
 .reader-loading { display: grid; height: 100%; place-items: center; align-content: center; gap: 18px; color: #777168; background: #f8f5ee; }
 
 .task-status-panel {
@@ -424,6 +427,8 @@ button:focus-visible {
 }
 
 @media (forced-colors: active) {
+  .text-block::highlight(congread-search-match) { color: CanvasText; background-color: Canvas; text-decoration: underline; }
+  .text-block::highlight(congread-search-current) { color: HighlightText; background-color: Highlight; }
   .task-status-panel, .task-status-item, .task-cancel-button { border-color: CanvasText; }
   .task-progress { border: 1px solid CanvasText; background: Canvas; }
   .task-progress span { background: Highlight; }

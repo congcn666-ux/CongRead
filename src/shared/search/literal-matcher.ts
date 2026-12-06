@@ -1,4 +1,4 @@
-/** Main-only literal matching. Only ASCII letters form case pairs; there is no /i Unicode folding. */
+/** Literal matching shared by the index query and reader. Only ASCII letters form case pairs. */
 export function createLiteralMatcher(keyword: string): (text: string, ownedLength: number) => Iterable<number> {
   if (keyword.length === 0) throw new Error('Invalid literal search keyword')
   const source = /[A-Za-z]/.test(keyword)

@@ -1,8 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback } from 'react'
 import type { SearchHit } from '../../../shared/search/contracts'
+import type { PublishSearchHighlights } from './search-highlight-ranges'
 import { useBookSearch, type CaptureSearchNavigation } from './useBookSearch'
 
-interface Props { bookId: string; contentHash: string; captureNavigation: CaptureSearchNavigation; onClose(): void }
+interface Props {
+  bookId: string
+  contentHash: string
+  captureNavigation: CaptureSearchNavigation
+  publishHighlights?: PublishSearchHighlights
+  onClose(): void
+}
 
 export function BookSearchPanel(props: Props) {
   return <BookSearchSession key={props.bookId + ':' + props.contentHash} {...props} />
@@ -18,8 +25,8 @@ function preview({ text, highlight: { start, end } }: SearchHit['snippet']) {
     after: text.slice(end, to) + (to < text.length ? '…' : '') }
 }
 
-function BookSearchSession({ bookId, contentHash, captureNavigation, onClose }: Props) {
-  const search = useBookSearch(bookId, contentHash, captureNavigation)
+function BookSearchSession({ bookId, contentHash, captureNavigation, publishHighlights, onClose }: Props) {
+  const search = useBookSearch(bookId, contentHash, captureNavigation, publishHighlights)
   const input = useRef<HTMLInputElement>(null), next = useRef<HTMLButtonElement>(null), list = useRef<HTMLOListElement>(null)
   const removedFocus = useRef(false)
   const trackControl = useCallback<RefCallback<HTMLButtonElement>>((node) => {

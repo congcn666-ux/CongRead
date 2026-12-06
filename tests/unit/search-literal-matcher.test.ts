@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { createLiteralMatcher } from '../../src/main/services/search/literal-matcher'
+import { createLiteralMatcher } from '../../src/shared/search/literal-matcher'
 
 function oracle(text: string, keyword: string, owned = text.length): number[] {
   const fold = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase())

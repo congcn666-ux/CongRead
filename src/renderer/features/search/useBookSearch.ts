@@ -3,6 +3,7 @@ import { MAX_SEARCH_QUERY_LENGTH, type SearchHit, type SearchPage } from '../../
 import { lastSearchPageStart } from '../../../shared/search/navigation'
 import { isSearchText } from '../../../shared/search/validation'
 import { searchQueryDispatcher, type SearchDispatchHandle } from '../../services/search-query-dispatcher'
+import type { PublishSearchHighlights } from './search-highlight-ranges'
 
 export const SEARCH_DEBOUNCE_MS = 200
 export const SEARCH_PREVIEW_SIZE = 20
@@ -22,7 +23,7 @@ export function searchInputError(value: string): string | null {
 }
 
 type ReadyPage = SearchPage & { total: number; navigation: NonNullable<SearchPage['navigation']> }
-type Results = { kind: 'page'; owner: symbol; page: ReadyPage; cursor: string | null; selected: number | null; message?: string; busy?: boolean }
+type Results = { kind: 'page'; owner: symbol; page: ReadyPage; keyword: string; cursor: string | null; selected: number | null; message?: string; busy?: boolean }
 type State = { kind: 'idle' | 'waiting' | 'composing' | 'loading' | 'cancelled' | 'unavailable' }
   | { kind: 'invalid' | 'error' | 'reopen'; message: string } | Results
 
@@ -46,12 +47,21 @@ function targetPageCursor(results: Results, start: number) {
 }
 
 /** The mounted session owns one visible page and one replaceable input/navigation intent. */
-export function useBookSearch(bookId: string, contentHash: string, captureNavigation: CaptureSearchNavigation) {
+export function useBookSearch(bookId: string, contentHash: string, captureNavigation: CaptureSearchNavigation,
+  publishHighlights?: PublishSearchHighlights) {
   const [value, setValue] = useState('')
   const [state, renderState] = useState<State>({ kind: 'idle' })
   const active = useRef(false)
+  const panelOwner = useRef(Symbol())
+  const publishedPage = useRef<symbol | null>(null)
+  const clearHighlights = () => {
+    if (publishedPage.current === null) return
+    publishedPage.current = null
+    publishHighlights?.(panelOwner.current, null)
+  }
   const currentResults = useRef<Results | null>(null)
   const setState = (next: State) => {
+    if (next.kind !== 'page') clearHighlights()
     currentResults.current = next.kind === 'page' ? next : null
     renderState(next)
   }
@@ -70,11 +80,25 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     handle.current = null
     pending.current = null
   }
-  const closeSession = () => { active.current = false; invalidate() }
+  const closeSession = () => {
+    active.current = false
+    invalidate()
+    clearHighlights()
+  }
   useLayoutEffect(() => {
     active.current = true
     return closeSession
   }, [])
+  useLayoutEffect(() => {
+    if (!publishHighlights || !active.current || state.kind !== 'page' || !state.page.total || !state.page.items.length ||
+      currentResults.current?.owner !== state.owner || publishedPage.current === state.owner) return
+    const { page, selected } = state
+    const hit = selected === null ? undefined : page.items[selected - page.navigation.startIndex]
+    publishedPage.current = state.owner
+    publishHighlights(panelOwner.current, { page: state.owner, bookId, contentHash: page.navigation.contentHash,
+      snapshotId: page.navigation.snapshotId, keyword: state.keyword,
+      current: hit?.locator.format === 'txt' ? { offset: hit.locator.offset, length: hit.matchLength } : null })
+  }, [bookId, publishHighlights, state])
 
   const requestPage = (keyword: string, cursor: string | null) => {
     const request = searchQueryDispatcher.submit({ schemaVersion: 1, scope: { kind: 'book', bookId }, keyword, cursor,
@@ -83,11 +107,12 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     return request.result
   }
 
-  const showPage = (page: SearchPage, cursor: string | null, message?: string) => {
+  const showPage = (page: SearchPage, keyword: string, cursor: string | null, message?: string) => {
+    clearHighlights()
     if (page.state === 'unavailable') setState({ kind: 'unavailable' })
     else if (!readyPage(page)) setState({ kind: 'error', message: VERIFY_FAILED })
     else if (page.navigation.contentHash !== contentHash) setState({ kind: 'reopen', message: REOPEN })
-    else setState({ kind: 'page', owner: Symbol(), page, cursor, selected: null, message })
+    else setState({ kind: 'page', owner: Symbol(), page, keyword, cursor, selected: null, message })
   }
 
   const submit = async () => {
@@ -105,7 +130,7 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     if (token !== generation.current) return
     handle.current = null
     pending.current = null
-    if (result.kind === 'page') showPage(result.page, null)
+    if (result.kind === 'page') showPage(result.page, keyword, null)
     else setState(result)
   }
 
@@ -113,7 +138,7 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     const displayed = currentResults.current
     if (!active.current || !displayed || state.kind !== 'page' || displayed.owner !== state.owner ||
       !displayed.page.total || composing.current) return
-    const { page, selected } = displayed
+    const { page, selected, keyword } = displayed
     if (typeof target === 'object' && (!Number.isSafeInteger(target.index) || target.index < 0 || target.index >= page.total ||
       page.items[target.index - page.navigation.startIndex]?.id !== target.hitId)) return
     const index = typeof target === 'object' ? target.index : target === 'next'
@@ -123,7 +148,7 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     invalidate()
     const commit = captureNavigation()
     if (!commit) { setState({ ...displayed, busy: false }); return }
-    const token = generation.current, keyword = currentValue.current
+    const token = generation.current
     const isCurrent = () => generation.current === token
     const start = Math.floor(index / SEARCH_PREVIEW_SIZE) * SEARCH_PREVIEW_SIZE
     const cursor = targetPageCursor(displayed, start)
@@ -146,7 +171,7 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
     if (refresh || !readyPage(fresh) || fresh.navigation.contentHash !== contentHash ||
       fresh.navigation.snapshotId !== page.navigation.snapshotId || fresh.indexGeneration !== page.indexGeneration ||
       fresh.total !== page.total) {
-      showPage(fresh, refresh ? null : cursor, REFRESHED)
+      showPage(fresh, keyword, refresh ? null : cursor, REFRESHED)
       return
     }
     const ordinal = index - start
@@ -156,7 +181,7 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
       return
     }
     const outcome = commit(hit, fresh.navigation.contentHash, keyword, isCurrent)
-    if (outcome === 'moved') setState({ kind: 'page', owner: Symbol(), page: fresh, cursor, selected: index })
+    if (outcome === 'moved') setState({ kind: 'page', owner: Symbol(), page: fresh, keyword, cursor, selected: index })
     else setState({ ...displayed, busy: false, message: outcome === 'mismatch' ? VERIFY_FAILED : undefined })
   }
 

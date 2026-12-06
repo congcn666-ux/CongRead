@@ -6,7 +6,7 @@ import { encodeSearchCursor, isSearchHash, isSearchIdentifier, isSearchPage, las
 import { StorageError } from '../../db/connection'
 import { AppError } from '../errors'
 import { isSearchDocument, type SearchDocument } from './contracts'
-import { createLiteralMatcher } from './literal-matcher'
+import { createLiteralMatcher } from '../../../shared/search/literal-matcher'
 
 /** Main supplies current facts, never metadata inferred from a possibly stale cache. */
 export interface SearchBookFacts {

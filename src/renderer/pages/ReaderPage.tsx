@@ -1,5 +1,5 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { BookContent } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
@@ -7,6 +7,7 @@ import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
+import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
 import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
@@ -43,6 +44,7 @@ export function ReaderPage() {
   const saveRevisionRef = useRef(0)
   const exactAnchorRef = useRef(false)
   const programmaticTopRef = useRef(0)
+  const fontReflowRef = useRef<{ revision: number; measured: boolean } | null>(null)
   const positionFrameRef = useRef<number | null>(null)
   const contentHashRef = useRef<string | null>(null)
   const chapterPositionListeners = useRef(new Set<() => void>())
@@ -74,6 +76,11 @@ export function ReaderPage() {
       programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
     },
   })
+  const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
+  const virtualItems = visibleContent ? virtualizer.getVirtualItems() : []
+  const { stop: stopSearchHighlights, publish: publishSearchHighlights, schedule: scheduleSearchHighlights } =
+    useReaderSearchHighlights(scrollElementRef, searchOpen ? visibleContent : null, blocks)
+  useLayoutEffect(scheduleSearchHighlights, [fontSize, virtualItems, scheduleSearchHighlights])
 
   const saveProgress = useCallback(async () => {
     if (!selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
@@ -106,6 +113,7 @@ export function ReaderPage() {
     contentHashRef.current = null
     publishChapterPosition()
     exactAnchorRef.current = false
+    fontReflowRef.current = null
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
     setChaptersOpen(false)
@@ -143,6 +151,7 @@ export function ReaderPage() {
     const session = sessionRevisionRef.current
     const index = findBlockIndexForOffset(blocks, anchor)
     const block = blocks[index]
+    const reflow = fontReflowRef.current
     exactAnchorRef.current = true
     virtualizer.scrollToIndex(index, { align: 'start' })
     programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
@@ -152,6 +161,7 @@ export function ReaderPage() {
       if (activeBookRef.current !== bookId || sessionRevisionRef.current !== session || scrollRevisionRef.current !== revision || !exactAnchorRef.current) return
       const scroll = scrollElementRef.current
       const paragraph = scroll?.querySelector<HTMLParagraphElement>(`[data-index="${index}"]`)
+      let stable = false
       if (scroll && paragraph && block) {
         const text = paragraph.firstChild
         const range = document.createRange()
@@ -163,13 +173,14 @@ export function ReaderPage() {
         // A zero-sized DOM is used in component tests; never manufacture geometry.
         if (rect.height > 0 && Math.abs(delta) > 1) scroll.scrollTop += delta
         programmaticTopRef.current = scroll.scrollTop
-        if (previousTop !== null && Math.abs(scroll.scrollTop - previousTop) < 1 && attempts >= 2) return
+        stable = previousTop !== null && Math.abs(scroll.scrollTop - previousTop) < 1 && attempts >= 2
         previousTop = scroll.scrollTop
       } else {
         virtualizer.scrollToIndex(index, { align: 'start' })
         programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
       }
-      if (++attempts < 12) positionFrameRef.current = requestAnimationFrame(refine)
+      if (!stable && ++attempts < 12) positionFrameRef.current = requestAnimationFrame(refine)
+      else if (reflow?.measured && reflow === fontReflowRef.current) fontReflowRef.current = null
     }
     if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     positionFrameRef.current = requestAnimationFrame(refine)
@@ -215,7 +226,10 @@ export function ReaderPage() {
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
-    if (exactAnchorRef.current && Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1) return
+    // Font/layout changes can clamp scrollTop without calling scrollToFn. Keep the
+    // text anchor through measurement and refinement. Input invalidates its revision.
+    if (exactAnchorRef.current && (fontReflowRef.current?.revision === scrollRevisionRef.current ||
+      Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1)) return
     exactAnchorRef.current = false
     scrollRevisionRef.current += 1
     const scrollTop = scrollElement.scrollTop
@@ -247,14 +261,28 @@ export function ReaderPage() {
     const revision = scrollRevisionRef.current
     const bookId = selectedBookId
     const session = sessionRevisionRef.current
-    const exact = exactAnchorRef.current
+    const reflow = exactAnchorRef.current ? { revision, measured: false } : null
+    fontReflowRef.current = reflow
     await setFontSize(nextSize)
     requestAnimationFrame(() => {
       if (activeBookRef.current !== bookId || sessionRevisionRef.current !== session) return
+      if (reflow && fontReflowRef.current !== reflow) return
+      const paragraphs = scrollElementRef.current?.querySelectorAll<HTMLParagraphElement>('.text-block[data-index]')
+      if (!paragraphs) return
+      // Reset offscreen estimates but retain the new heights of mounted rows. Their
+      // ResizeObserver may have fired before the settings write finished.
+      const mountedSizes = Array.from(paragraphs, (row) => [Number(row.dataset.index), row.offsetHeight] as const)
       virtualizer.measure()
+      virtualizer.getTotalSize()
+      for (const [index, height] of mountedSizes) {
+        if (height > 0) virtualizer.resizeItem(index, height)
+      }
+      virtualizer.getTotalSize()
       if (scrollRevisionRef.current === revision) {
-        if (exact) positionAt(anchor, revision)
-        else virtualizer.scrollToIndex(findBlockIndexForOffset(blocks, anchor), { align: 'start' })
+        if (reflow) {
+          reflow.measured = true
+          positionAt(anchor, revision)
+        } else virtualizer.scrollToIndex(findBlockIndexForOffset(blocks, anchor), { align: 'start' })
       }
     })
   }
@@ -272,6 +300,7 @@ export function ReaderPage() {
 
   const closeSearch = () => {
     ++searchSessionRef.current
+    stopSearchHighlights()
     setSearchOpen(false)
     searchTriggerRef.current?.focus({ preventScroll: true })
   }
@@ -318,6 +347,7 @@ export function ReaderPage() {
 
   const leaveReader = async () => {
     ++searchSessionRef.current
+    stopSearchHighlights()
     const session = sessionRevisionRef.current
     const bookId = selectedBookId
     await saveProgress()
@@ -357,7 +387,7 @@ export function ReaderPage() {
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
           aria-controls="book-chapters" onClick={() => {
             if (chaptersOpen) closeChapters()
-            else { ++searchSessionRef.current; setSearchOpen(false); setChaptersOpen(true) }
+            else { ++searchSessionRef.current; stopSearchHighlights(); setSearchOpen(false); setChaptersOpen(true) }
           }}>目录</button>
         <button ref={searchTriggerRef} className="toolbar-button search-trigger" type="button" aria-expanded={searchOpen}
           aria-controls="book-search" onClick={() => {
@@ -392,7 +422,7 @@ export function ReaderPage() {
         contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
         positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
       {searchOpen && <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash}
-        captureNavigation={captureSearchNavigation} onClose={closeSearch} />}
+        captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights} onClose={closeSearch} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>
@@ -401,7 +431,7 @@ export function ReaderPage() {
           style={{ height: `${virtualizer.getTotalSize()}px`, fontSize: `${fontSize}px` }}
           aria-label={content.book.title}
         >
-          {virtualizer.getVirtualItems().map((virtualItem) => {
+          {virtualItems.map((virtualItem) => {
             const block = blocks[virtualItem.index]
             return (
               <p

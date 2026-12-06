@@ -6,6 +6,7 @@ import type { SearchCancellableRequest, SearchCancellableResponse } from '../../
 import type { SearchPage } from '../../src/shared/search/contracts'
 import { useBookSearch, type CaptureSearchNavigation } from '../../src/renderer/features/search/useBookSearch'
 import { BookSearchPanel } from '../../src/renderer/features/search/BookSearchPanel'
+import type { PublishSearchHighlights } from '../../src/renderer/features/search/search-highlight-ranges'
 
 const bookId = '11111111-1111-4111-8111-111111111111'
 const secondId = '22222222-2222-4222-8222-222222222222'
@@ -181,6 +182,72 @@ function button(name: string | RegExp) { return screen.getByRole('button', { nam
 function resultRow(ordinal: number) { return button(new RegExp('^第' + ordinal + '处匹配')) }
 function currentRow() { return document.querySelector('[aria-current="location"]') }
 async function press(name: string | RegExp) { fireEvent.click(button(name)); await tick(0) }
+
+describe('向正文发布搜索高亮', () => {
+  const renderPublisher = () => {
+    const publishHighlights = vi.fn<PublishSearchHighlights>()
+    const view = render(<BookSearchPanel {...navigationProps} bookId={bookId} publishHighlights={publishHighlights} onClose={vi.fn()} />)
+    return { ...view, publishHighlights }
+  }
+
+  it('普通命中取已提交词和已验证的页，仅已定位项会成为当前命中', async () => {
+    const { publishHighlights } = renderPublisher()
+    const first = navigationPage(0, 25)
+    query.mockImplementation(async (request) => success(request, first))
+    change('文'); submit(); await tick(0)
+    const [owner, initial] = publishHighlights.mock.calls[0]
+    expect(publishHighlights).toHaveBeenCalledOnce()
+    expect(initial).toMatchObject({ bookId, contentHash, keyword: '文', snapshotId: first.navigation!.snapshotId, current: null })
+
+    commit.mockReturnValueOnce('superseded')
+    await press('下一项')
+    expect(publishHighlights).toHaveBeenCalledOnce()
+
+    await press(/^第3处匹配/)
+    expect(publishHighlights).toHaveBeenCalledTimes(2)
+    expect(publishHighlights.mock.lastCall).toEqual([owner, expect.objectContaining({
+      keyword: '文', current: { offset: 4, length: 1 },
+    })])
+    expect(publishHighlights.mock.lastCall?.[1]?.page).not.toBe(initial?.page)
+
+    const changed = navigationPage(0, 25, 'c'.repeat(64))
+    query.mockImplementationOnce(async (request) => success(request, changed))
+    await press('下一项')
+    expect(publishHighlights).toHaveBeenCalledTimes(4)
+    expect(publishHighlights).toHaveBeenNthCalledWith(3, owner, null)
+    expect(publishHighlights).toHaveBeenNthCalledWith(4, owner, expect.objectContaining({
+      keyword: '文', snapshotId: changed.navigation!.snapshotId, current: null,
+    }))
+    expect(commit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['edit', 'ime', 'submit', 'close', 'unmount'] as const)('%s 同步撤下当前页高亮', async (action) => {
+    const { publishHighlights, unmount } = renderPublisher()
+    query.mockImplementation(async (request) => success(request, navigationPage(0, 25)))
+    change('文'); submit(); await tick(0)
+    const [owner] = publishHighlights.mock.calls[0]
+    hold()
+    if (action === 'edit') change('新词')
+    if (action === 'ime') fireEvent.compositionStart(input())
+    if (action === 'submit') submit()
+    if (action === 'close') fireEvent.keyDown(input(), { key: 'Escape' })
+    if (action === 'unmount') unmount()
+    expect(publishHighlights).toHaveBeenCalledTimes(2)
+    expect(publishHighlights).toHaveBeenLastCalledWith(owner, null)
+  })
+
+  it.each([
+    ['空页', page],
+    ['缺少条目', { ...page, total: 25 }],
+    ['不可用页', { ...page, state: 'unavailable', total: null } as SearchPage],
+    ['不同正文', { ...navigationPage(0, 25), navigation: { ...page.navigation!, contentHash: 'c'.repeat(64) } }],
+  ] as const)('%s 不发布正文高亮', async (_, response) => {
+    const { publishHighlights } = renderPublisher()
+    query.mockImplementation(async (request) => success(request, response))
+    change('文'); submit(); await tick(0)
+    expect(publishHighlights).not.toHaveBeenCalled()
+  })
+})
 
 describe('书内搜索有界导航', () => {
   it('保留旧行处理函数时，换页、同书同词ABA、关面板和卸载均不能复活旧跳转', async () => {

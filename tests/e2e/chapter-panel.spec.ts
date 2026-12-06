@@ -138,6 +138,7 @@ test('真实目录面板按需分页并用键盘跳转，精确 Locator 在字�
     // A later progress flush must not replace the heading offset with its indented line's start.
     await page.waitForTimeout(1_700)
     expect(savedLocator(userData, book.id)).toEqual({ schemaVersion: 1, format: 'txt', offset })
+    await expect.poll(async () => Math.abs(await headingDelta(page, target) ?? Infinity)).toBeLessThan(3)
     await page.getByRole('button', { name: '书架', exact: true }).click()
     await app.close()
     ;({ app, page } = await launch(userData, source))

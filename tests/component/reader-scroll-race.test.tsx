@@ -23,7 +23,7 @@ beforeEach(() => {
   window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '原始正文' } }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }) } as unknown as CongReadApi
 })
-afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi.unstubAllGlobals() })
+afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function open() {
   render(<ReaderPage />)
   await screen.findByRole('heading', { name: book.title })
@@ -38,7 +38,20 @@ async function flushFrames() {
   const callbacks = [...frames.values()]; frames.clear()
   await act(async () => { for (const callback of callbacks) callback(0) })
 }
+async function settleFrames() {
+  for (let i = 0; frames.size && i < 20; ++i) await flushFrames()
+  expect(frames.size).toBe(0)
+}
 function scroll(reader: HTMLElement) { reader.scrollTop = 400; fireEvent.scroll(reader) }
+async function openExactPosition() {
+  vi.mocked(window.congRead.readBook).mockResolvedValueOnce({ ok: true, value: {
+    book: { ...book, progress: { ...book.progress, anchorOffset: 2, percentage: 50 } }, text: '　　原文',
+  } })
+  const reader = await open()
+  await settleFrames()
+  virtualizer.scrollToIndex.mockClear()
+  return reader
+}
 describe('阅读定位回调不能覆盖更晚滚动', () => {
   it('没有新滚动时仍恢复原定位', async () => {
     await open(); await flushFrames()
@@ -69,6 +82,45 @@ describe('阅读定位回调不能覆盖更晚滚动', () => {
     await flushFrames()
     expect(virtualizer.measure).toHaveBeenCalledOnce()
     expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+  })
+  it('字号重排和逐帧精调期间的原生scroll保留缩进锚点，稳定后辅助设备可直接滚动', async () => {
+    const reader = await openExactPosition()
+    const createRange = document.createRange.bind(document)
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = createRange()
+      range.getBoundingClientRect = () => new DOMRect(0, 510 + range.startOffset - reader.scrollTop, 10, 20)
+      return range
+    })
+    let finish!: () => void
+    const saving = new Promise<void>((resolve) => { finish = resolve })
+    useAppStore.setState({ setFontSize: async (fontSize) => { useAppStore.setState({ fontSize }); await saving } })
+    fireEvent.click(screen.getByRole('button', { name: '增大字号' }))
+    scroll(reader)
+    await act(async () => { finish(); await saving })
+    await flushFrames()
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+    reader.scrollTop = 700
+    fireEvent.scroll(reader)
+    await settleFrames()
+    expect(reader.scrollTop).toBe(512)
+    fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 2 })
+    reader.scrollTop = 800
+    fireEvent.scroll(reader); fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 4 })
+  })
+  it.each(['wheel', 'pointer', 'keyboard'])('字号精调期间 %s 输入同步交还滚动控制', async (input) => {
+    const reader = await openExactPosition()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '增大字号' })) })
+    await flushFrames()
+    if (input === 'wheel') fireEvent.wheel(reader, { deltaY: 250 })
+    if (input === 'pointer') fireEvent.pointerDown(reader)
+    if (input === 'keyboard') fireEvent.keyDown(reader, { key: 'PageDown' })
+    reader.scrollTop = 800
+    fireEvent.scroll(reader); fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 4 })
+    await flushFrames()
+    expect(reader.scrollTop).toBe(800)
   })
   it.each(['awaiting-settings', 'queued-frame'] as const)('字号 %s 后切到新书不测量或重定位新会话', async (phase) => {
     await open(); await flushFrames(); virtualizer.scrollToIndex.mockClear()
