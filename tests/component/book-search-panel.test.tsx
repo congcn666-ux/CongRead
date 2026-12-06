@@ -2,17 +2,17 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
-import type { SearchCancellableRequest, SearchCancellableResponse } from '../../src/shared/ipc/contracts'
-import type { SearchPage } from '../../src/shared/search/contracts'
+import type { SearchCancellableRequest, SearchCancellableResponse, SearchStatusResponse } from '../../src/shared/ipc/contracts'
+import type { SearchIndexState, SearchIndexStatus, SearchPage } from '../../src/shared/search/contracts'
 import { useBookSearch, type CaptureSearchNavigation } from '../../src/renderer/features/search/useBookSearch'
-import { BookSearchPanel } from '../../src/renderer/features/search/BookSearchPanel'
+import { BookSearchPanel, type PdfTextLayerDetection } from '../../src/renderer/features/search/BookSearchPanel'
 import type { PublishSearchHighlights } from '../../src/renderer/features/search/search-highlight-ranges'
 
 const bookId = '11111111-1111-4111-8111-111111111111'
 const secondId = '22222222-2222-4222-8222-222222222222'
 const contentHash = 'a'.repeat(64)
 const commit = vi.fn<NonNullable<ReturnType<CaptureSearchNavigation>>>(() => 'moved')
-const navigationProps = { contentHash, captureNavigation: () => commit }
+const navigationProps = { contentHash, format: 'txt' as const, captureNavigation: () => commit }
 const page: SearchPage = { schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null,
   indexGeneration: 'test', navigation: { startIndex: 0, previousCursor: null, lastCursor: null, snapshotId: 'b'.repeat(64), contentHash }, coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } }
 function success(request: SearchCancellableRequest, nextPage = page): SearchCancellableResponse {
@@ -22,18 +22,36 @@ function hits(text: string, total = 1): SearchPage { return { ...page, total, it
   id: `hit-${index}`, bookId, sourceId: 'body', field: 'body', locator: { schemaVersion: 1, format: 'txt', offset: index },
   matchOffset: index, matchLength: text.length, snippet: { text, highlight: { start: 0, end: text.length } },
 })) } }
+function unavailable(coverage: 'pendingBooks' | 'failedBooks' | 'unsupportedBooks'): SearchPage {
+  return { schemaVersion: 1, state: 'unavailable', total: null, items: [], nextCursor: null, indexGeneration: null,
+    coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0, [coverage]: 1 } }
+}
+function indexStatus(state: SearchIndexState, identity?: Partial<Pick<SearchIndexStatus, 'bookId' | 'contentHash'>>): SearchIndexStatus {
+  const indexed = state === 'ready' || state === 'stale'
+  return { schemaVersion: 1, bookId, contentHash, state, staleReason: state === 'stale' ? 'facts-changed' : null,
+    indexedContentHash: indexed ? contentHash : null, indexVersion: indexed ? 1 : null,
+    updatedAt: indexed ? '2026-12-06T08:00:00.000Z' : null,
+    taskId: state === 'queued' || state === 'indexing' ? '33333333-3333-4333-8333-333333333333' : null,
+    errorCode: state === 'failed' ? 'WORKER_FAILED' : null, ...identity }
+}
 let query: ReturnType<typeof vi.fn<CongReadApi['search']['queryCancellable']>>
 let cancel: ReturnType<typeof vi.fn<CongReadApi['search']['cancel']>>
+let status: ReturnType<typeof vi.fn<CongReadApi['search']['status']>>
 let unresolved: { resolve(value: SearchCancellableResponse): void; request: SearchCancellableRequest }[]
+let pendingStatus: ((value: SearchStatusResponse) => void)[]
 beforeEach(() => {
-  vi.useFakeTimers(); unresolved = []; commit.mockReset().mockReturnValue('moved')
+  vi.useFakeTimers(); unresolved = []; pendingStatus = []; commit.mockReset().mockReturnValue('moved')
   query = vi.fn<CongReadApi['search']['queryCancellable']>(async (request) => success(request))
   cancel = vi.fn<CongReadApi['search']['cancel']>(async (identity) => ({ ok: true, value: { ...identity, accepted: true } }))
-  window.congRead = { search: { queryCancellable: query, cancel } } as unknown as CongReadApi
+  status = vi.fn<CongReadApi['search']['status']>(async () => ({ ok: true, value: indexStatus('unindexed') }))
+  window.congRead = { search: { queryCancellable: query, cancel, status } } as unknown as CongReadApi
 })
 afterEach(async () => {
   cleanup()
-  await act(async () => { for (const item of unresolved) item.resolve(success(item.request)) })
+  await act(async () => {
+    for (const item of unresolved) item.resolve(success(item.request))
+    for (const resolveStatus of pendingStatus) resolveStatus({ ok: true, value: indexStatus('unindexed') })
+  })
   vi.useRealTimers()
 })
 function hold() { query.mockImplementation((request) => new Promise((resolve) => { unresolved.push({ resolve, request }) })) }
@@ -151,12 +169,13 @@ describe('书内搜索输入会话', () => {
   it.each(['reject', 'cancelled', 'unavailable'] as const)('%s显示固定状态并可重试', async (mode) => {
     if (mode === 'reject') query.mockRejectedValueOnce(new Error('private /file/path keyword'))
     if (mode === 'cancelled') query.mockResolvedValueOnce({ ok: false, error: { code: 'CANCELLED', message: 'private' } })
-    if (mode === 'unavailable') query.mockImplementationOnce(async (request) => success(request, { ...page, state: 'unavailable', total: null }))
+    if (mode === 'unavailable') query.mockImplementationOnce(async (request) => success(request, unavailable('failedBooks')))
     renderPanel(); change('query'); submit(); await tick(0)
     expect(screen.getByRole('status', { name: '搜索状态' })).not.toHaveTextContent(/private|null|未找到/)
     const retry = screen.getByRole('button', { name: '重新搜索' }); retry.focus(); fireEvent.click(retry); await tick(0)
     expect(input()).toHaveFocus()
     expect(query).toHaveBeenCalledTimes(2); expect(screen.getByRole('status', { name: '搜索状态' })).toHaveTextContent('未找到匹配内容')
+    expect(status).not.toHaveBeenCalled()
   })
 })
 
@@ -182,6 +201,151 @@ function button(name: string | RegExp) { return screen.getByRole('button', { nam
 function resultRow(ordinal: number) { return button(new RegExp('^第' + ordinal + '处匹配')) }
 function currentRow() { return document.querySelector('[aria-current="location"]') }
 async function press(name: string | RegExp) { fireEvent.click(button(name)); await tick(0) }
+
+describe('书内搜索索引状态', () => {
+  const statusText = () => screen.getByRole('status', { name: '搜索状态' })
+  function unavailableQuery(coverage: Parameters<typeof unavailable>[0] = 'pendingBooks') {
+    query.mockImplementation(async (request) => success(request, unavailable(coverage)))
+  }
+  function holdStatus() {
+    status.mockImplementation(() => new Promise((resolveStatus) => pendingStatus.push(resolveStatus)))
+  }
+  async function finishStatus(index: number, state: SearchIndexState, identity?: Partial<Pick<SearchIndexStatus, 'bookId' | 'contentHash'>>) {
+    await act(async () => pendingStatus[index]({ ok: true, value: indexStatus(state, identity) }))
+  }
+  async function searchFor(keyword: string) { change(keyword); submit(); await tick(0) }
+
+  it.each([
+    ['queued', '正文索引正在排队'],
+    ['indexing', '正在建立正文索引'],
+    ['unindexed', '正文索引尚未建立'],
+    ['stale', '正文索引已过期'],
+    ['failed', '正文索引失败'],
+    ['ready', '正文索引已就绪'],
+    ['unsupported', '当前书籍不支持正文搜索'],
+  ] as const)('pending 覆盖计数由同一正文的 %s 状态细分', async (state, message) => {
+    unavailableQuery(); status.mockResolvedValueOnce({ ok: true, value: indexStatus(state) })
+    renderPanel(); await searchFor('文')
+    expect(status).toHaveBeenCalledExactlyOnceWith({ schemaVersion: 1, bookId })
+    expect(statusText()).toHaveTextContent(message)
+    expect(screen.queryByRole('list')).toBeNull()
+    expect(screen.queryByRole('button', { name: '重新搜索' }) === null).toBe(state === 'unsupported')
+    await tick(10_000)
+    expect(status).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledOnce()
+  })
+
+  it.each(['throw', 'reject', 'error', 'wrong-book', 'wrong-hash', 'invalid-shape'] as const)('状态读取 %s 时使用固定可重试提示', async (mode) => {
+    if (mode === 'throw') status.mockImplementationOnce(() => { throw new Error('private /file/path') })
+    if (mode === 'reject') status.mockRejectedValueOnce(new Error('private /file/path'))
+    if (mode === 'error') status.mockResolvedValueOnce({ ok: false, error: { code: 'STORAGE_FAILED', message: 'private /file/path' } })
+    if (mode === 'wrong-book') status.mockResolvedValueOnce({ ok: true, value: indexStatus('queued', { bookId: secondId }) })
+    if (mode === 'wrong-hash') status.mockResolvedValueOnce({ ok: true, value: indexStatus('indexing', { contentHash: 'f'.repeat(64) }) })
+    if (mode === 'invalid-shape') status.mockResolvedValueOnce({ ok: true, value: { ...indexStatus('queued'), taskId: null } })
+    unavailableQuery(); renderPanel(); await searchFor('文')
+    expect(statusText()).toHaveTextContent('暂时无法确认正文索引状态')
+    expect(statusText()).not.toHaveTextContent(/private|排队|未找到/)
+    expect(screen.queryByRole('list')).toBeNull()
+    query.mockImplementationOnce(async (request) => success(request))
+    const retry = button('重新搜索')
+    retry.focus(); fireEvent.click(retry); await tick(0)
+    expect(input()).toHaveFocus(); expect(statusText()).toHaveTextContent('未找到匹配内容')
+    expect(status).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(2)
+  })
+
+  it('导航复查发现失败时清除旧结果及高亮，焦点回到输入框，不补查状态', async () => {
+    const publishHighlights = vi.fn<PublishSearchHighlights>()
+    query.mockImplementationOnce(async (request) => success(request, hits('文')))
+    render(<BookSearchPanel {...navigationProps} bookId={bookId} publishHighlights={publishHighlights} onClose={vi.fn()} />)
+    await searchFor('文')
+    expect(publishHighlights).toHaveBeenCalledWith(expect.any(Symbol), expect.objectContaining({ keyword: '文' }))
+    unavailableQuery('failedBooks')
+    button('下一项').focus(); await press('下一项')
+    expect(statusText()).toHaveTextContent('正文索引失败'); expect(screen.queryByRole('list')).toBeNull()
+    expect(publishHighlights).toHaveBeenLastCalledWith(expect.any(Symbol), null)
+    expect(input()).toHaveFocus(); expect(commit).not.toHaveBeenCalled(); expect(status).not.toHaveBeenCalled()
+  })
+
+  it('一次只发一个状态请求，只保留最新等待查询且丢弃同词旧响应', async () => {
+    unavailableQuery(); holdStatus(); renderPanel()
+    await searchFor('同词')
+    expect(statusText()).toHaveTextContent('正在确认正文索引状态')
+    submit(); await tick(0); expect(query).toHaveBeenCalledOnce()
+    await searchFor('中间'); await searchFor('同词')
+    expect(query).toHaveBeenCalledTimes(3); expect(status).toHaveBeenCalledOnce()
+    await finishStatus(0, 'failed')
+    expect(statusText()).toHaveTextContent('正在确认正文索引状态')
+    expect(status).toHaveBeenCalledTimes(2)
+    await finishStatus(1, 'indexing')
+    expect(statusText()).toHaveTextContent('正在建立正文索引')
+    expect(status).toHaveBeenCalledTimes(2)
+  })
+
+  it('旧状态仍在途中时，最新的就绪页直接展示，随后抵达的失败状态不能覆盖', async () => {
+    holdStatus()
+    query.mockImplementationOnce(async (request) => success(request, unavailable('pendingBooks')))
+    query.mockImplementationOnce(async (request) => success(request, hits('新')))
+    renderPanel(); await searchFor('旧'); await searchFor('新')
+    expect(statusText()).toHaveTextContent('共 1 处匹配')
+    expect(currentRow()).toBeNull(); expect(screen.getByRole('list')).toHaveTextContent('新')
+    await finishStatus(0, 'failed')
+    expect(screen.getByRole('list')).toHaveTextContent('新')
+    expect(status).toHaveBeenCalledOnce(); expect(query).toHaveBeenCalledTimes(2)
+  })
+
+  it('关面板、重开、切书及同书换版本后，旧状态和未发请求均失效', async () => {
+    unavailableQuery(); holdStatus()
+    const close = vi.fn(), first = render(<BookSearchPanel {...navigationProps} bookId={bookId} onClose={close} />)
+    await searchFor('关闭前')
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    expect(close).toHaveBeenCalledOnce()
+    first.unmount()
+    const nextHash = 'f'.repeat(64)
+    const view = render(<BookSearchPanel {...navigationProps} bookId={secondId} onClose={vi.fn()} />)
+    await searchFor('旧版本')
+    view.rerender(<BookSearchPanel {...navigationProps} bookId={secondId} contentHash={nextHash} onClose={vi.fn()} />)
+    expect(input()).toHaveFocus(); expect(input()).toHaveValue('')
+    await finishStatus(0, 'failed')
+    expect(status).toHaveBeenCalledExactlyOnceWith({ schemaVersion: 1, bookId })
+    expect(statusText()).toHaveTextContent('输入搜索词')
+    await searchFor('新版本')
+    expect(status).toHaveBeenLastCalledWith({ schemaVersion: 1, bookId: secondId })
+    await finishStatus(1, 'queued', { bookId: secondId, contentHash: nextHash })
+    expect(statusText()).toHaveTextContent('正在排队')
+  })
+
+  const scanned: PdfTextLayerDetection = { bookId, contentHash, format: 'pdf', textLayer: 'absent' }
+  it.each([
+    ['无检测结果', 'pdf', undefined],
+    ['有文字层', 'pdf', { ...scanned, textLayer: 'present' }],
+    ['其他书籍', 'pdf', { ...scanned, bookId: secondId }],
+    ['其他正文版本', 'pdf', { ...scanned, contentHash: 'f'.repeat(64) }],
+    ['非 PDF 格式', 'txt', scanned],
+  ] as const)('%s仅显示通用不支持状态', async (_, format, pdfTextLayer) => {
+    unavailableQuery('unsupportedBooks')
+    render(<BookSearchPanel {...navigationProps} bookId={bookId} format={format} pdfTextLayer={pdfTextLayer} onClose={vi.fn()} />)
+    await searchFor('文')
+    expect(statusText()).toHaveTextContent('当前书籍不支持正文搜索')
+    expect(statusText()).not.toHaveTextContent(/扫描件|文字层/)
+    expect(screen.queryByRole('list')).toBeNull()
+    expect(query).toHaveBeenCalledOnce(); expect(status).not.toHaveBeenCalled()
+  })
+
+  it('已确认无文字层的 PDF 打开即可见提示，Escape 可关闭，切书后恢复正常搜索', async () => {
+    const close = vi.fn()
+    const view = render(<BookSearchPanel {...navigationProps} bookId={bookId} format="pdf" pdfTextLayer={scanned} onClose={close} />)
+    expect(statusText()).toHaveTextContent('此 PDF 为扫描件，没有文字层，无法搜索正文')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /查找|重新搜索/ })).toBeNull()
+    expect(button('关闭搜索')).toHaveFocus()
+    fireEvent.keyDown(button('关闭搜索'), { key: 'Escape' })
+    expect(close).toHaveBeenCalledOnce(); expect(query).not.toHaveBeenCalled(); expect(status).not.toHaveBeenCalled()
+    view.rerender(<BookSearchPanel {...navigationProps} bookId={secondId} pdfTextLayer={scanned} onClose={close} />)
+    expect(input()).toHaveFocus()
+    await searchFor('文')
+    expect(statusText()).toHaveTextContent('未找到匹配内容')
+    expect(query).toHaveBeenCalledOnce(); expect(status).not.toHaveBeenCalled()
+  })
+})
 
 describe('向正文发布搜索高亮', () => {
   const renderPublisher = () => {

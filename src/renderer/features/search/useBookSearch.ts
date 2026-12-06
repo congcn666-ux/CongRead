@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { MAX_SEARCH_QUERY_LENGTH, type SearchHit, type SearchPage } from '../../../shared/search/contracts'
+import { MAX_SEARCH_QUERY_LENGTH, type SearchHit, type SearchIndexState, type SearchPage } from '../../../shared/search/contracts'
 import { lastSearchPageStart } from '../../../shared/search/navigation'
 import { isSearchText } from '../../../shared/search/validation'
+import { requestSearchIndexStatus } from '../../services/search-index-status'
 import { searchQueryDispatcher, type SearchDispatchHandle } from '../../services/search-query-dispatcher'
 import type { PublishSearchHighlights } from './search-highlight-ranges'
 
@@ -24,7 +25,8 @@ export function searchInputError(value: string): string | null {
 
 type ReadyPage = SearchPage & { total: number; navigation: NonNullable<SearchPage['navigation']> }
 type Results = { kind: 'page'; owner: symbol; page: ReadyPage; keyword: string; cursor: string | null; selected: number | null; message?: string; busy?: boolean }
-type State = { kind: 'idle' | 'waiting' | 'composing' | 'loading' | 'cancelled' | 'unavailable' }
+type State = { kind: 'idle' | 'waiting' | 'composing' | 'loading' | 'cancelled' }
+  | { kind: 'index'; status: SearchIndexState | 'checking' | 'unknown' }
   | { kind: 'invalid' | 'error' | 'reopen'; message: string } | Results
 
 function readyPage(page: SearchPage): page is ReadyPage {
@@ -109,8 +111,22 @@ export function useBookSearch(bookId: string, contentHash: string, captureNaviga
 
   const showPage = (page: SearchPage, keyword: string, cursor: string | null, message?: string) => {
     clearHighlights()
-    if (page.state === 'unavailable') setState({ kind: 'unavailable' })
-    else if (!readyPage(page)) setState({ kind: 'error', message: VERIFY_FAILED })
+    if (page.state === 'unavailable') {
+      const { failedBooks, unsupportedBooks, pendingBooks } = page.coverage
+      if (failedBooks) setState({ kind: 'index', status: 'failed' })
+      else if (unsupportedBooks) setState({ kind: 'index', status: 'unsupported' })
+      else if (pendingBooks) {
+        const token = generation.current
+        const isCurrent = () => active.current && token === generation.current
+        pending.current = 'search'
+        setState({ kind: 'index', status: 'checking' })
+        void requestSearchIndexStatus(bookId, isCurrent).then((status) => {
+          if (!isCurrent()) return
+          pending.current = null
+          setState({ kind: 'index', status: status?.bookId === bookId && status.contentHash === contentHash ? status.state : 'unknown' })
+        })
+      } else setState({ kind: 'index', status: 'unknown' })
+    } else if (!readyPage(page)) setState({ kind: 'error', message: VERIFY_FAILED })
     else if (page.navigation.contentHash !== contentHash) setState({ kind: 'reopen', message: REOPEN })
     else setState({ kind: 'page', owner: Symbol(), page, keyword, cursor, selected: null, message })
   }

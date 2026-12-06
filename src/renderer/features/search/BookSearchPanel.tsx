@@ -1,18 +1,43 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback } from 'react'
+import type { BookFormat } from '../../../shared/domain'
 import type { SearchHit } from '../../../shared/search/contracts'
 import type { PublishSearchHighlights } from './search-highlight-ranges'
 import { useBookSearch, type CaptureSearchNavigation } from './useBookSearch'
 
+export interface PdfTextLayerDetection {
+  readonly bookId: string
+  readonly contentHash: string
+  readonly format: 'pdf'
+  readonly textLayer: 'present' | 'absent'
+}
+
 interface Props {
   bookId: string
   contentHash: string
+  format: BookFormat
+  pdfTextLayer?: PdfTextLayerDetection
   captureNavigation: CaptureSearchNavigation
   publishHighlights?: PublishSearchHighlights
   onClose(): void
 }
 
 export function BookSearchPanel(props: Props) {
-  return <BookSearchSession key={props.bookId + ':' + props.contentHash} {...props} />
+  const { bookId, contentHash, format, pdfTextLayer } = props
+  const scannedPdf = format === 'pdf' && pdfTextLayer?.format === 'pdf' && pdfTextLayer.textLayer === 'absent' &&
+    pdfTextLayer.bookId === bookId && pdfTextLayer.contentHash === contentHash
+  return <BookSearchSession key={JSON.stringify([bookId, contentHash, format, scannedPdf])} {...props} scannedPdf={scannedPdf} />
+}
+
+const indexMessages = {
+  checking: '正在确认正文索引状态…',
+  queued: '正文索引正在排队，请稍后重新搜索。',
+  indexing: '正在建立正文索引，请稍后重新搜索。',
+  unindexed: '正文索引尚未建立，请稍后重新搜索。',
+  stale: '正文索引已过期，请稍后重新搜索。',
+  failed: '正文索引失败，请重新搜索。',
+  ready: '正文索引已就绪，请重新搜索。',
+  unsupported: '当前书籍不支持正文搜索。',
+  unknown: '暂时无法确认正文索引状态，请稍后重新搜索。',
 }
 
 // Keep the whole match and bounded context visible in the narrow panel.
@@ -25,9 +50,10 @@ function preview({ text, highlight: { start, end } }: SearchHit['snippet']) {
     after: text.slice(end, to) + (to < text.length ? '…' : '') }
 }
 
-function BookSearchSession({ bookId, contentHash, captureNavigation, publishHighlights, onClose }: Props) {
+function BookSearchSession({ bookId, contentHash, captureNavigation, publishHighlights, onClose, scannedPdf }: Props & { scannedPdf: boolean }) {
   const search = useBookSearch(bookId, contentHash, captureNavigation, publishHighlights)
   const input = useRef<HTMLInputElement>(null), next = useRef<HTMLButtonElement>(null), list = useRef<HTMLOListElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const removedFocus = useRef(false)
   const trackControl = useCallback<RefCallback<HTMLButtonElement>>((node) => {
     if (node) return () => { if (document.activeElement === node) removedFocus.current = true }
@@ -37,7 +63,7 @@ function BookSearchSession({ bookId, contentHash, captureNavigation, publishHigh
     const onRemove = trackControl(node)
     return () => { onRemove?.(); next.current = null }
   }, [trackControl])
-  useLayoutEffect(() => { input.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => { (scannedPdf ? closeButton.current : input.current)?.focus({ preventScroll: true }) }, [scannedPdf])
   const { state } = search
   const results = state.kind === 'page' ? state : null
   const page = results?.page, start = page?.navigation.startIndex ?? 0
@@ -56,14 +82,18 @@ function BookSearchSession({ bookId, contentHash, captureNavigation, publishHigh
   }, [page, selected])
 
   const close = () => { search.closeSession(); onClose() }
-  const retry = state.kind === 'error' || state.kind === 'cancelled' || state.kind === 'unavailable'
+  const retry = state.kind === 'error' || state.kind === 'cancelled' ||
+    (state.kind === 'index' && state.status !== 'checking' && state.status !== 'unsupported')
+  const error = state.kind === 'error' || state.kind === 'invalid' || state.kind === 'reopen' ||
+    (state.kind === 'index' && state.status === 'failed')
   let message = '输入搜索词，在本书正文中查找。'
-  if (state.kind === 'invalid' || state.kind === 'error' || state.kind === 'reopen') message = state.message
+  if (scannedPdf) message = '此 PDF 为扫描件，没有文字层，无法搜索正文。'
+  else if (state.kind === 'invalid' || state.kind === 'error' || state.kind === 'reopen') message = state.message
   else if (state.kind === 'loading') message = '正在搜索正文…'
   else if (state.kind === 'waiting') message = '等待输入完成…'
   else if (state.kind === 'composing') message = '正在输入，确认文字后搜索。'
   else if (state.kind === 'cancelled') message = '搜索已取消，可以重试。'
-  else if (state.kind === 'unavailable') message = '当前正文索引暂不可用，请稍后重试。'
+  else if (state.kind === 'index') message = indexMessages[state.status]
   else if (page && results) {
     const position = selected === null ? '尚未定位' : '当前第 ' + (selected + 1) + ' 处'
     message = page.total === 0 ? '未找到匹配内容。' : '共 ' + page.total + ' 处匹配，' + position +
@@ -79,9 +109,9 @@ function BookSearchSession({ bookId, contentHash, captureNavigation, publishHigh
       }
     }}>
     <div className="book-search-heading"><h2>书内搜索</h2>
-      <button className="toolbar-button" type="button" aria-label="关闭搜索" onClick={close}>×</button>
+      <button ref={closeButton} className="toolbar-button" type="button" aria-label="关闭搜索" onClick={close}>×</button>
     </div>
-    <form className="book-search-form" onSubmit={(event) => { event.preventDefault(); void search.submit() }}>
+    {!scannedPdf && <form className="book-search-form" onSubmit={(event) => { event.preventDefault(); void search.submit() }}>
       <label htmlFor="book-search-input">搜索正文</label>
       <div className="book-search-input-row">
         <input ref={input} id="book-search-input" type="text" value={search.value} autoComplete="off" spellCheck={false}
@@ -96,8 +126,8 @@ function BookSearchSession({ bookId, contentHash, captureNavigation, publishHigh
           }} />
         <button type="submit" className="secondary-button">查找</button>
       </div>
-    </form>
-    <p className={'book-search-status' + (state.kind === 'error' || state.kind === 'invalid' || state.kind === 'reopen' ? ' book-search-error' : '')}
+    </form>}
+    <p className={'book-search-status' + (error ? ' book-search-error' : '')}
       role="status" aria-label="搜索状态" aria-atomic="true" id="book-search-status">{message}</p>
     {retry && <button className="secondary-button book-search-retry" type="button" onClick={() => {
       input.current?.focus({ preventScroll: true }); void search.submit()
