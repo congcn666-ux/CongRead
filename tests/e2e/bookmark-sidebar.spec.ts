@@ -2,6 +2,9 @@ import { _electron as electron, expect, test, type Page } from '@playwright/test
 import { DatabaseSync } from 'node:sqlite'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
+import { DatabaseConnection } from '../../src/main/db/connection'
+import { SqliteBookRepository } from '../../src/main/db/repositories'
+import type { AnnotationCreateRequest } from '../../src/shared/ipc'
 
 const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
@@ -10,6 +13,10 @@ const title = '侧栏书签样书', keyword = '🚀潮汐号'
 const text = '前言🧭\n\n第一章 起航\n' + '绕过山岬和海岛。\n'.repeat(64) +
   `第二章 风浪\n\n信号${keyword}，出现在夜空。\n` + '罗盘仍指向南方。\n'.repeat(64)
 const offset = text.indexOf(keyword)
+
+const launchReader = (data: string, source: string) => electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+  ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: data, CONGREAD_E2E_IMPORT_PATH: source,
+} })
 
 async function saved(page: Page, bookId: string) {
   const response = await page.evaluate(() => window.congRead.listBooks())
@@ -21,15 +28,12 @@ test('在真实阅读器中打开书签、跳转并删除失效条目，关闭�
   const data = info.outputPath('data'), source = info.outputPath(`${title}.txt`)
   await files.mkdir(info.outputDir, { recursive: true })
   await files.writeFile(source, text)
-  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root], env: {
-    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: data, CONGREAD_E2E_IMPORT_PATH: source,
-  } })
   const open = (page: Page) => page.getByRole('button', { name: `打开《${title}》` })
   const trigger = (page: Page) => page.getByRole('button', { name: '书签', exact: true })
   const panel = (page: Page) => page.getByRole('region', { name: '书签列表' })
   const add = (page: Page) => page.getByRole('button', { name: '添加书签', exact: true })
 
-  const app = await launch()
+  const app = await launchReader(data, source)
   let bookId: string
   try {
     const page = await app.firstWindow()
@@ -88,7 +92,7 @@ test('在真实阅读器中打开书签、跳转并删除失效条目，关闭�
     expect(db.prepare(`UPDATE annotations SET orphaned = 1
       WHERE book_id = ? AND json_extract(start_locator_json, '$.offset') = ?`).run(bookId!, offset).changes).toBe(1)
   } finally { db.close() }
-  const reopened = await launch()
+  const reopened = await launchReader(data, source)
   try {
     const page = await reopened.firstWindow()
     await reopened.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
@@ -112,4 +116,68 @@ test('在真实阅读器中打开书签、跳转并删除失效条目，关闭�
     expect(await saved(page, bookId!)).toBe(offset)
     expect(await files.readFile(source, 'utf8')).toBe(text)
   } finally { await reopened.close() }
+})
+
+test('书籍软删除期间书签保留，恢复后在真实阅读器中仍可跳转', async ({}, info) => {
+  test.setTimeout(60_000)
+  const data = info.outputPath('data'), source = info.outputPath(`${title}.txt`)
+  await files.mkdir(info.outputDir, { recursive: true })
+  await files.writeFile(source, text)
+  const chooseBook = (page: Page) => page.getByRole('button', { name: `打开《${title}》` })
+  const list = (page: Page, bookId: string) => page.evaluate((bookId) =>
+    window.congRead.annotations.list({ bookId, cursor: null, pageSize: 20 }), bookId)
+
+  const app = await launchReader(data, source)
+  let bookId: string
+  let annotationId: string
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await chooseBook(page).waitFor()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok || books.value.length !== 1) throw new Error('Expected the imported fixture book')
+    const book = books.value[0]
+    bookId = book.id
+    const request: AnnotationCreateRequest = {
+      bookId, contentHash: book.contentHash, kind: 'bookmark',
+      start: { schemaVersion: 1, format: 'txt', offset, quote: { exact: keyword } }, end: null, quote: null, note: null,
+    }
+    const savedBookmark = await page.evaluate((request) => window.congRead.annotations.create(request), request)
+    if (!savedBookmark.ok) throw new Error('Expected the fixture bookmark to be created')
+    annotationId = savedBookmark.value.id
+  } finally { await app.close() }
+
+  const changeShelf = async (trashed: boolean) => {
+    const connection = new DatabaseConnection(path.join(data, 'congread.sqlite')).open()
+    try {
+      const books = new SqliteBookRepository(connection)
+      const book = trashed ? await books.softDelete(bookId) : await books.restoreDeleted(bookId)
+      expect(book.deletedAt === null).toBe(!trashed)
+      expect(connection.database.prepare('SELECT id FROM annotations WHERE book_id = ?').all(bookId)).toEqual([{ id: annotationId }])
+    } finally { connection.close() }
+  }
+  await changeShelf(true)
+  const inTrash = await launchReader(data, source)
+  try {
+    const page = await inTrash.firstWindow()
+    await expect(page.getByRole('heading', { name: '书架还是空的' })).toBeVisible()
+    expect(await list(page, bookId)).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+  } finally { await inTrash.close() }
+
+  await changeShelf(false)
+  const restored = await launchReader(data, source)
+  try {
+    const page = await restored.firstWindow()
+    expect(await restored.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
+      .toEqual({ packaged, asar: packaged })
+    await chooseBook(page).click()
+    expect(await saved(page, bookId)).toBe(0)
+    expect(await list(page, bookId)).toMatchObject({ ok: true, value: { items: [{ id: annotationId, start: { offset } }] } })
+    await page.getByRole('button', { name: '书签', exact: true }).press('Enter')
+    await page.getByRole('region', { name: '书签列表' }).getByRole('button', { name: /^跳转到书签：🚀潮汐号/ }).press('Enter')
+    await expect.poll(() => saved(page, bookId)).toBe(offset)
+    await expect(page.getByTestId('reader-scroll').getByText(`信号${keyword}，出现在夜空。`, { exact: true })).toBeInViewport()
+    expect(await files.readFile(source, 'utf8')).toBe(text)
+    expect(await files.readFile(path.join(data, 'books', bookId, 'content.txt'), 'utf8')).toBe(text)
+  } finally { await restored.close() }
 })
