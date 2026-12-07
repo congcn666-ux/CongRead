@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import { lstat, open, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Book } from '../../../shared/models'
 import type { LibraryRepositoryContract } from '../repository-contracts'
 import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, TaskCoordinatorCapacityError, type TaskExecutionContext } from '../tasks/coordinator'
@@ -195,7 +196,12 @@ export class PostImportQueue {
   }
 
   private acknowledge(book: Book, type: PostImportType): Promise<void> {
-    const operation = this.acknowledgements.then(() => this.writeAcknowledgement(book, type))
+    const operation = this.acknowledgements.then(() => this.writeAcknowledgement(book, type)).catch(async (error: NodeJS.ErrnoException) => {
+      // Windows can reject replacing a manifest while a concurrent reader still has it open.
+      if (process.platform !== 'win32' || error?.code !== 'EPERM' || error.syscall !== 'rename') throw error
+      await delay(25)
+      await this.writeAcknowledgement(book, type)
+    })
     this.acknowledgements = operation.catch(() => undefined)
     return operation
   }

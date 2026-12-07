@@ -156,6 +156,31 @@ describe.each(['json', 'sqlite'] as const)('%s 后处理分发与独立确认', 
   })
 })
 
+it.runIf(process.platform === 'win32')('清单短暂被读取时，在同一任务内重新确认已提交的目录分析', async () => {
+  const { service, coordinator, queue } = setup('sqlite')
+  const book = await service.import(source)
+  const processor = vi.fn(async () => undefined)
+  queue.register('analyze', processor)
+  let sharingError: string | undefined
+  vi.mocked(files.rename).mockImplementationOnce(async (from, to) => {
+    const reader = await actualFiles.open(to, 'r')
+    try {
+      await actualFiles.rename(from, to)
+    } catch (error) {
+      sharingError = (error as NodeJS.ErrnoException).code
+      throw error
+    } finally { await reader.close() }
+  })
+  try {
+    const [id] = await queue.dispatch(book)
+    await vi.waitFor(() => expect(coordinator.get(id)?.phase).toBe('finished'))
+    expect(sharingError).toBe('EPERM')
+    expect(coordinator.get(id)?.state).toBe('succeeded')
+    expect(processor).toHaveBeenCalledOnce()
+    expect((await readPostImportWork(userData, book))?.pending).toEqual(['index'])
+  } finally { queue.dispose(); await coordinator.beginShutdown() }
+})
+
 it.each([false, true])('分发器故障（同步=%s）不能撤销已导入的书籍', async (synchronous) => {
   const { library } = setup('json'), queue = { dispatch: vi.fn(() => {
     if (synchronous) throw new Error('synchronous scheduling failure')
