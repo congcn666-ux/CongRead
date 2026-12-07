@@ -103,6 +103,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
   try {
     const page = await app.firstWindow()
     await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1080, 800))
@@ -119,6 +120,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     const tasks = page.getByRole('region', { name: '后台任务' })
     await expect(tasks).toBeVisible()
     await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect.poll(() => tasks.evaluate((panel) => {
       const root = document.documentElement
       delete root.dataset.theme
@@ -132,7 +134,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     const shelfPalettes = await page.evaluate(() => {
       const root = document.documentElement, card = document.querySelector('.book-card')!
       const tasks = document.querySelector('.task-status-panel')!
-      const styles = ['light', 'sepia', 'dark'].map((theme) => {
+      return ['light', 'sepia', 'dark'].map((theme) => {
         root.dataset.theme = theme
         return {
           shell: getComputedStyle(root).backgroundColor,
@@ -140,14 +142,13 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
           tasks: getComputedStyle(tasks).backgroundColor,
         }
       })
-      root.dataset.theme = 'light'
-      return styles
     })
     for (const role of ['shell', 'shelf', 'tasks'] as const) {
       expect(new Set(shelfPalettes.map((palette) => palette[role])).size).toBe(3)
     }
     expect(shelfPalettes[0]!.tasks).toBe('rgb(255, 253, 248)')
     await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     const cache = path.join(data, 'search-cache', `${book.id}.sqlite`), cacheBefore = await files.readFile(cache)
     await open.click()
     const trigger = page.getByRole('button', { name: '搜索', exact: true })
@@ -274,7 +275,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       return Math.abs(range.getBoundingClientRect().top - reader.getBoundingClientRect().top)
     }, previousBlock)).toBeLessThan(2)
     await page.emulateMedia({ colorScheme: 'dark', forcedColors: 'none' })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     const darkColors = await highlightColors(page)
     expect(darkColors.ordinary).not.toBe('rgb(242, 221, 180)')
     expect(darkColors.selected).not.toBe('rgb(129, 70, 43)')
@@ -292,8 +293,8 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       ordinary: rgb(accessibleColors.ordinary), selected: rgb(accessibleColors.selected),
     }))[0]!.selected).toBeGreaterThan(5)
     await page.screenshot({ path: info.outputPath('search-highlight-system-colors.png') })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
     await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
     await next.press('Escape')
     await expect(trigger).toBeFocused()

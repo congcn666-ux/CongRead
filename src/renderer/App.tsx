@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { LibraryPage } from './pages/LibraryPage'
 import { ReaderPage } from './pages/ReaderPage'
 import { runCloseFlush } from './services/close-coordinator'
@@ -7,7 +7,26 @@ import { TaskStatusPanel } from './features/tasks/TaskStatusPanel'
 
 export function App() {
   const page = useAppStore((state) => state.page)
+  const themeMode = useAppStore((state) => state.themeMode)
   const initialize = useAppStore((state) => state.initialize)
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const clearTheme = () => { delete root.dataset.theme }
+    if (themeMode !== 'system') {
+      root.dataset.theme = themeMode
+      return clearTheme
+    }
+
+    const preference = window.matchMedia('(prefers-color-scheme: dark)')
+    const applySystemTheme = () => { root.dataset.theme = preference.matches ? 'dark' : 'light' }
+    applySystemTheme()
+    preference.addEventListener('change', applySystemTheme)
+    return () => {
+      preference.removeEventListener('change', applySystemTheme)
+      clearTheme()
+    }
+  }, [themeMode])
 
   useEffect(() => {
     void initialize()

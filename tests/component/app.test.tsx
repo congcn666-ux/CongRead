@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { StrictMode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
@@ -76,7 +77,11 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
 }
 
 describe('应用关键组件流程', () => {
+  let systemTheme: EventTarget & { matches: boolean }
+
   beforeEach(() => {
+    systemTheme = Object.assign(new EventTarget(), { matches: false })
+    vi.stubGlobal('matchMedia', vi.fn(() => systemTheme))
     useAppStore.setState({
       page: 'library',
       books: [],
@@ -87,6 +92,40 @@ describe('应用关键组件流程', () => {
       error: null,
     })
     vi.stubGlobal('confirm', vi.fn(() => true))
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('StrictMode 下跟随系统主题变化，显式主题和卸载移除系统监听', async () => {
+    window.congRead = mockApi()
+    systemTheme.matches = true
+    const add = vi.spyOn(systemTheme, 'addEventListener')
+    const remove = vi.spyOn(systemTheme, 'removeEventListener')
+    const root = document.documentElement
+    const { unmount } = render(<StrictMode><App /></StrictMode>)
+    await screen.findByText('书架还是空的')
+    expect(window.matchMedia).toHaveBeenCalledWith('(prefers-color-scheme: dark)')
+    expect(root).toHaveAttribute('data-theme', 'dark')
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(remove).toHaveBeenCalledExactlyOnceWith('change', add.mock.calls[0]![1])
+
+    systemTheme.matches = false
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(root).toHaveAttribute('data-theme', 'light')
+
+    act(() => useAppStore.setState({ themeMode: 'sepia' }))
+    expect(remove).toHaveBeenNthCalledWith(2, 'change', add.mock.calls[1]![1])
+    systemTheme.matches = true
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(root).toHaveAttribute('data-theme', 'sepia')
+
+    act(() => useAppStore.setState({ themeMode: 'system' }))
+    expect(root).toHaveAttribute('data-theme', 'dark')
+    expect(add).toHaveBeenCalledTimes(3)
+    unmount()
+    expect(remove).toHaveBeenNthCalledWith(3, 'change', add.mock.calls[2]![1])
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(root).not.toHaveAttribute('data-theme')
   })
 
   it('展示空书架并导入书籍', async () => {
@@ -114,6 +153,7 @@ describe('应用关键组件流程', () => {
     await user.click(await screen.findByRole('button', { name: '打开《测试书》' }))
     expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
     expect(useAppStore.getState().themeMode).toBe('sepia')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sepia')
     await user.click(screen.getByRole('button', { name: '增大字号' }))
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ fontSize: 22 }))
     expect(screen.getByText('22')).toBeInTheDocument()
