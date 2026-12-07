@@ -78,6 +78,20 @@ async function savedOffset(page: Page) {
   return result.ok ? result.value[0]?.progress.anchorOffset : null
 }
 
+async function highlightColors(page: Page) {
+  return page.locator('.text-block').first().evaluate((paragraph) => {
+    const ordinary = getComputedStyle(paragraph, '::highlight(congread-search-match)')
+    const selected = getComputedStyle(paragraph, '::highlight(congread-search-current)')
+    return { ordinary: ordinary.backgroundColor, selected: selected.backgroundColor,
+      foreground: selected.color, decoration: ordinary.textDecorationLine }
+  })
+}
+
+function rgb(value: string): number[] {
+  expect(value).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
+  return value.match(/\d+/g)!.map(Number)
+}
+
 test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨块及清除', async ({}, info) => {
   test.setTimeout(60_000)
   const data = info.outputPath('data'), source = info.outputPath(`${title}.txt`)
@@ -102,6 +116,38 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       { timeout: 20_000 }).toEqual([])
     await expect.poll(() => page.evaluate((bookId) => window.congRead.search.status({ schemaVersion: 1, bookId }), book.id),
       { timeout: 20_000 }).toMatchObject({ ok: true, value: { state: 'ready' } })
+    const tasks = page.getByRole('region', { name: '后台任务' })
+    await expect(tasks).toBeVisible()
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect.poll(() => tasks.evaluate((panel) => {
+      const root = document.documentElement
+      delete root.dataset.theme
+      return {
+        systemDark: matchMedia('(prefers-color-scheme: dark)').matches,
+        scheme: getComputedStyle(panel).colorScheme,
+        shell: getComputedStyle(root).backgroundColor,
+        tasks: getComputedStyle(panel).backgroundColor,
+      }
+    })).toEqual({ systemDark: true, scheme: 'dark', shell: 'rgb(29, 27, 24)', tasks: 'rgb(39, 36, 31)' })
+    const shelfPalettes = await page.evaluate(() => {
+      const root = document.documentElement, card = document.querySelector('.book-card')!
+      const tasks = document.querySelector('.task-status-panel')!
+      const styles = ['light', 'sepia', 'dark'].map((theme) => {
+        root.dataset.theme = theme
+        return {
+          shell: getComputedStyle(root).backgroundColor,
+          shelf: getComputedStyle(card).backgroundColor,
+          tasks: getComputedStyle(tasks).backgroundColor,
+        }
+      })
+      root.dataset.theme = 'light'
+      return styles
+    })
+    for (const role of ['shell', 'shelf', 'tasks'] as const) {
+      expect(new Set(shelfPalettes.map((palette) => palette[role])).size).toBe(3)
+    }
+    expect(shelfPalettes[0]!.tasks).toBe('rgb(255, 253, 248)')
+    await page.emulateMedia({ colorScheme: 'light' })
     const cache = path.join(data, 'search-cache', `${book.id}.sqlite`), cacheBefore = await files.readFile(cache)
     await open.click()
     const trigger = page.getByRole('button', { name: '搜索', exact: true })
@@ -139,6 +185,38 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     expect(overlap).toMatchObject({ selected: [{ text: 'aA', connected: true }], priority: 1, textNodesIntact: true })
     expect(highlighted[1]!.ordinary).toBeGreaterThan(5)
     expect(highlighted[1]!.selected).toBe(0)
+    const readerPalettes = await page.evaluate(() => {
+      const root = document.documentElement, paper = document.querySelector('.reader-page')!
+      const toolbar = document.querySelector('.reader-toolbar')!, paragraph = document.querySelector('.text-block')!
+      const field = document.querySelector('.book-search-input-row input')!
+      const styles = ['light', 'sepia', 'dark'].map((theme) => {
+        root.dataset.theme = theme
+        return {
+          paper: getComputedStyle(paper).backgroundColor,
+          toolbar: getComputedStyle(toolbar).backgroundColor,
+          text: getComputedStyle(paragraph).color,
+          field: getComputedStyle(field).backgroundColor,
+          selection: getComputedStyle(paragraph, '::selection').backgroundColor,
+        }
+      })
+      root.dataset.theme = 'sepia'
+      return styles
+    })
+    for (const role of ['paper', 'toolbar', 'text', 'field', 'selection'] as const) {
+      expect(new Set(readerPalettes.map((palette) => palette[role])).size).toBe(3)
+    }
+    const sepiaColors = await highlightColors(page)
+    expect(sepiaColors.ordinary).not.toBe('rgb(242, 221, 180)')
+    expect(sepiaColors.selected).not.toBe('rgb(129, 70, 43)')
+    expect(sepiaColors.ordinary).not.toBe(sepiaColors.selected)
+    await expect.poll(async () => {
+      const [active, match] = await pixels(page, [first, later], {
+        ordinary: rgb(sepiaColors.ordinary), selected: rgb(sepiaColors.selected),
+      })
+      return [active!.selected > 5, match!.ordinary > 5]
+    }).toEqual([true, true])
+    await page.screenshot({ path: info.outputPath('search-highlight-sepia.png') })
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
     await page.screenshot({ path: info.outputPath('search-highlight-overlap-wide.png') })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
     await expect.poll(async () => (await pixels(page, [first]))[0]!.selected).toBeGreaterThan(5)
@@ -196,25 +274,25 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       return Math.abs(range.getBoundingClientRect().top - reader.getBoundingClientRect().top)
     }, previousBlock)).toBeLessThan(2)
     await page.emulateMedia({ colorScheme: 'dark', forcedColors: 'none' })
-    await expect.poll(async () => (await pixels(page, [nextBlock]))[0]!.selected).toBeGreaterThan(5)
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    const darkColors = await highlightColors(page)
+    expect(darkColors.ordinary).not.toBe('rgb(242, 221, 180)')
+    expect(darkColors.selected).not.toBe('rgb(129, 70, 43)')
+    expect(darkColors.ordinary).not.toBe(darkColors.selected)
+    await expect.poll(async () => (await pixels(page, [nextBlock], {
+      ordinary: rgb(darkColors.ordinary), selected: rgb(darkColors.selected),
+    }))[0]!.selected).toBeGreaterThan(5)
+    await page.screenshot({ path: info.outputPath('search-highlight-dark.png') })
     await page.emulateMedia({ forcedColors: 'active' })
-    const accessibleColors = await page.locator('.text-block').first().evaluate((paragraph) => {
-      const ordinary = getComputedStyle(paragraph, '::highlight(congread-search-match)')
-      const selected = getComputedStyle(paragraph, '::highlight(congread-search-current)')
-      return { ordinary: ordinary.backgroundColor, selected: selected.backgroundColor,
-        foreground: selected.color, decoration: ordinary.textDecorationLine }
-    })
+    const accessibleColors = await highlightColors(page)
     expect(accessibleColors.decoration).toContain('underline')
     expect(accessibleColors.selected).not.toBe(accessibleColors.ordinary)
     expect(accessibleColors.foreground).not.toBe(accessibleColors.selected)
-    const rgb = (value: string) => {
-      expect(value).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
-      return value.match(/\d+/g)!.map(Number)
-    }
     await expect.poll(async () => (await pixels(page, [nextBlock], {
       ordinary: rgb(accessibleColors.ordinary), selected: rgb(accessibleColors.selected),
     }))[0]!.selected).toBeGreaterThan(5)
     await page.screenshot({ path: info.outputPath('search-highlight-system-colors.png') })
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
     await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' })
 
     await next.press('Escape')

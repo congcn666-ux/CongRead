@@ -266,12 +266,12 @@ describe('TaskStatusPanel', () => {
 
   it('样式契约提供变量化浅深主题、窄屏、高对比、可见焦点与减少动画', () => {
     const css = readFileSync(path.resolve('src/renderer/styles/app.css'), 'utf8')
-    expect(css).toContain('--task-surface:')
-    expect(css).toMatch(/prefers-color-scheme:\s*dark/)
+    expect(css).toMatch(/\.task-status-panel\s*\{[^}]*background:\s*var\(--color-surface\)/)
+    expect(css).toMatch(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{\s*color-scheme:\s*dark/)
     expect(css).toMatch(/forced-colors:\s*active/)
     expect(css).toMatch(/max-width:\s*820px/)
     expect(css).toMatch(/task-cancel-button[^}]*min-height:\s*44px/s)
-    expect(css).toMatch(/button:focus-visible/)
+    expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*3px solid var\(--color-focus\)/)
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/)
     expect(css).toMatch(/prefers-reduced-motion:[\s\S]*task-progress-indeterminate span[^}]*animation:\s*none/)
   })
