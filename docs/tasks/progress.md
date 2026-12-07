@@ -10,7 +10,7 @@
 - [x] [03 格式适配器与统一导入流水线](./03-format-import-pipeline.md)（完成：`1e227f8`）
 - [x] [04 搜索索引底座](./04-search-index.md)（完成：`4e54ec4`）
 - [x] [F01 章节识别与目录](./f01-chapters.md)（完成：`516d3ad`）
-- [ ] [F02 当前书籍全文搜索](./f02-book-search.md)
+- [x] [F02 当前书籍全文搜索](./f02-book-search.md)（完成：`054df03`）
 - [ ] [F03 书签](./f03-bookmarks.md)
 - [ ] [F04 深色模式与阅读主题](./f04-themes.md)
 - [ ] [F05 更多排版设置](./f05-typography.md)
