@@ -9,7 +9,7 @@ const statusText = {
   failed: '添加失败，请重试',
 }
 
-export function BookmarkButton({ positionSource }: { positionSource: ChapterPositionSource }) {
+export function BookmarkButton({ positionSource, onAdded }: { positionSource: ChapterPositionSource; onAdded(): void }) {
   const [status, setStatus] = useState<keyof typeof statusText>('idle')
 
   const addBookmark = async () => {
@@ -29,6 +29,7 @@ export function BookmarkButton({ positionSource }: { positionSource: ChapterPosi
         note: null,
       })
       setStatus(result.ok ? 'added' : 'failed')
+      if (result.ok) onAdded()
     } catch {
       setStatus('failed')
     }

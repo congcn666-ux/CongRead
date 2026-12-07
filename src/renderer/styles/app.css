@@ -290,11 +290,12 @@ button:focus-visible {
 .reader-navigation { display: flex; align-items: center; gap: 8px; }
 .reader-navigation { flex-shrink: 0; white-space: nowrap; }
 .chapter-trigger, .search-trigger, .bookmark-trigger { padding: 8px 12px; }
-.chapter-trigger[aria-expanded="true"], .search-trigger[aria-expanded="true"] { color: #8c4f30; background: #eee5da; }
+.chapter-trigger[aria-expanded="true"], .search-trigger[aria-expanded="true"], .bookmark-trigger[aria-expanded="true"] { color: #8c4f30; background: #eee5da; }
 .search-trigger:focus-visible, .bookmark-trigger:focus-visible { outline: 2px solid #8c4f30; outline-offset: 2px; }
 .bookmark-control { display: flex; align-items: center; gap: 4px; }
 .bookmark-trigger[aria-disabled="true"] { cursor: wait; }
 .bookmark-status { min-width: 8em; color: #716c63; font-size: 12px; }
+.bookmark-status:empty { min-width: 0; }
 .book-search-panel { z-index: 5; display: flex; flex: 0 0 320px; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px 12px; color: #292620; border-right: 1px solid #d7c9ba; background: #fffdf8; }
 .book-search-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .book-search-heading h2 { margin: 0 4px; font-size: 14px; font-weight: 600; }
@@ -312,6 +313,12 @@ button:focus-visible {
 .book-search-navigation button { min-height: 36px; padding: 4px 12px; font-size: 13px; }
 .book-search-snippets { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; scrollbar-color: #c8b9a9 transparent; }
 .book-search-snippets li { border-top: 1px solid #e6ded2; }
+.bookmark-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.bookmark-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bookmark-item time { display: block; color: #716c63; font-size: 12px; }
+.bookmark-remove { padding: 8px; }
+.bookmark-item > .book-search-status { grid-column: 1 / -1; grid-row: 2; }
+.bookmark-panel > .book-search-retry { align-self: start; margin: 6px 4px; }
 .book-search-hit { display: block; width: 100%; min-height: 36px; padding: 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; cursor: pointer; }
 .book-search-hit:hover, .book-search-hit:focus-visible { background: #f3e9dc; }
 .book-search-hit[aria-current="location"] { background: #eee5da; box-shadow: inset 3px 0 #8c4f30; }
