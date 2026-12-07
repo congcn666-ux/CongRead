@@ -10,7 +10,8 @@ import { BookmarkConflict } from '../../src/main/services/bookmark-excerpt'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
 import { AppError } from '../../src/main/services/errors'
 import { createTxtLocator } from '../../src/shared/locator'
-import type { AnnotationCreateRequest } from '../../src/shared/ipc'
+import type { AnnotationCreateRequest, AnnotationKind } from '../../src/shared/ipc'
+import { MAX_PAGE_SIZE } from '../../src/shared/validation'
 import type { Book } from '../../src/shared/models'
 
 const now = '2026-12-07T03:00:00.000Z'
@@ -37,7 +38,14 @@ async function setup(text = body) {
   const analyze = () => context.chapters.replace({ bookId: book.id, contentHash: book.contentHash, generation: randomUUID(),
     expectedGeneration: null, outline: analyzeTxtChapters(text) })
   const count = () => database.connection.database.prepare('SELECT count(*) AS n FROM annotations').get()?.n
-  return { database, context, book, directory, filename, create, analyze, count }
+  const list = (pageSize: number, cursor: string | null = null, bookId = book.id) => context.annotations.list({ bookId, cursor, pageSize })
+  const insert = (id: string, offset: number, createdAt = now, bookId = book.id, kind: AnnotationKind = 'bookmark') => {
+    const locator = JSON.stringify(createTxtLocator(offset, text.length))
+    database.connection.database.prepare(`INSERT INTO annotations
+      (id, book_id, kind, locator_schema_version, locator_format, start_locator_json, end_locator_json, created_at, updated_at)
+      VALUES (?, ?, ?, 1, 'txt', ?, ?, ?, ?)`).run(id, bookId, kind, locator, kind === 'bookmark' ? null : locator, createdAt, createdAt)
+  }
+  return { database, context, book, directory, filename, create, analyze, count, list, insert }
 }
 
 describe('TXT 书签创建', () => {
@@ -199,5 +207,140 @@ describe('TXT 书签创建', () => {
     await expect(g.create(0)).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
     expect(db.prepare('SELECT * FROM annotations').all()).toEqual([])
     expect(g.count()).toBe(0)
+  })
+})
+
+describe('TXT 书签分页', () => {
+  const before = '2026-12-07T02:00:00.000Z'
+  const after = '2026-12-07T04:00:00.000Z'
+  it('空页、整页、末页与页大小上下界，只返回当前书的书签', async () => {
+    const f = await setup('a'.repeat(MAX_PAGE_SIZE + 2))
+    const other = { ...f.book, id: randomUUID(), contentHash: hash('另一本'), contentLength: 3 }
+    await f.context.library.add(other)
+    f.insert('highlight', 0, after, f.book.id, 'highlight')
+    f.insert('foreign', 0, after, other.id)
+    await expect(f.list(1)).resolves.toEqual({ items: [], nextCursor: null })
+    for (const size of [0, 1.5, MAX_PAGE_SIZE + 1]) {
+      await expect(f.list(size)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
+    for (let offset = MAX_PAGE_SIZE - 1; offset >= 0; offset--) {
+      f.insert(`mark-${String(offset).padStart(3, '0')}`, offset)
+    }
+    const exact = await f.list(MAX_PAGE_SIZE)
+    expect(exact.items.map((item) => item.start)).toEqual(Array.from({ length: MAX_PAGE_SIZE }, (_, i) => createTxtLocator(i, f.book.contentLength)))
+    expect(exact.nextCursor).toBeNull()
+    f.insert('old', MAX_PAGE_SIZE, before)
+    const full = await f.list(MAX_PAGE_SIZE)
+    expect(full.items).toEqual(exact.items)
+    expect(typeof full.nextCursor).toBe('string')
+    expect(await f.list(1, full.nextCursor)).toMatchObject({ items: [{ id: 'old' }], nextCursor: null })
+    expect(await f.list(1, null, other.id)).toMatchObject({ items: [{ id: 'foreign' }], nextCursor: null })
+  })
+
+  it('按时间降序和同时间标识升序续页，新增前序项或删除锚点时不重复或跳过旧项', async () => {
+    const f = await setup()
+    f.insert('same-c', 0)
+    f.insert('same-a', 1)
+    f.insert('older', 2, before)
+    f.insert('newest', 3, after)
+    const first = await f.list(2)
+    expect(first.items.map((item) => item.id)).toEqual(['newest', 'same-a'])
+    const anchor = first.nextCursor!
+    expect(typeof anchor).toBe('string')
+
+    const db = f.database.connection.database
+    db.prepare('DELETE FROM annotations WHERE id = ?').run('same-a')
+    f.insert('before-anchor', 4)
+    f.insert('same-b', 5)
+    f.insert('ahead-of-anchor', 6, after)
+
+    const prepare = vi.spyOn(db, 'prepare')
+    const second = await f.list(3, anchor)
+    const selects = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes('FROM annotations a'))
+    prepare.mockRestore()
+    expect(second.items.map((item) => item.id)).toEqual(['same-b', 'same-c', 'older'])
+    expect(second.nextCursor).toBeNull()
+    expect((await f.list(3)).items.map((item) => item.id)).toEqual(['ahead-of-anchor', 'newest', 'before-anchor'])
+
+    // Both continuation ranges seek directly in the book/kind/order index.
+    expect(selects).toHaveLength(2)
+    const plans = selects.map((sql, index) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...(index === 0 ? [f.book.id, now, 'same-a', 4] : [f.book.id, now, 2]))
+      .map((row) => row.detail).join('\n'))
+    expect(plans[0]).toContain('annotations_book_kind_order_idx (book_id=? AND kind=? AND created_at=? AND id>?)')
+    expect(plans[1]).toContain('annotations_book_kind_order_idx (book_id=? AND kind=? AND created_at<?)')
+    expect(plans.join('\n')).not.toContain('TEMP B-TREE')
+  })
+
+  it('拒绝畸形、篡改、跨书、旧实例和旧正文版本游标', async () => {
+    const f = await setup()
+    const other = { ...f.book, id: randomUUID(), contentHash: hash('另一本'), contentLength: 3 }
+    await f.context.library.add(other)
+    f.insert('mark-1', 1)
+    f.insert('mark-2', 2, before)
+    const cursor = (await f.list(1)).nextCursor!
+    expect(typeof cursor).toBe('string')
+    for (const malformed of ['', ' ', 'x'.repeat(513), cursor.replace('bookmark.v1.', 'bookmark.v2.'), `${cursor}x`]) {
+      await expect(f.list(1, malformed)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
+    await expect(f.list(1, cursor, other.id)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    const reopened = new SqliteAnnotationsRepository(f.database.connection)
+    await expect(reopened.list({ bookId: f.book.id, cursor, pageSize: 1 })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    f.database.connection.database.prepare('UPDATE books SET content_hash = ? WHERE id = ?').run(hash('新版内容'), f.book.id)
+    await expect(f.list(1, cursor)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(f.list(1)).resolves.toMatchObject({ items: [{ id: 'mark-1' }] })
+  })
+
+  it('软删除期间隐藏，但恢复后保留记录、摘要和旧章节标题快照，彻底删除后不再有记录', async () => {
+    const f = await setup()
+    f.analyze()
+    const saved = await f.create(body.indexOf('正文'))
+    expect(saved.chapterId).not.toBeNull()
+    await expect(f.list(1)).resolves.toEqual({ items: [saved], nextCursor: null })
+    await f.context.books.softDelete(f.book.id)
+    await expect(f.list(1)).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+    expect(f.count()).toBe(1)
+    await f.context.books.restoreDeleted(f.book.id)
+    const db = f.database.connection.database
+    db.prepare('DELETE FROM chapter_analyses WHERE book_id = ?').run(f.book.id)
+    db.prepare('DELETE FROM chapters WHERE book_id = ?').run(f.book.id)
+    await expect(f.list(1)).resolves.toEqual({ items: [{ ...saved, chapterId: null }], nextCursor: null })
+    await f.context.books.permanentlyDelete(f.book.id)
+    await expect(f.list(1)).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+    expect(f.count()).toBe(0)
+
+    const other = { ...f.book, id: randomUUID() }
+    await f.context.library.add(other)
+    db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(other.id)
+    db.prepare("UPDATE books SET format = 'epub' WHERE id = ?").run(other.id)
+    await expect(f.list(1, null, other.id)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
+  })
+
+  it('标记不可定位的条目仍保留原 Locator、摘要与时间，读取不修改孤立标识', async () => {
+    const f = await setup()
+    const db = f.database.connection.database
+    const flagged = await f.create(0)
+    const outOfBounds = await f.create(body.length)
+    db.prepare('UPDATE annotations SET orphaned = 1 WHERE id = ?').run(flagged.id)
+    db.prepare('UPDATE books SET content_length = ? WHERE id = ?').run(body.length - 1, f.book.id)
+    const page = await f.list(2)
+    expect(page.items).toEqual(expect.arrayContaining([{ ...flagged, orphaned: true }, { ...outOfBounds, orphaned: true }]))
+    expect(page.nextCursor).toBeNull()
+    expect(db.prepare('SELECT orphaned FROM annotations WHERE id = ?').get(outOfBounds.id)).toEqual({ orphaned: 0 })
+    await expect(f.create(0, { contentHash: hash('过期书籍版本') })).rejects.toBeInstanceOf(BookmarkConflict)
+  })
+
+  it('探针行损坏时整页报告错误而不静默略过，并正确释放读事务', async () => {
+    const f = await setup()
+    f.insert('valid', 0)
+    f.insert('damaged', 1, before)
+    const db = f.database.connection.database
+    db.prepare('UPDATE annotations SET start_locator_json = ? WHERE id = ?')
+      .run('{"schemaVersion":1,"format":"txt","offset":1,"unexpected":true}', 'damaged')
+    await expect(f.list(1)).rejects.toMatchObject({ code: 'STORAGE_FAILED', reason: 'CORRUPT' })
+    expect(db.isTransaction).toBe(false)
+    expect(f.count()).toBe(2)
+    db.prepare('DELETE FROM annotations WHERE id = ?').run('damaged')
+    await expect(f.list(1)).resolves.toMatchObject({ items: [{ id: 'valid' }], nextCursor: null })
   })
 })

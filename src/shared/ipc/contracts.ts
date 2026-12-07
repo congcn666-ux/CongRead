@@ -71,6 +71,8 @@ export interface AnnotationRecord {
   end: Locator | null
   quote: string | null
   note: string | null
+  /** The saved location cannot be used to jump in the current body. */
+  orphaned?: boolean
   createdAt: string
   updatedAt: string
 }

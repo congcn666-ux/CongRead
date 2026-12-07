@@ -33,6 +33,20 @@ describe('数据库连接', () => {
       expect(() => other.transaction(() => undefined)).toThrowError(expect.objectContaining({ code: 'STORAGE_FAILED', reason: 'BUSY' }))
     } finally { other.close() }
   })
+  it('延迟读事务允许另一连接提交且使用同一读取快照', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER); INSERT INTO sample VALUES (1)')
+    const writer = new DatabaseConnection(connection.filename, 0).open()
+    try {
+      writer.database.exec('BEGIN IMMEDIATE; INSERT INTO sample VALUES (2)')
+      connection.transaction((db) => {
+        expect(db.prepare('SELECT id FROM sample ORDER BY id').all()).toEqual([{ id: 1 }])
+        writer.database.exec('COMMIT')
+        expect(db.prepare('SELECT id FROM sample ORDER BY id').all()).toEqual([{ id: 1 }])
+      }, 'deferred')
+      expect(connection.database.prepare('SELECT id FROM sample ORDER BY id').all()).toEqual([{ id: 1 }, { id: 2 }])
+    } finally { writer.close() }
+  })
   it('拒绝异步事务并回滚同步阶段写入', () => {
     const { connection } = fixture()
     connection.database.exec('CREATE TABLE sample(id INTEGER)')

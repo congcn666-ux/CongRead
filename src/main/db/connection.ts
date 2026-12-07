@@ -48,10 +48,11 @@ export class DatabaseConnection {
   run<T>(operation: (database: DatabaseSync) => T): T {
     try { return operation(this.database) } catch (error) { throw mapDatabaseError(error) }
   }
-  transaction<T>(operation: (database: DatabaseSync) => T extends PromiseLike<unknown> ? never : T): T {
+  transaction<T>(operation: (database: DatabaseSync) => T extends PromiseLike<unknown> ? never : T,
+    mode: 'deferred' | 'immediate' = 'immediate'): T {
     if (operation.constructor.name === 'AsyncFunction') throw new StorageError('FAILED')
     return this.run((database) => {
-      database.exec('BEGIN IMMEDIATE')
+      database.exec(mode === 'deferred' ? 'BEGIN' : 'BEGIN IMMEDIATE')
       try {
         const result = operation(database)
         if (result && typeof (result as { then?: unknown }).then === 'function') throw new StorageError('FAILED')

@@ -12,6 +12,7 @@ import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
 import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationCreateHandler } from './create-annotation'
+import { annotationsListHandler } from './list-annotations'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -114,6 +115,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   })
 
   register(V1_IPC_CHANNELS.annotations.create, annotationCreateHandler(userDataPath, repositories?.annotations, () => disposed))
+  register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
 
   } catch (error) {
     disposed = true

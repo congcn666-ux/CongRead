@@ -1,15 +1,31 @@
-import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
-import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord } from '../../shared/ipc'
-import { deserializeTxtLocatorWithinBounds, serializeTxtLocator, type TxtLocator } from '../../shared/locator'
-import { validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest, type PageResponse } from '../../shared/ipc'
+import { deserializeTxtLocator, LOCATOR_SCHEMA_VERSION, serializeTxtLocator, type TxtLocator } from '../../shared/locator'
+import { isAnnotationTimestamp, isTxtBookmarkRecord, MAX_TEXT_SNIPPET_LENGTH, validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { BookmarkConflict, readBookmarkExcerpt } from '../services/bookmark-excerpt'
 import { openBookCanonical } from '../services/chapters/canonical-capability'
 import { AppError } from '../services/errors'
-import { readChapterSnapshot, readStoredChapters, type ChapterBookSnapshot } from './chapters-repository'
+import { readBookContentFacts, readChapterSnapshot, readStoredChapters, type ChapterBookSnapshot } from './chapters-repository'
 import { DatabaseConnection, StorageError } from './connection'
 
-function requireTxt(book: ChapterBookSnapshot): void {
+type BookContentFacts = ReturnType<typeof readBookContentFacts>
+type BookmarkKey = Pick<AnnotationRecord, 'createdAt' | 'id'>
+type BookmarkRow = Record<string, SQLOutputValue>
+
+const BOOKMARK_SELECT = `SELECT a.id, a.book_id, a.kind, a.chapter_id, a.chapter_title,
+  a.locator_schema_version, a.locator_format,
+  CASE WHEN length(CAST(a.start_locator_json AS BLOB)) <= ${128 + 18 * MAX_TEXT_SNIPPET_LENGTH}
+    THEN a.start_locator_json END AS start_locator_json,
+  a.end_locator_json IS NULL AS has_no_end, a.note IS NULL AS has_no_note,
+  CASE WHEN length(CAST(a.quote AS BLOB)) > ${3 * MAX_TEXT_SNIPPET_LENGTH} THEN 1 ELSE a.quote END AS quote,
+  a.orphaned, a.created_at, a.updated_at, c.id AS owned_chapter_id
+  FROM annotations a LEFT JOIN chapters c ON c.id = a.chapter_id AND c.book_id = a.book_id
+  WHERE a.book_id = ? AND a.kind = 'bookmark'`
+const BOOKMARK_ORDER = 'ORDER BY a.created_at DESC, a.id ASC LIMIT ?'
+const BOOKMARK_CURSOR = /^bookmark\.v1\.([a-zA-Z0-9_-]{43})\.([^|]+)\|([\s\S]+)$/
+
+function requireTxt(book: BookContentFacts): void {
   if (book.deletedAt !== null) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
   if (book.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 书签。')
 }
@@ -26,37 +42,99 @@ function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: num
   return chapter
 }
 
-function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequest, start: TxtLocator,
-  contentLength: number): AnnotationRecord {
-  const row = db.prepare(`SELECT a.id, a.book_id, a.kind, a.chapter_id, a.chapter_title, a.start_locator_json,
-    a.end_locator_json, a.quote, a.note, a.orphaned, a.created_at, a.updated_at, c.id AS owned_chapter_id
-    FROM annotations a LEFT JOIN chapters c ON c.id = a.chapter_id AND c.book_id = a.book_id
-    WHERE a.book_id = ? AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
-      AND a.kind = 'bookmark' AND a.locator_format = 'txt'`).get(request.bookId, start.schemaVersion, start.offset)
-  if (!row || typeof row.id !== 'string' || row.book_id !== request.bookId || row.kind !== 'bookmark' ||
-    typeof row.start_locator_json !== 'string' || row.end_locator_json !== null || row.note !== null ||
+function validBookmarkId(id: unknown): id is string {
+  return typeof id === 'string' && id.length <= 256 && id.trim() !== '' && !id.includes('\0') && [...id].length <= 128
+}
+
+function decodeBookmarkRow(row: BookmarkRow, book: BookContentFacts): AnnotationRecord {
+  if (!validBookmarkId(row.id) || row.book_id !== book.bookId || row.kind !== 'bookmark' ||
+    row.locator_schema_version !== LOCATOR_SCHEMA_VERSION || row.locator_format !== 'txt' ||
+    typeof row.start_locator_json !== 'string' || row.has_no_end !== 1 || row.has_no_note !== 1 ||
     (row.quote !== null && typeof row.quote !== 'string') || typeof row.created_at !== 'string' ||
     typeof row.updated_at !== 'string' || (row.orphaned !== 0 && row.orphaned !== 1) ||
     (row.chapter_title !== null && typeof row.chapter_title !== 'string') ||
     (row.chapter_id !== null && (typeof row.chapter_id !== 'string' || row.chapter_id !== row.owned_chapter_id))) {
     throw new StorageError('CORRUPT')
   }
-  if (row.orphaned === 1) throw new BookmarkConflict()
-
   let storedStart: TxtLocator
-  try { storedStart = deserializeTxtLocatorWithinBounds(row.start_locator_json, contentLength) }
+  try { storedStart = deserializeTxtLocator(row.start_locator_json) }
   catch { throw new StorageError('CORRUPT') }
-  const record: AnnotationRecord = { id: row.id, kind: row.kind, bookId: row.book_id, start: storedStart, end: row.end_locator_json,
-    chapterId: row.chapter_id, chapterTitle: row.chapter_title, quote: row.quote, note: row.note,
-    createdAt: row.created_at, updatedAt: row.updated_at }
+  const record: AnnotationRecord = { id: row.id, kind: row.kind, bookId: row.book_id, start: storedStart, end: null,
+    chapterId: row.chapter_id, chapterTitle: row.chapter_title, quote: row.quote, note: null,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+    ...(row.orphaned === 1 || storedStart.offset > book.contentLength ? { orphaned: true } : {}) }
+  if (!isTxtBookmarkRecord(record)) throw new StorageError('CORRUPT')
+  return record
+}
+
+function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequest, start: TxtLocator,
+  book: BookContentFacts): AnnotationRecord {
+  const row = db.prepare(`${BOOKMARK_SELECT}
+    AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
+    AND a.locator_format = 'txt'`).get(request.bookId, start.schemaVersion, start.offset)
+  if (!row) throw new StorageError('CORRUPT')
+  const record = decodeBookmarkRow(row, book)
+  if (record.orphaned) throw new BookmarkConflict()
   if (!validateV1IpcResponse(V1_IPC_CHANNELS.annotations.create, { ok: true, value: record }, request)) {
     throw new StorageError('CORRUPT')
   }
   return record
 }
 
+function readBookmarkRows(db: DatabaseSync, bookId: string, anchor: BookmarkKey | null, limit: number): BookmarkRow[] {
+  if (!anchor) return db.prepare(`${BOOKMARK_SELECT} ${BOOKMARK_ORDER}`).all(bookId, limit)
+
+  // Each range can seek directly to its first key in the existing mixed-order index.
+  const rows = db.prepare(`${BOOKMARK_SELECT} AND a.created_at = ? AND a.id > ? ${BOOKMARK_ORDER}`)
+    .all(bookId, anchor.createdAt, anchor.id, limit)
+  if (rows.length < limit) {
+    rows.push(...db.prepare(`${BOOKMARK_SELECT} AND a.created_at < ? ${BOOKMARK_ORDER}`)
+      .all(bookId, anchor.createdAt, limit - rows.length))
+  }
+  return rows
+}
+
+function invalidList(): never {
+  throw new AppError('INVALID_REQUEST', '书签分页请求无效或游标已过期，请重新从首页加载。')
+}
+
 export class SqliteAnnotationsRepository {
+  private readonly cursorSecret = randomBytes(32)
+
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  private signCursor(book: BookContentFacts, { createdAt, id }: BookmarkKey): string {
+    return createHmac('sha256', this.cursorSecret)
+      .update(JSON.stringify(['bookmark.v1', book.bookId, book.contentHash, book.contentLength, createdAt, id]))
+      .digest('base64url')
+  }
+
+  private readCursor(cursor: string | null, book: BookContentFacts): BookmarkKey | null {
+    if (cursor === null) return null
+    const match = BOOKMARK_CURSOR.exec(cursor)
+    const [, signature, createdAt, id] = match ?? []
+    if (signature === undefined || !isAnnotationTimestamp(createdAt) || !validBookmarkId(id)) return invalidList()
+    const anchor = { createdAt, id }
+    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(this.signCursor(book, anchor)))) return invalidList()
+    return anchor
+  }
+
+  async list(request: AnnotationsListRequest): Promise<PageResponse<AnnotationRecord>> {
+    if (!validateV1IpcRequest(V1_IPC_CHANNELS.annotations.list, request)) return invalidList()
+    const { bookId, cursor, pageSize } = request
+    return this.connection.transaction((db) => {
+      const book = readBookContentFacts(db, bookId)
+      requireTxt(book)
+      const anchor = this.readCursor(cursor, book)
+      const records = readBookmarkRows(db, bookId, anchor, pageSize + 1).map((row) => decodeBookmarkRow(row, book))
+      const items = records.slice(0, pageSize)
+      const last = items.at(-1)
+      const nextCursor = last && records.length > pageSize
+        ? `bookmark.v1.${this.signCursor(book, last)}.${last.createdAt}|${last.id}`
+        : null
+      return { items, nextCursor }
+    }, 'deferred')
+  }
 
   async create(userData: string, request: AnnotationCreateRequest, assertActive: () => void): Promise<AnnotationRecord> {
     if (!validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, request) || request.kind !== 'bookmark' ||
@@ -93,7 +171,7 @@ export class SqliteAnnotationsRepository {
           ON CONFLICT (book_id, locator_schema_version, json_extract(start_locator_json, '$.offset'))
             WHERE kind = 'bookmark' AND locator_format = 'txt' DO NOTHING`).run(record.id, bookId,
           chapter?.id ?? null, chapter?.title ?? null, serializeTxtLocator(start), quote, record.createdAt, record.updatedAt)
-        return changes === 0 ? readConflictingBookmark(db, request, start, current.contentLength) : record
+        return changes === 0 ? readConflictingBookmark(db, request, start, current) : record
       })
     } catch (error) {
       if (error instanceof AppError) throw error

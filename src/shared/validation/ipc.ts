@@ -177,7 +177,7 @@ function isAnnotationKind(value: unknown): boolean {
   return value === 'bookmark' || value === 'highlight' || value === 'underline' || value === 'note'
 }
 
-function isAnnotationTimestamp(value: unknown): value is string {
+export function isAnnotationTimestamp(value: unknown): value is string {
   if (!isBoundedString(value, MAX_TIMESTAMP_LENGTH)) return false
   const time = Date.parse(value)
   return Number.isFinite(time) && new Date(time).toISOString() === value
@@ -186,7 +186,8 @@ function isAnnotationTimestamp(value: unknown): value is string {
 function isAnnotationRecord(value: unknown): value is AnnotationRecord {
   if (!isRecord(value) || !hasExactKeys(value, [
     'id', 'bookId', 'kind', 'start', 'end', 'quote', 'note', 'createdAt', 'updatedAt',
-  ], ['chapterId', 'chapterTitle'])) return false
+  ], ['chapterId', 'chapterTitle', 'orphaned'])) return false
+  if (Object.hasOwn(value, 'orphaned') && typeof value.orphaned !== 'boolean') return false
   if (Object.hasOwn(value, 'chapterId') !== Object.hasOwn(value, 'chapterTitle')) return false
   if (Object.hasOwn(value, 'chapterId')) {
     if (value.chapterId !== null && !isNonEmptyBoundedString(value.chapterId, MAX_IDENTIFIER_LENGTH)) return false
@@ -201,6 +202,11 @@ function isAnnotationRecord(value: unknown): value is AnnotationRecord {
     isNullableBoundedString(value.quote) && isNullableBoundedString(value.note) &&
     isBoundedString(value.createdAt) && isBoundedString(value.updatedAt)
   )
+}
+
+export function isTxtBookmarkRecord(value: unknown): value is AnnotationRecord {
+  return isAnnotationRecord(value) && value.kind === 'bookmark' && isTxtLocator(value.start) &&
+    value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
 }
 
 function isIpcError(value: unknown): value is IpcError {
@@ -359,7 +365,11 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['locator', 'updatedAt']) &&
         isLocator(candidate.locator) && isBoundedString(candidate.updatedAt))
     case V1_IPC_CHANNELS.annotations.list:
-      return isResult(value, (candidate) => isPageResponse(candidate, isAnnotationRecord))
+      return isResult(value, (candidate) => isPageResponse(candidate, isTxtBookmarkRecord) && (request === undefined ||
+        (isRecord(request) && typeof request.pageSize === 'number' && candidate.items.length <= request.pageSize &&
+          (candidate.nextCursor === null || (candidate.nextCursor.length > 0 && candidate.nextCursor !== request.cursor &&
+            candidate.items.length === request.pageSize)) &&
+          candidate.items.every((record) => record.bookId === request.bookId))))
     case V1_IPC_CHANNELS.annotations.create:
       return isResult(value, (record) => isAnnotationRecord(record) && (request === undefined ||
         (isRecord(request) && request.bookId === record.bookId && request.kind === record.kind &&

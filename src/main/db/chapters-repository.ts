@@ -18,9 +18,11 @@ export interface ChapterAnalysisState {
   readonly contentHash: string; readonly contentLength: number; readonly ruleVersion: number
   readonly generation: string; readonly chapterCount: number; readonly updatedAt: string
 }
-export interface ChapterBookSnapshot {
+interface BookContentFacts {
   readonly bookId: string; readonly format: BookFormat; readonly contentHash: string
   readonly contentLength: number; readonly deletedAt: string | null
+}
+export interface ChapterBookSnapshot extends BookContentFacts {
   readonly analysis: ChapterAnalysisState | null
   readonly state: 'unanalysed' | 'ready' | 'stale' | 'unsupported'
 }
@@ -86,22 +88,25 @@ function analysisState(row: unknown): ChapterAnalysisState | null {
   return Object.freeze({ contentHash: row.contentHash, contentLength: row.contentLength, ruleVersion: row.ruleVersion,
     generation: row.generation, chapterCount: row.chapterCount, updatedAt: row.updatedAt })
 }
-function snapshot(database: DatabaseSync, bookId: string): ChapterBookSnapshot {
+export function readBookContentFacts(database: DatabaseSync, bookId: string): BookContentFacts {
   const row = database.prepare('SELECT id, format, content_hash AS contentHash, content_length AS contentLength, deleted_at AS deletedAt FROM books WHERE id = ?').get(bookId)
   if (row === undefined) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
   if (!isBookFormat(row.format) || row.id !== bookId || !isChapterHash(row.contentHash) ||
     !chapterInteger(row.contentLength, MAX_BOOK_BYTES * 2) || !(row.deletedAt === null || timestamp(row.deletedAt))) corrupt()
+  return { bookId, format: row.format, contentHash: row.contentHash, contentLength: row.contentLength, deletedAt: row.deletedAt }
+}
+function snapshot(database: DatabaseSync, bookId: string): ChapterBookSnapshot {
+  const book = readBookContentFacts(database, bookId)
   const analysis = analysisState(database.prepare(STATE_SELECT).get(bookId))
-  if (row.format !== 'txt' && analysis !== null) corrupt()
+  if (book.format !== 'txt' && analysis !== null) corrupt()
   if (analysis) {
     const count = database.prepare('SELECT count(*) AS n FROM (SELECT 1 FROM chapters WHERE book_id = ? LIMIT ?)')
       .get(bookId, MAX_TXT_CHAPTERS + 1)?.n
     if (count !== analysis.chapterCount) corrupt()
   }
-  const state = row.format !== 'txt' || row.deletedAt !== null ? 'unsupported' : analysis === null ? 'unanalysed'
-    : analysis.contentHash !== row.contentHash || analysis.contentLength !== row.contentLength || analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION ? 'stale' : 'ready'
-  return Object.freeze({ bookId, format: row.format, contentHash: row.contentHash, contentLength: row.contentLength,
-    deletedAt: row.deletedAt, analysis, state })
+  const state = book.format !== 'txt' || book.deletedAt !== null ? 'unsupported' : analysis === null ? 'unanalysed'
+    : analysis.contentHash !== book.contentHash || analysis.contentLength !== book.contentLength || analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION ? 'stale' : 'ready'
+  return Object.freeze({ ...book, analysis, state })
 }
 /** Same content and start position retain identity across rule/title/parent/order changes. */
 export function createTxtChapterId(bookId: string, contentHash: string, offset: number): string {
