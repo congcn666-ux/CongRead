@@ -8,8 +8,8 @@ import {
   isTxtLocatorWithinBounds,
   type Locator,
 } from '../../shared/locator'
-import type { Book, ReaderSettings } from '../../shared/models'
-import { DEFAULT_FONT_SIZE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
+import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
 import type {
   LibraryRepositoryContract,
   RepositoryContext,
@@ -128,7 +128,7 @@ export interface CreateStoredBookInput extends StoredBook {}
 
 export interface ReaderSettingsRecord {
   schemaVersion: number
-  theme: 'system' | 'light' | 'eye-care' | 'dark'
+  theme: Exclude<ThemeMode, 'sepia'> | 'eye-care'
   fontFamily: string | null
   fontSize: number
   lineHeight: number
@@ -141,7 +141,7 @@ export interface ReaderSettingsRecord {
 
 export const DEFAULT_READER_SETTINGS_RECORD: Readonly<Omit<ReaderSettingsRecord, 'updatedAt'>> = Object.freeze({
   schemaVersion: 1,
-  theme: 'system',
+  theme: DEFAULT_THEME_MODE,
   fontFamily: null,
   fontSize: DEFAULT_FONT_SIZE,
   lineHeight: 1.8,
@@ -150,6 +150,14 @@ export const DEFAULT_READER_SETTINGS_RECORD: Readonly<Omit<ReaderSettingsRecord,
   textAlign: 'left',
   readingMode: 'scroll',
 })
+
+export function toStoredTheme(themeMode: ThemeMode): ReaderSettingsRecord['theme'] {
+  return themeMode === 'sepia' ? 'eye-care' : themeMode
+}
+
+function toReaderSettings({ fontSize, theme }: ReaderSettingsRecord): ReaderSettings {
+  return { fontSize, themeMode: theme === 'eye-care' ? 'sepia' : theme }
+}
 
 function parseBookRow(value: unknown): StoredBook {
   if (!isRecord(value) || !hasExactKeys(value, BOOK_ROW_KEYS)) return corrupt()
@@ -576,16 +584,21 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
     return this.getRecord()
   }
 
-  async get(): Promise<ReaderSettings> { return { fontSize: (await this.getRecord()).fontSize } }
-  async update(settings: ReaderSettings): Promise<ReaderSettings> {
+  async get(): Promise<ReaderSettings> { return toReaderSettings(await this.getRecord()) }
+  async update(settings: ReaderSettingsUpdate): Promise<ReaderSettings> {
     const timestamp = this.now()
     if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
     return this.connection.transaction((database) => {
       const row = database.prepare(SETTINGS_SELECT).get()
       const current = row === undefined ? { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp } : parseSettingsRow(row)
-      const updated = { ...current, fontSize: clampFontSize(settings.fontSize), updatedAt: timestamp }
+      const updated = {
+        ...current,
+        fontSize: settings.fontSize === undefined ? current.fontSize : clampFontSize(settings.fontSize),
+        theme: settings.themeMode === undefined ? current.theme : toStoredTheme(settings.themeMode),
+        updatedAt: timestamp,
+      }
       saveSettingsRecord(database, updated)
-      return { fontSize: updated.fontSize }
+      return toReaderSettings(updated)
     })
   }
 }

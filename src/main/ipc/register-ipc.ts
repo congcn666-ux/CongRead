@@ -1,9 +1,9 @@
 import path from 'node:path'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
-import type { ReaderSettings } from '../../shared/models'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
-import { asResult } from '../services/errors'
+import type { ReaderSettingsUpdate } from '../../shared/models'
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, isThemeMode } from '../../shared/models'
+import { AppError, asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
 import { SettingsRepository } from '../services/settings-repository'
@@ -30,16 +30,18 @@ function assertProgress(value: unknown): asserts value is UpdateProgressInput {
   }
 }
 
-function assertSettings(value: unknown): asserts value is ReaderSettings {
-  if (!value || typeof value !== 'object') throw new Error('Invalid settings')
-  const settings = value as Record<string, unknown>
+function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('INVALID_REQUEST', '阅读设置无效。')
+  }
+  const { fontSize, themeMode } = value as Record<string, unknown>
   if (
-    typeof settings.fontSize !== 'number' ||
-    !Number.isFinite(settings.fontSize) ||
-    settings.fontSize < MIN_FONT_SIZE ||
-    settings.fontSize > MAX_FONT_SIZE
+    (fontSize === undefined && themeMode === undefined) ||
+    (fontSize !== undefined &&
+      (typeof fontSize !== 'number' || !Number.isFinite(fontSize) || fontSize < MIN_FONT_SIZE || fontSize > MAX_FONT_SIZE)) ||
+    (themeMode !== undefined && !isThemeMode(themeMode))
   ) {
-    throw new Error('Invalid font size')
+    throw new AppError('INVALID_REQUEST', '阅读设置无效。')
   }
 }
 

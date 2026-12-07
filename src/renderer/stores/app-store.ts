@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import type { Book } from '../../shared/models'
-import { DEFAULT_FONT_SIZE, sortBooksByRecent } from '../../shared/models'
+import type { Book, ThemeMode } from '../../shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, sortBooksByRecent } from '../../shared/models'
 
 type Page = 'library' | 'reader'
 
@@ -9,6 +9,7 @@ interface AppState {
   books: Book[]
   selectedBookId: string | null
   fontSize: number
+  themeMode: ThemeMode
   loading: boolean
   error: string | null
   initialize(): Promise<void>
@@ -26,6 +27,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   books: [],
   selectedBookId: null,
   fontSize: DEFAULT_FONT_SIZE,
+  themeMode: DEFAULT_THEME_MODE,
   loading: true,
   error: null,
 
@@ -39,6 +41,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       loading: false,
       books: booksResult.ok ? sortBooksByRecent(booksResult.value) : [],
       fontSize: settingsResult.ok ? settingsResult.value.fontSize : DEFAULT_FONT_SIZE,
+      themeMode: settingsResult.ok ? settingsResult.value.themeMode : DEFAULT_THEME_MODE,
       error: !booksResult.ok
         ? booksResult.error.message
         : !settingsResult.ok

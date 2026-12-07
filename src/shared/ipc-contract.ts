@@ -1,4 +1,4 @@
-import type { Book, BookContent, ReaderSettings, Result } from './models'
+import type { Book, BookContent, ReaderSettings, ReaderSettingsUpdate, Result } from './models'
 import type { CongReadV1Api } from './ipc'
 
 export const IPC_CHANNELS = {
@@ -25,7 +25,7 @@ export interface CongReadApi extends CongReadV1Api {
   deleteBook(bookId: string): Promise<Result<true>>
   updateProgress(input: UpdateProgressInput): Promise<Result<Book>>
   getSettings(): Promise<Result<ReaderSettings>>
-  updateSettings(settings: ReaderSettings): Promise<Result<ReaderSettings>>
+  updateSettings(settings: ReaderSettingsUpdate): Promise<Result<ReaderSettings>>
   onBeforeClose(callback: () => void): () => void
   confirmClose(): void
 }

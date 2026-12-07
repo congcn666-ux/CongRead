@@ -1,4 +1,4 @@
-import type { Book, ReaderSettings } from '../../shared/models'
+import type { Book, ReaderSettings, ReaderSettingsUpdate } from '../../shared/models'
 import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
 import type { SqliteAnnotationsRepository } from '../db/annotations-repository'
@@ -31,7 +31,7 @@ export type BookImportRepositoryContract = Pick<
 
 export interface SettingsRepositoryContract {
   get(): Promise<ReaderSettings>
-  update(settings: ReaderSettings): Promise<ReaderSettings>
+  update(settings: ReaderSettingsUpdate): Promise<ReaderSettings>
 }
 
 export interface RepositoryContext {

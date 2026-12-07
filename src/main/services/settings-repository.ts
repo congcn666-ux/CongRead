@@ -1,7 +1,8 @@
 import path from 'node:path'
-import type { ReaderSettings, SettingsData } from '../../shared/models'
+import type { ReaderSettings, ReaderSettingsUpdate, SettingsData } from '../../shared/models'
 import {
   DEFAULT_FONT_SIZE,
+  DEFAULT_THEME_MODE,
   SETTINGS_SCHEMA_VERSION,
   clampFontSize,
   parseSettingsData,
@@ -24,19 +25,25 @@ export class SettingsRepository implements SettingsRepositoryContract {
     return result
   }
 
-  get(): Promise<ReaderSettings> {
-    return this.enqueue(async () => {
-      const raw = await readJsonFile(this.filePath)
-      if (raw === null) return { fontSize: DEFAULT_FONT_SIZE }
-      const parsed = parseSettingsData(raw)
-      if (!parsed) throw new AppError('STORAGE_FAILED', '阅读设置已损坏，暂时无法读取。')
-      return parsed.reader
-    })
+  private async read(): Promise<ReaderSettings> {
+    const raw = await readJsonFile(this.filePath)
+    if (raw === null) return { fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE }
+    const parsed = parseSettingsData(raw)
+    if (!parsed) throw new AppError('STORAGE_FAILED', '阅读设置已损坏，暂时无法读取。')
+    return parsed.reader
   }
 
-  update(settings: ReaderSettings): Promise<ReaderSettings> {
+  get(): Promise<ReaderSettings> {
+    return this.enqueue(() => this.read())
+  }
+
+  update(settings: ReaderSettingsUpdate): Promise<ReaderSettings> {
     return this.enqueue(async () => {
-      const reader = { fontSize: clampFontSize(settings.fontSize) }
+      const current = await this.read()
+      const reader = {
+        fontSize: settings.fontSize === undefined ? current.fontSize : clampFontSize(settings.fontSize),
+        themeMode: settings.themeMode ?? current.themeMode,
+      }
       const data: SettingsData = { schemaVersion: SETTINGS_SCHEMA_VERSION, reader }
       await writeJsonAtomically(this.filePath, data)
       return reader

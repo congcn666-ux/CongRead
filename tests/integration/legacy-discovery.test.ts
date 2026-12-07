@@ -137,10 +137,12 @@ describe('0.1.0 legacy 只读发现', () => {
 
   it('缺失 settings 使用默认值，但损坏或越界 settings 必须失败', async () => {
     await writeFile(path.join(root, 'library.json'), JSON.stringify({ schemaVersion: 1, books: [] }), 'utf8')
-    expect((await discoverLegacyData(root)).settings).toEqual({ fontSize: DEFAULT_FONT_SIZE })
+    expect((await discoverLegacyData(root)).settings).toEqual({ fontSize: DEFAULT_FONT_SIZE, themeMode: 'system' })
     await writeFile(path.join(root, 'settings.json'), '{bad settings', 'utf8')
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
     await writeFile(path.join(root, 'settings.json'), JSON.stringify({ schemaVersion: 1, reader: { fontSize: 35 } }), 'utf8')
+    await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
+    await writeFile(path.join(root, 'settings.json'), JSON.stringify({ schemaVersion: 1, reader: { fontSize: 22, themeMode: 'eye-care' } }), 'utf8')
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
   })
 

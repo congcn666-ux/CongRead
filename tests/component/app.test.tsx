@@ -5,7 +5,7 @@ import { App } from '../../src/renderer/App'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE } from '../../src/shared/models'
 
 const book: Book = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -65,8 +65,10 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
     deleteBook: vi.fn().mockResolvedValue({ ok: true, value: true }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
-    getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE } }),
-    updateSettings: vi.fn().mockImplementation(async (settings) => ({ ok: true, value: settings })),
+    getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE } }),
+    updateSettings: vi.fn<CongReadApi['updateSettings']>().mockImplementation(async (settings) => ({
+      ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE, ...settings },
+    })),
     onBeforeClose: vi.fn(() => () => undefined),
     confirmClose: vi.fn(),
     ...overrides,
@@ -80,6 +82,7 @@ describe('应用关键组件流程', () => {
       books: [],
       selectedBookId: null,
       fontSize: DEFAULT_FONT_SIZE,
+      themeMode: DEFAULT_THEME_MODE,
       loading: true,
       error: null,
     })
@@ -98,17 +101,23 @@ describe('应用关键组件流程', () => {
     expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
   })
 
-  it('打开阅读器并保存字号设置', async () => {
-    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+  it('读取已保存的主题，打开阅读器并独立保存字号', async () => {
+    const api = mockApi({
+      listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),
+      getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: 'sepia' } }),
+      updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22, themeMode: 'sepia' } }),
+    })
     window.congRead = api
     const user = userEvent.setup()
     render(<App />)
 
     await user.click(await screen.findByRole('button', { name: '打开《测试书》' }))
     expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
+    expect(useAppStore.getState().themeMode).toBe('sepia')
     await user.click(screen.getByRole('button', { name: '增大字号' }))
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ fontSize: 22 }))
     expect(screen.getByText('22')).toBeInTheDocument()
+    expect(useAppStore.getState().themeMode).toBe('sepia')
   })
 
   it('滚动时更新顶部进度，并在底部正好显示 100%', async () => {

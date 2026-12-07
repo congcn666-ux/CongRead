@@ -39,7 +39,7 @@ import {
   type ChapterStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
-import type { ReaderSettings } from '../shared/models'
+import type { ReaderSettingsUpdate } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
   parseBookSearchRequest,
@@ -199,7 +199,7 @@ const api: CongReadApi = Object.freeze({
   deleteBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.deleteBook, bookId),
   updateProgress: (input: UpdateProgressInput) => ipcRenderer.invoke(IPC_CHANNELS.updateProgress, input),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),
-  updateSettings: (settings: ReaderSettings) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),
+  updateSettings: (settings: ReaderSettingsUpdate) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),
   onBeforeClose: (callback: () => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC_CHANNELS.beforeClose, listener)

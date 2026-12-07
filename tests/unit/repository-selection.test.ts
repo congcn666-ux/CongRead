@@ -9,6 +9,8 @@ const removeHandler = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({ ipcMain: { handle, removeHandler }, dialog: { showOpenDialog: vi.fn() } }))
 
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
+import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
+import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -35,6 +37,40 @@ describe('Repository 生产选择边界', () => {
     expect(await readFile(libraryPath, 'utf8')).toBe(library)
     expect(await readFile(settingsPath, 'utf8')).toBe(settings)
     await expect(stat(path.join(root, 'congread.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('JSON 回退的设置 IPC 校验主题，并将字号和主题分别保存', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'congread-repository-selection-'))
+    roots.push(root)
+    const settingsPath = path.join(root, 'settings.json')
+    await writeFile(settingsPath, JSON.stringify({ schemaVersion: 1, reader: { fontSize: 26 } }))
+    const dispose = registerIpcHandlers(root)
+    const frame = { url: 'http://localhost:15231/reader' }
+    const sender = { mainFrame: frame }
+    const event = { sender, senderFrame: frame }
+    const revoke = trustIpcWebContents(sender as never, {
+      mainBundleDirectory: path.resolve('.vite/build'), rendererName: 'main_window', devServerUrl: frame.url,
+    })
+    const [, get] = handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.getSettings)!
+    const [, update] = handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.updateSettings)!
+    try {
+      await expect(get(event)).resolves.toEqual({ ok: true, value: { fontSize: 26, themeMode: 'system' } })
+      await expect(update(event, { themeMode: 'sepia' })).resolves.toEqual({
+        ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+      })
+      await expect(update(event, { fontSize: 28 })).resolves.toEqual({
+        ok: true, value: { fontSize: 28, themeMode: 'sepia' },
+      })
+      const persisted = await readFile(settingsPath)
+      for (const input of [{}, { themeMode: 'eye-care' }, { themeMode: null }, { fontSize: 99, themeMode: 'dark' }]) {
+        await expect(update(event, input)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+      }
+      expect(await readFile(settingsPath)).toEqual(persisted)
+      await expect(get(event)).resolves.toEqual({ ok: true, value: { fontSize: 28, themeMode: 'sepia' } })
+    } finally {
+      revoke()
+      dispose()
+    }
   })
 
   it('部分 IPC 注册失败时逆序撤销已注册通道并立即关闭共享仓储', () => {

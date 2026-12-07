@@ -10,6 +10,10 @@ export const MAX_CANONICAL_TEXT_UNITS = 2 * MAX_BOOK_BYTES
 
 export type SourceEncoding = 'utf-8' | 'gb18030'
 
+const THEME_MODES = ['light', 'sepia', 'dark', 'system'] as const
+export type ThemeMode = (typeof THEME_MODES)[number]
+export const DEFAULT_THEME_MODE = 'system'
+
 export interface ReadingProgress {
   anchorOffset: number
   percentage: number
@@ -36,7 +40,12 @@ export interface LibraryData {
 
 export interface ReaderSettings {
   fontSize: number
+  themeMode: ThemeMode
 }
+
+export type ReaderSettingsUpdate =
+  | { fontSize: number; themeMode?: ThemeMode }
+  | { fontSize?: number; themeMode: ThemeMode }
 
 export interface SettingsData {
   schemaVersion: typeof SETTINGS_SCHEMA_VERSION
@@ -80,6 +89,10 @@ export type Result<T> =
 export function clampFontSize(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_FONT_SIZE
   return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)))
+}
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return THEME_MODES.some((mode) => mode === value)
 }
 
 export function calculatePercentage(anchorOffset: number, contentLength: number): number {
@@ -158,10 +171,11 @@ export function parseSettingsData(value: unknown): SettingsData | null {
     return null
   }
   const reader = data.reader as Record<string, unknown>
-  if (typeof reader.fontSize !== 'number') return null
+  const themeMode = reader.themeMode === undefined ? DEFAULT_THEME_MODE : reader.themeMode
+  if (typeof reader.fontSize !== 'number' || !isThemeMode(themeMode)) return null
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
-    reader: { fontSize: clampFontSize(reader.fontSize) },
+    reader: { fontSize: clampFontSize(reader.fontSize), themeMode },
   }
 }
 

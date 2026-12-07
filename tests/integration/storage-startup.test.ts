@@ -78,7 +78,7 @@ describe('DB-09 生产启动协调与稳定标记', () => {
     const prepared = await prepareApplicationStorage(root, options())
     expect(prepared.backend).toBe('sqlite')
     expect(await prepared.repositories?.library.list()).toEqual([book])
-    expect(await prepared.repositories?.settings.get()).toEqual({ fontSize: 27 })
+    expect(await prepared.repositories?.settings.get()).toEqual({ fontSize: 27, themeMode: 'system' })
     await absent(path.join(root, STABLE_MARKER_NAME))
 
     expect(await prepared.markStable()).toBe('created')

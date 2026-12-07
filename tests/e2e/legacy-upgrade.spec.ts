@@ -48,6 +48,12 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   await expect.poll(() => exists(stablePath)).toBe(true)
   const firstStable = await readFile(stablePath)
   for (const [relative, bytes] of legacyBytes) expect(await readFile(path.join(userDataPath, relative))).toEqual(bytes)
+  expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({
+    ok: true, value: { fontSize: 26, themeMode: 'system' },
+  })
+  expect(await page.evaluate(() => window.congRead.updateSettings({ themeMode: 'sepia' }))).toEqual({
+    ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+  })
 
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
   await expect(page.getByText('26')).toBeVisible()
@@ -74,6 +80,9 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
 
   ;({ electronApp, page } = await launchApp(userDataPath))
   await expect(page.getByText('已读 100.0%')).toBeVisible()
+  expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({
+    ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+  })
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
   await expect(page.getByText('26')).toBeVisible()
   await page.waitForTimeout(500)

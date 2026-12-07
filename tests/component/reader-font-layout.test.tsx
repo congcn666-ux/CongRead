@@ -26,7 +26,7 @@ it('调整字号后，已挂载的跨块命中仍按长段的实测高度连续�
   window.congRead = {
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
-    updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22 } }),
+    updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22, themeMode: 'system' } }),
   } as unknown as CongReadApi
   render(<ReaderPage />)
   const continuation = await screen.findByText('🚀Q边界之后。')

@@ -14,6 +14,7 @@ import path from 'node:path'
 import type { Stats } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { LOCATOR_SCHEMA_VERSION } from '../../shared/locator'
+import { DEFAULT_THEME_MODE, type ThemeMode } from '../../shared/models'
 import { AppError } from '../services/errors'
 import { DatabaseConnection } from './connection'
 import {
@@ -22,7 +23,7 @@ import {
   type LegacyDiscovery,
 } from './legacy-discovery'
 import { migrateDatabase, migrationChecksum, migrationSetHash } from './migrations'
-import { DEFAULT_READER_SETTINGS_RECORD } from './repositories'
+import { DEFAULT_READER_SETTINGS_RECORD, toStoredTheme } from './repositories'
 import { DATABASE_MIGRATIONS } from './schema'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
@@ -112,7 +113,7 @@ interface SourceManifest {
   readonly libraryFound: boolean
   readonly settingsFound: boolean
   readonly booksDirectoryFound: boolean
-  readonly settings: { readonly fontSize: number }
+  readonly settings: { readonly fontSize: number; readonly themeMode?: ThemeMode }
   readonly books: readonly {
     readonly id: string
     readonly contentRelativePath: string
@@ -267,7 +268,9 @@ function publicManifest(discovery: Readonly<LegacyDiscovery>): SourceManifest {
     libraryFound: discovery.libraryFound,
     settingsFound: discovery.settingsFound,
     booksDirectoryFound: discovery.booksDirectoryFound,
-    settings: Object.freeze({ fontSize: discovery.settings.fontSize }),
+    settings: Object.freeze(discovery.settings.themeMode === DEFAULT_THEME_MODE
+      ? { fontSize: discovery.settings.fontSize }
+      : { ...discovery.settings }),
     books: Object.freeze(discovery.books.map(({ metadata, contentRelativePath, contentByteLength }) => Object.freeze({
       id: metadata.id,
       contentRelativePath: contentRelativePath.replaceAll('\\', '/'),
@@ -354,7 +357,7 @@ function importLegacyData(
     content_width, text_align, reading_mode, updated_at
   ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
-    DEFAULT_READER_SETTINGS_RECORD.theme,
+    toStoredTheme(captured.discovery.settings.themeMode),
     DEFAULT_READER_SETTINGS_RECORD.fontFamily,
     captured.discovery.settings.fontSize,
     DEFAULT_READER_SETTINGS_RECORD.lineHeight,
@@ -436,7 +439,7 @@ function validateImportedData(
 
   const expectedSettings = {
     schemaVersion: DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
-    theme: DEFAULT_READER_SETTINGS_RECORD.theme,
+    theme: toStoredTheme(captured.discovery.settings.themeMode),
     fontFamily: DEFAULT_READER_SETTINGS_RECORD.fontFamily,
     fontSize: captured.discovery.settings.fontSize,
     lineHeight: DEFAULT_READER_SETTINGS_RECORD.lineHeight,
