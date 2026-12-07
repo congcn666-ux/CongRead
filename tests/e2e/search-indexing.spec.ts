@@ -45,6 +45,9 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     const bookId = book.id
     const manifest = path.join(userData, 'books', bookId, 'processing.pending.json')
     await expect.poll(async () => JSON.parse(await files.readFile(manifest, 'utf8')).pending).toEqual([])
+    // The manifest records completed import work before the public index leaves its active state.
+    await expect.poll(() => page.evaluate((id) => window.congRead.search.status({ schemaVersion: 1, bookId: id }), bookId))
+      .toMatchObject({ ok: true, value: { bookId, state: 'ready' } })
     const filename = path.join(userData, 'search-cache', `${bookId}.sqlite`)
     const identity = await files.stat(filename)
     const database = new DatabaseConnection(filename, 1000, 'DELETE').open()
@@ -81,11 +84,9 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     if (messages.status.type !== 'status') throw new Error('Status worker failed')
     expect(messages.status.status.state).toBe('ready')
     const ipc = await page.evaluate(async (id) => ({
-      status: await window.congRead.search.status({ schemaVersion: 1, bookId: id }),
       page: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId: id }, keyword: '第一章', pageSize: 1 }),
       invalid: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'library' }, keyword: '第一章' }),
     }), bookId)
-    expect(ipc.status).toMatchObject({ ok: true, value: { bookId, state: 'ready' } })
     expect(ipc.page.ok).toBe(true)
     if (!ipc.page.ok) throw new Error('Search IPC failed')
     expect(ipc.page.value.items).toHaveLength(1)
