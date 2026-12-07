@@ -92,6 +92,18 @@ function rgb(value: string): number[] {
   return value.match(/\d+/g)!.map(Number)
 }
 
+function contrastRatio(foreground: string, background: string): number {
+  const luminance = (color: string) => {
+    const [r, g, b] = rgb(color).map((component) => {
+      const s = component / 255
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const first = luminance(foreground), second = luminance(background)
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+}
+
 test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨块及清除', async ({}, info) => {
   test.setTimeout(60_000)
   const data = info.outputPath('data'), source = info.outputPath(`${title}.txt`)
@@ -119,6 +131,8 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       { timeout: 20_000 }).toMatchObject({ ok: true, value: { state: 'ready' } })
     const tasks = page.getByRole('region', { name: '后台任务' })
     await expect(tasks).toBeVisible()
+    await page.getByRole('button', { name: '导入 TXT' }).press('Enter')
+    await expect(page.getByRole('alert')).toContainText('这本书已经在书架中了。')
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect.poll(() => tasks.evaluate((panel) => {
@@ -134,12 +148,15 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     const shelfPalettes = await page.evaluate(() => {
       const root = document.documentElement, card = document.querySelector('.book-card')!
       const tasks = document.querySelector('.task-status-panel')!
+      const banner = document.querySelector('.error-banner')!
       return ['light', 'sepia', 'dark'].map((theme) => {
         root.dataset.theme = theme
+        const error = getComputedStyle(banner)
         return {
           shell: getComputedStyle(root).backgroundColor,
           shelf: getComputedStyle(card).backgroundColor,
           tasks: getComputedStyle(tasks).backgroundColor,
+          error: { foreground: error.color, background: error.backgroundColor },
         }
       })
     })
@@ -147,6 +164,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
       expect(new Set(shelfPalettes.map((palette) => palette[role])).size).toBe(3)
     }
     expect(shelfPalettes[0]!.tasks).toBe('rgb(255, 253, 248)')
+    await page.getByRole('button', { name: '关闭错误提示' }).press('Enter')
     await page.emulateMedia({ colorScheme: 'light' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     const cache = path.join(data, 'search-cache', `${book.id}.sqlite`), cacheBefore = await files.readFile(cache)
@@ -186,26 +204,62 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     expect(overlap).toMatchObject({ selected: [{ text: 'aA', connected: true }], priority: 1, textNodesIntact: true })
     expect(highlighted[1]!.ordinary).toBeGreaterThan(5)
     expect(highlighted[1]!.selected).toBe(0)
-    const readerPalettes = await page.evaluate(() => {
+    await expect(next).toBeFocused()
+    const readerPalettes = await page.evaluate(({ other, current }) => {
       const root = document.documentElement, paper = document.querySelector('.reader-page')!
       const toolbar = document.querySelector('.reader-toolbar')!, paragraph = document.querySelector('.text-block')!
       const field = document.querySelector('.book-search-input-row input')!
+      const sidebar = document.querySelector('.book-search-panel')!, focused = document.activeElement!
+      // The TXT interface has no links. Measure the real global link rule on the reading surface.
+      const link = document.createElement('a')
+      link.href = '#theme-contrast-check'
+      link.textContent = '链接'
+      link.style.position = 'absolute'
+      link.style.visibility = 'hidden'
+      paper.append(link)
+      const colors = (style: CSSStyleDeclaration) => ({ foreground: style.color, background: style.backgroundColor })
       const styles = ['light', 'sepia', 'dark'].map((theme) => {
         root.dataset.theme = theme
+        const paperBackground = getComputedStyle(paper).backgroundColor
+        const text = getComputedStyle(paragraph).color
+        const selection = getComputedStyle(paragraph, '::selection')
+        const focus = getComputedStyle(focused)
         return {
-          paper: getComputedStyle(paper).backgroundColor,
+          theme,
+          paper: paperBackground,
           toolbar: getComputedStyle(toolbar).backgroundColor,
-          text: getComputedStyle(paragraph).color,
+          text,
           field: getComputedStyle(field).backgroundColor,
-          selection: getComputedStyle(paragraph, '::selection').backgroundColor,
+          selection: selection.backgroundColor,
+          focusVisible: focused.matches(':focus-visible') && focus.outlineStyle === 'solid' && parseFloat(focus.outlineWidth) > 0,
+          contrast: {
+            body: { foreground: text, background: paperBackground },
+            link: { foreground: getComputedStyle(link).color, background: paperBackground },
+            focus: { foreground: focus.outlineColor, background: getComputedStyle(sidebar).backgroundColor },
+            selection: colors(selection),
+            match: colors(getComputedStyle(paragraph, `::highlight(${other})`)),
+            currentMatch: colors(getComputedStyle(paragraph, `::highlight(${current})`)),
+          },
         }
       })
+      link.remove()
       root.dataset.theme = 'sepia'
       return styles
-    })
+    }, { other, current })
     for (const role of ['paper', 'toolbar', 'text', 'field', 'selection'] as const) {
       expect(new Set(readerPalettes.map((palette) => palette[role])).size).toBe(3)
     }
+    const contrastEvidence = readerPalettes.map(({ theme, focusVisible, contrast }, index) => {
+      expect.soft(focusVisible, `${theme} keyboard focus outline`).toBe(true)
+      const pairs = { ...contrast, error: shelfPalettes[index]!.error }
+      return { theme, pairs: Object.entries(pairs).map(([role, pair]) => {
+        const minimum = role === 'focus' ? 3 : 4.5
+        const ratio = contrastRatio(pair.foreground, pair.background)
+        expect.soft(ratio, `${theme} ${role} contrast`).toBeGreaterThanOrEqual(minimum)
+        return { role, ...pair, ratio: Number(ratio.toFixed(2)), minimum }
+      }) }
+    })
+    await files.writeFile(info.outputPath('theme-contrast.json'), JSON.stringify(contrastEvidence, null, 2))
     const sepiaColors = await highlightColors(page)
     expect(sepiaColors.ordinary).not.toBe('rgb(242, 221, 180)')
     expect(sepiaColors.selected).not.toBe('rgb(129, 70, 43)')

@@ -6,6 +6,7 @@
 - 改动边界：主题设置、全局 CSS 变量、系统主题监听与对应测试
 - F04-01 沿用现有设置 IPC 及 SQLite/旧 JSON 仓储。SQLite 继续以 `eye-care` 存储护眼主题，设置接口使用 `sepia`。旧 JSON 缺少主题时使用 `system`，回退期间保存的主题随字号一起迁移。
 - F04-02 使用 `html[data-theme]` 应用浅色、护眼和深色配色。未指定时随系统配色。应用内表单及 HTML 弹窗共用语义颜色，原生确认框由系统绘制。
+- F04-05 的抽查阈值为文本前景与背景至少 4.5:1，键盘焦点环与相邻表面至少 3:1。依据 [WCAG 2.2 文本对比度 1.4.3](https://www.w3.org/TR/WCAG22/#contrast-minimum) 和 [非文本对比度 1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)。
 
 ## 最小任务清单
 
