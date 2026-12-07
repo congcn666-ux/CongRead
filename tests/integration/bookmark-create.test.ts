@@ -8,6 +8,7 @@ import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { SqliteAnnotationsRepository } from '../../src/main/db/annotations-repository'
 import { BookmarkConflict } from '../../src/main/services/bookmark-excerpt'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
+import { AppError } from '../../src/main/services/errors'
 import { createTxtLocator } from '../../src/shared/locator'
 import type { AnnotationCreateRequest } from '../../src/shared/ipc'
 import type { Book } from '../../src/shared/models'
@@ -56,8 +57,75 @@ describe('TXT 书签创建', () => {
       id: record.id, book_id: f.book.id, kind: 'bookmark', chapter_id: chapter.id, chapter_title: chapter.title,
       locator_schema_version: 1, locator_format: 'txt', start_locator_json: JSON.stringify(start), end_locator_json: null,
       note: null, quote: body.slice(pos), orphaned: 0, created_at: now, updated_at: now })
-    await expect(f.create(pos)).rejects.toBeInstanceOf(BookmarkConflict)
+    await expect(f.create(pos)).resolves.toEqual(record)
     expect(f.count()).toBe(1)
+  })
+
+  it('并发重复创建只保存一条，后续请求保留第一次的 Locator、章节快照和时间', async () => {
+    const f = await setup()
+    f.analyze()
+    const pos = body.indexOf('正文')
+    const start = createTxtLocator(pos, body.length, { exact: '正文', suffix: '😀' })
+    const [first, second] = await Promise.all([f.create(pos, { start }), f.create(pos, { quote: null })])
+    expect(second).toEqual(first)
+    expect(first.chapterId).not.toBeNull()
+    f.database.connection.database.prepare('UPDATE chapters SET hidden = 1 WHERE id = ?').run(first.chapterId!)
+    const later = new SqliteAnnotationsRepository(f.database.connection, () => '2026-12-07T04:00:00.000Z')
+    await expect(later.create(f.database.directory, { bookId: f.book.id, kind: 'bookmark',
+      start: createTxtLocator(pos, body.length, { exact: '正文😀' }), end: null, quote: null, note: null }, () => {}))
+      .resolves.toEqual(first)
+    expect(f.count()).toBe(1)
+  })
+
+  it('已有书签的过期、伪造定位、已撤销和已删除请求仍被拒绝', async () => {
+    const f = await setup()
+    const bookmark = await f.create(0)
+    await expect(f.create(0, { contentHash: hash('旧正文') })).rejects.toBeInstanceOf(BookmarkConflict)
+    await expect(f.create(0, { start: createTxtLocator(0, body.length, { exact: '伪造定位' }) })).rejects.toBeInstanceOf(BookmarkConflict)
+
+    const connection = f.database.connection
+    const transaction = connection.transaction.bind(connection)
+    let revoked = false
+    vi.spyOn(connection, 'transaction').mockImplementationOnce((operation) => {
+      revoked = true
+      return transaction(operation)
+    })
+    await expect(f.create(0, {}, () => {
+      if (revoked) throw new AppError('CANCELLED', '已撤销窗口权限。')
+    })).rejects.toMatchObject({ code: 'CANCELLED' })
+    await writeFile(f.filename, body.replace('序言', '前言'))
+    await expect(f.create(0)).rejects.toBeInstanceOf(BookmarkConflict)
+    await writeFile(f.filename, body)
+    connection.database.prepare('UPDATE books SET deleted_at = ? WHERE id = ?').run(now, f.book.id)
+    await expect(f.create(0)).rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+    expect(connection.database.prepare('SELECT id, updated_at FROM annotations').all())
+      .toEqual([{ id: bookmark.id, updated_at: bookmark.updatedAt }])
+  })
+
+  it.each([
+    ['start_locator_json', '{"schemaVersion":1,"format":"txt","offset":0,"unexpected":true}'],
+    ['end_locator_json', '{"schemaVersion":1,"format":"txt","offset":0}'],
+    ['note', '意外的备注'],
+    ['quote', '过'.repeat(1001)],
+    ['updated_at', '2026-13-07T03:00:00.000Z'],
+  ])('冲突行的 %s 无效时拒绝返回且不改写', async (field, invalid) => {
+    const f = await setup()
+    const bookmark = await f.create(0)
+    const db = f.database.connection.database
+    db.prepare(`UPDATE annotations SET ${field} = ? WHERE id = ?`).run(invalid, bookmark.id)
+    const before = db.prepare('SELECT * FROM annotations').all()
+    await expect(f.create(0)).rejects.toMatchObject({ code: 'STORAGE_FAILED', reason: 'CORRUPT' })
+    expect(db.prepare('SELECT * FROM annotations').all()).toEqual(before)
+  })
+
+  it('已有孤立书签时报告冲突，并保留已有记录', async () => {
+    const f = await setup()
+    const bookmark = await f.create(0)
+    const db = f.database.connection.database
+    db.prepare('UPDATE annotations SET orphaned = 1 WHERE id = ?').run(bookmark.id)
+    await expect(f.create(0)).rejects.toBeInstanceOf(BookmarkConflict)
+    expect(db.prepare('SELECT id, orphaned, updated_at FROM annotations').all())
+      .toEqual([{ id: bookmark.id, orphaned: 1, updated_at: bookmark.updatedAt }])
   })
 
   it('EOF 归入末章节，子章节隐藏时回退到可见父章节，过期目录不引用旧章节', async () => {

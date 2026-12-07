@@ -2,7 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import { DatabaseSync } from 'node:sqlite'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
-import type { AnnotationCreateRequest } from '../../src/shared/ipc/contracts'
+import type { AnnotationCreateRequest, AnnotationRecord } from '../../src/shared/ipc/contracts'
 
 const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
@@ -12,16 +12,18 @@ const chapter = '第二章 夜潮'
 const keyword = '🚀夜潮信号'
 const text = `前言🧭\n\n第一章 启程\n\n${'船沿河岸航行，读者继续阅读。\n'.repeat(32)}\n${chapter}\n\n记录${keyword}，到达下一处航标。\n${'远方灯塔依旧清晰。\n'.repeat(32)}`
 
-test('真实 IPC 在当前阅读位置创建书签并持久保存章节、原文摘要和时间', async ({}, info) => {
+test('真实 IPC 在当前阅读位置创建书签，并在并发请求和重启后返回同一条记录', async ({}, info) => {
   test.setTimeout(60_000)
   const data = info.outputPath('data')
   const source = info.outputPath(`${title}.txt`)
   await files.mkdir(info.outputDir, { recursive: true })
   await files.writeFile(source, text)
-  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
+  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
     CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: data, CONGREAD_E2E_IMPORT_PATH: source } })
+  const app = await launch()
   const offset = text.indexOf(keyword)
-  let saved: { id: string; bookId: string; chapterTitle: string; quote: string; createdAt: string; updatedAt: string } | undefined
+  let saved: AnnotationRecord | undefined
+  let request: AnnotationCreateRequest | undefined
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
@@ -50,16 +52,21 @@ test('真实 IPC 在当前阅读位置创建书签并持久保存章节、原文
     }
     await expect.poll(currentOffset).toBe(offset)
 
-    const request: AnnotationCreateRequest = { bookId: book.id, contentHash: book.contentHash, kind: 'bookmark',
+    request = { bookId: book.id, contentHash: book.contentHash, kind: 'bookmark',
       start: { schemaVersion: 1, format: 'txt', offset }, end: null, quote: null, note: null }
     const stale = await page.evaluate((data) => window.congRead.annotations.create(data), { ...request, contentHash: 'f'.repeat(64) })
     expect(stale).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
-    const result = await page.evaluate((data) => window.congRead.annotations.create(data), request)
+    const results = await page.evaluate((data) => Promise.all([
+      window.congRead.annotations.create(data),
+      window.congRead.annotations.create({ ...data, quote: '重复请求的摘要' }),
+    ]), request)
+    const [result, duplicate] = results
     expect(result).toMatchObject({ ok: true, value: { bookId: book.id, kind: 'bookmark', start: request.start,
       end: null, chapterTitle: chapter, chapterId: expect.any(String), quote: expect.stringContaining(keyword) } })
     if (!result.ok || result.value.chapterTitle == null || result.value.quote == null) throw new Error('Expected bookmark with a chapter and summary')
-    const { id, bookId, chapterTitle, quote, createdAt, updatedAt } = result.value
-    saved = { id, bookId, chapterTitle, quote, createdAt, updatedAt }
+    expect(duplicate).toEqual(result)
+    saved = result.value
+    const { bookId, createdAt, updatedAt } = saved
     expect(Date.parse(createdAt)).toBeGreaterThan(0)
     expect(updatedAt).toBe(createdAt)
     expect(await currentOffset()).toBe(offset)
@@ -67,13 +74,25 @@ test('真实 IPC 在当前阅读位置创建书签并持久保存章节、原文
     expect(await files.readFile(path.join(data, 'books', bookId, 'content.txt'), 'utf8')).toBe(text)
   } finally { await app.close() }
 
+  if (!request || !saved) throw new Error('Expected a saved bookmark before restarting')
+  const reopened = await launch()
+  try {
+    const page = await reopened.firstWindow()
+    await page.getByRole('button', { name: `打开《${title}》` }).waitFor()
+    const retry: AnnotationCreateRequest = {
+      ...request, start: { schemaVersion: 1, format: 'txt', offset, quote: { exact: keyword } },
+    }
+    const result = await page.evaluate((data) => window.congRead.annotations.create(data), retry)
+    expect(result).toEqual({ ok: true, value: saved })
+  } finally { await reopened.close() }
+
   const db = new DatabaseSync(path.join(data, 'congread.sqlite'), { readOnly: true })
   try {
     const row = db.prepare(`SELECT a.id, a.book_id, a.chapter_title, a.quote, a.created_at, a.updated_at,
       json_extract(a.start_locator_json, '$.offset') AS offset, c.title AS chapter
       FROM annotations a JOIN chapters c ON c.id = a.chapter_id WHERE a.kind='bookmark'`).all()
-    expect(row).toEqual([{ id: saved?.id, book_id: saved?.bookId, chapter_title: saved?.chapterTitle,
-      quote: saved?.quote, created_at: saved?.createdAt, updated_at: saved?.updatedAt, offset, chapter }])
+    expect(row).toEqual([{ id: saved.id, book_id: saved.bookId, chapter_title: saved.chapterTitle,
+      quote: saved.quote, created_at: saved.createdAt, updated_at: saved.updatedAt, offset, chapter }])
     expect(db.prepare('SELECT COUNT(*) AS count FROM annotations').get()).toMatchObject({ count: 1 })
   } finally { db.close() }
 })

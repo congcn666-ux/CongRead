@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord } from '../../shared/ipc'
-import { serializeTxtLocator } from '../../shared/locator'
+import { deserializeTxtLocatorWithinBounds, serializeTxtLocator, type TxtLocator } from '../../shared/locator'
 import { validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { BookmarkConflict, readBookmarkExcerpt } from '../services/bookmark-excerpt'
 import { openBookCanonical } from '../services/chapters/canonical-capability'
@@ -24,6 +24,35 @@ function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: num
   const chapter = readStoredChapters(db, book, Number(row.sort_order) - 1, false, 1)[0]
   if (!chapter || chapter.order !== row.sort_order) throw new StorageError('CORRUPT')
   return chapter
+}
+
+function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequest, start: TxtLocator,
+  contentLength: number): AnnotationRecord {
+  const row = db.prepare(`SELECT a.id, a.book_id, a.kind, a.chapter_id, a.chapter_title, a.start_locator_json,
+    a.end_locator_json, a.quote, a.note, a.orphaned, a.created_at, a.updated_at, c.id AS owned_chapter_id
+    FROM annotations a LEFT JOIN chapters c ON c.id = a.chapter_id AND c.book_id = a.book_id
+    WHERE a.book_id = ? AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
+      AND a.kind = 'bookmark' AND a.locator_format = 'txt'`).get(request.bookId, start.schemaVersion, start.offset)
+  if (!row || typeof row.id !== 'string' || row.book_id !== request.bookId || row.kind !== 'bookmark' ||
+    typeof row.start_locator_json !== 'string' || row.end_locator_json !== null || row.note !== null ||
+    (row.quote !== null && typeof row.quote !== 'string') || typeof row.created_at !== 'string' ||
+    typeof row.updated_at !== 'string' || (row.orphaned !== 0 && row.orphaned !== 1) ||
+    (row.chapter_title !== null && typeof row.chapter_title !== 'string') ||
+    (row.chapter_id !== null && (typeof row.chapter_id !== 'string' || row.chapter_id !== row.owned_chapter_id))) {
+    throw new StorageError('CORRUPT')
+  }
+  if (row.orphaned === 1) throw new BookmarkConflict()
+
+  let storedStart: TxtLocator
+  try { storedStart = deserializeTxtLocatorWithinBounds(row.start_locator_json, contentLength) }
+  catch { throw new StorageError('CORRUPT') }
+  const record: AnnotationRecord = { id: row.id, kind: row.kind, bookId: row.book_id, start: storedStart, end: row.end_locator_json,
+    chapterId: row.chapter_id, chapterTitle: row.chapter_title, quote: row.quote, note: row.note,
+    createdAt: row.created_at, updatedAt: row.updated_at }
+  if (!validateV1IpcResponse(V1_IPC_CHANNELS.annotations.create, { ok: true, value: record }, request)) {
+    throw new StorageError('CORRUPT')
+  }
+  return record
 }
 
 export class SqliteAnnotationsRepository {
@@ -64,8 +93,7 @@ export class SqliteAnnotationsRepository {
           ON CONFLICT (book_id, locator_schema_version, json_extract(start_locator_json, '$.offset'))
             WHERE kind = 'bookmark' AND locator_format = 'txt' DO NOTHING`).run(record.id, bookId,
           chapter?.id ?? null, chapter?.title ?? null, serializeTxtLocator(start), quote, record.createdAt, record.updatedAt)
-        if (changes === 0) throw new BookmarkConflict()
-        return record
+        return changes === 0 ? readConflictingBookmark(db, request, start, current.contentLength) : record
       })
     } catch (error) {
       if (error instanceof AppError) throw error
