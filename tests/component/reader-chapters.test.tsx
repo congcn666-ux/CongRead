@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChapterItem, ChapterLocateResponse } from '../../src/shared/chapters/contracts'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { SearchPage } from '../../src/shared/search/contracts'
-import type { SearchCancellableRequest, SearchCancellableResponse } from '../../src/shared/ipc/contracts'
+import type { AnnotationCreateResponse, SearchCancellableRequest, SearchCancellableResponse } from '../../src/shared/ipc/contracts'
 import type { Book, Result } from '../../src/shared/models'
 import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
 import { useAppStore } from '../../src/renderer/stores/app-store'
@@ -39,6 +39,7 @@ beforeEach(() => {
     ? { ...located, value: { ...located.value, chapter: null } } : located)
   save = vi.fn().mockResolvedValue({ ok: true, value: book })
   window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }), updateProgress: save,
+    annotations: { create: vi.fn(), list: vi.fn(), deleteBookmark: vi.fn() },
     tasks: { subscribe: vi.fn(() => () => undefined), cancel: vi.fn() },
     chapters: { status: vi.fn().mockResolvedValue({ ok: true, value: { schemaVersion: 1, bookId: book.id, task: null,
       facts: { state: 'ready', revision: 'rev', contentHash: book.contentHash, contentLength: text.length, visibleCount: 1 } } }),
@@ -57,6 +58,57 @@ async function open() {
   await screen.findByRole('button', { name: chapter.title })
   return reader
 }
+
+describe('Reader 添加书签', () => {
+  it('保存当前的精确 TXT 定位，忙时不重复提交，失败后保留焦点供重试', async () => {
+    const pending = deferred<AnnotationCreateResponse>()
+    const create = vi.mocked(window.congRead.annotations.create).mockImplementation(async (request) => {
+      const savedAt = '2026-10-11T00:00:00.000Z'
+      return { ok: true, value: { ...request, id: 'bookmark-1', createdAt: savedAt, updatedAt: savedAt } }
+    }).mockReturnValueOnce(pending.promise)
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: chapter.title }))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({ bookId: book.id, anchorOffset: chapter.start.offset }))
+
+    const button = screen.getByRole('button', { name: '添加书签' })
+    const status = screen.getByRole('status', { name: '书签状态' })
+    const user = userEvent.setup()
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(status).toHaveTextContent('正在添加')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
+    await user.keyboard(' ')
+    const request = { bookId: book.id, contentHash: book.contentHash, kind: 'bookmark',
+      start: chapter.start, end: null, quote: null, note: null }
+    expect(create).toHaveBeenCalledExactlyOnceWith(request)
+
+    await act(async () => pending.resolve({ ok: false, error: { code: 'STORAGE_FAILED', message: '保存失败' } }))
+    expect(status).toHaveTextContent('添加失败，请重试')
+    expect(button).toHaveFocus()
+    await user.keyboard(' ')
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenLastCalledWith(request)
+    expect(status).toHaveTextContent('已添加书签')
+    expect(button).toHaveFocus()
+  })
+
+  it('切书后旧请求的反馈不会出现在新书工具栏', async () => {
+    const pending = deferred<AnnotationCreateResponse>()
+    vi.mocked(window.congRead.annotations.create).mockReturnValue(pending.promise)
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: '添加书签' }))
+    expect(screen.getByRole('status', { name: '书签状态' })).toHaveTextContent('正在添加')
+
+    const second = { ...book, id: '22222222-2222-4222-8222-222222222222', title: '第二本书' }
+    vi.mocked(window.congRead.readBook).mockResolvedValueOnce({ ok: true, value: { book: second, text } })
+    act(() => useAppStore.setState({ selectedBookId: second.id }))
+    await screen.findByRole('heading', { name: second.title })
+    await act(async () => pending.resolve({ ok: false, error: { code: 'STORAGE_FAILED', message: '旧请求失败' } }))
+    expect(screen.getByRole('status', { name: '书签状态' })).toBeEmptyDOMElement()
+    expect(screen.getByRole('button', { name: '添加书签' })).not.toHaveAttribute('aria-disabled')
+  })
+})
 
 describe('目录与阅读位置会话', () => {
   it('搜索可键盘打开、Escape与关闭恢复焦点，和目录互斥且不保存或改变正文', async () => {

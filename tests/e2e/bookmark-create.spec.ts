@@ -12,7 +12,7 @@ const chapter = '第二章 夜潮'
 const keyword = '🚀夜潮信号'
 const text = `前言🧭\n\n第一章 启程\n\n${'船沿河岸航行，读者继续阅读。\n'.repeat(32)}\n${chapter}\n\n记录${keyword}，到达下一处航标。\n${'远方灯塔依旧清晰。\n'.repeat(32)}`
 
-test('真实 IPC 在当前阅读位置创建书签，并在并发请求和重启后返回同一条记录', async ({}, info) => {
+test('窄窗键盘在当前阅读位置添加书签，并在并发请求和重启后返回同一条记录', async ({}, info) => {
   test.setTimeout(60_000)
   const data = info.outputPath('data')
   const source = info.outputPath(`${title}.txt`)
@@ -28,6 +28,7 @@ test('真实 IPC 在当前阅读位置创建书签，并在并发请求和重启
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
     await page.getByRole('button', { name: '选择 TXT 文件' }).click()
     const open = page.getByRole('button', { name: `打开《${title}》` })
     await open.waitFor()
@@ -56,6 +57,16 @@ test('真实 IPC 在当前阅读位置创建书签，并在并发请求和重启
       start: { schemaVersion: 1, format: 'txt', offset }, end: null, quote: null, note: null }
     const stale = await page.evaluate((data) => window.congRead.annotations.create(data), { ...request, contentHash: 'f'.repeat(64) })
     expect(stale).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+    const readBookmarks = () => page.evaluate((bookId) => window.congRead.annotations.list({ bookId, pageSize: 10, cursor: null }), book.id)
+    expect(await readBookmarks()).toEqual({ ok: true, value: { items: [], nextCursor: null } })
+    const add = page.getByRole('button', { name: '添加书签', exact: true })
+    await add.press('Enter')
+    await expect(page.getByRole('status', { name: '书签状态' })).toHaveText('已添加书签')
+    await expect(add).toBeFocused()
+    const created = await readBookmarks()
+    expect(created).toMatchObject({ ok: true, value: { items: [{ start: request.start, chapterTitle: chapter }], nextCursor: null } })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('bookmark-toolbar-narrow.png') })
     const results = await page.evaluate((data) => Promise.all([
       window.congRead.annotations.create(data),
       window.congRead.annotations.create({ ...data, quote: '重复请求的摘要' }),
@@ -65,6 +76,7 @@ test('真实 IPC 在当前阅读位置创建书签，并在并发请求和重启
       end: null, chapterTitle: chapter, chapterId: expect.any(String), quote: expect.stringContaining(keyword) } })
     if (!result.ok || result.value.chapterTitle == null || result.value.quote == null) throw new Error('Expected bookmark with a chapter and summary')
     expect(duplicate).toEqual(result)
+    expect(created).toEqual({ ok: true, value: { items: [result.value], nextCursor: null } })
     saved = result.value
     const { bookId, createdAt, updatedAt } = saved
     expect(Date.parse(createdAt)).toBeGreaterThan(0)

@@ -5,6 +5,7 @@ import type { BookContent } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
+import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
@@ -393,7 +394,9 @@ export function ReaderPage() {
           aria-controls="book-search" onClick={() => {
             if (searchOpen) closeSearch()
             else { setChaptersOpen(false); setSearchOpen(true) }
-          }}>搜索</button></div>
+          }}>搜索</button>
+        <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource} />
+        </div>
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
           <div className="font-controls" aria-label="字号设置">
