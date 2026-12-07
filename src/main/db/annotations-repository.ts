@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest, type PageResponse } from '../../shared/ipc'
+import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest, type BookmarkDeleteRequest, type PageResponse } from '../../shared/ipc'
 import { deserializeTxtLocator, LOCATOR_SCHEMA_VERSION, serializeTxtLocator, type TxtLocator } from '../../shared/locator'
 import { isAnnotationTimestamp, isTxtBookmarkRecord, MAX_TEXT_SNIPPET_LENGTH, validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { BookmarkConflict, readBookmarkExcerpt } from '../services/bookmark-excerpt'
@@ -134,6 +134,16 @@ export class SqliteAnnotationsRepository {
         : null
       return { items, nextCursor }
     }, 'deferred')
+  }
+
+  deleteBookmark({ annotationId, bookId }: BookmarkDeleteRequest): boolean {
+    return this.connection.run((db) => {
+      const { changes } = db.prepare(`DELETE FROM annotations
+        WHERE id = ? AND book_id = ? AND kind = 'bookmark'
+          AND EXISTS (SELECT 1 FROM books WHERE books.id = annotations.book_id
+            AND books.deleted_at IS NULL AND books.format = 'txt')`).run(annotationId, bookId)
+      return changes === 1
+    })
   }
 
   async create(userData: string, request: AnnotationCreateRequest, assertActive: () => void): Promise<AnnotationRecord> {

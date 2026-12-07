@@ -6,7 +6,7 @@ import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { AppError } from '../../src/main/services/errors'
 import type { RepositoryContext } from '../../src/main/services/repository-contracts'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
-import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest } from '../../src/shared/ipc'
+import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest, type BookmarkDeleteRequest } from '../../src/shared/ipc'
 import { validateV1IpcRequest, validateV1IpcResponse } from '../../src/shared/validation'
 
 const transport = vi.hoisted(() => ({
@@ -25,6 +25,7 @@ await import('../../src/preload/index')
 const api = (transport.expose.mock.calls[0][1] as CongReadApi).annotations
 const channel = V1_IPC_CHANNELS.annotations.create
 const listChannel = V1_IPC_CHANNELS.annotations.list
+const deleteChannel = V1_IPC_CHANNELS.annotations.deleteBookmark
 const request: AnnotationCreateRequest = { kind: 'bookmark', bookId: 'abc', start: { schemaVersion: 1, format: 'txt', offset: 2 },
   end: null, note: null, quote: null }
 const record: AnnotationRecord = { ...request, id: 'abc-1', createdAt: '2026-12-07T00:00:00.000Z', updatedAt: '2026-12-07T00:00:00.000Z' }
@@ -43,13 +44,15 @@ function setup(useSqlite = true) {
     rendererName: 'main_window', devServerUrl: frame.url })
   const create = vi.fn<NonNullable<RepositoryContext['annotations']>['create']>(async () => listedRecord)
   const list = vi.fn<NonNullable<RepositoryContext['annotations']>['list']>(async () => ({ items: [listedRecord], nextCursor: null }))
+  const deleteBookmark = vi.fn<NonNullable<RepositoryContext['annotations']>['deleteBookmark']>(() => true)
   const dispose = registerIpcHandlers('unused', { library: {} as never, settings: {} as never, close: vi.fn(),
-    ...(useSqlite ? { annotations: { create, list } } : {}) })
+    ...(useSqlite ? { annotations: { create, list, deleteBookmark } } : {}) })
   cleanups.push(revoke, dispose)
   const handler = transport.handlers.get(channel)!
   transport.invoke.mockImplementation((name: string, input: unknown) => transport.handlers.get(name)!(event, input))
   const listHandler = transport.handlers.get(listChannel)!
-  return { create, list, dispose, event, frame, handler, listHandler, revoke }
+  const deleteHandler = transport.handlers.get(deleteChannel)!
+  return { create, list, deleteBookmark, dispose, event, frame, handler, listHandler, deleteHandler, revoke }
 }
 
 describe('注释创建 IPC', () => {
@@ -170,5 +173,50 @@ describe('书签列表 IPC', () => {
     await expect(api.list(listRequest)).resolves.toEqual({ ok: false, error: {
       code: reason === '撤销信任' ? 'PERMISSION_DENIED' : 'CANCELLED', message: expect.any(String),
     } })
+  })
+})
+
+describe('删除书签 IPC', () => {
+  const deletion: BookmarkDeleteRequest = { bookId: record.bookId, annotationId: record.id }
+
+  it('通过专用通道返回两个布尔结果，由 Preload 和 Main 拒绝不合规范的请求', async () => {
+    const f = setup()
+    f.deleteBookmark.mockReturnValueOnce(true).mockReturnValueOnce(false)
+    await expect(api.deleteBookmark(deletion)).resolves.toEqual({ ok: true, value: { deleted: true } })
+    await expect(api.deleteBookmark(deletion)).resolves.toEqual({ ok: true, value: { deleted: false } })
+    expect(transport.invoke).toHaveBeenCalledWith(deleteChannel, deletion)
+    for (const invalid of [
+      { bookId: deletion.bookId }, { ...deletion, bookId: ' ' }, { ...deletion, annotationId: 1 },
+      { ...deletion, annotationId: 'x'.repeat(257) }, { ...deletion, annotationId: 'id\0' },
+      { ...deletion, kind: 'note' },
+    ]) {
+      await expect(api.deleteBookmark(invalid as BookmarkDeleteRequest)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+      await expect(f.deleteHandler(f.event, invalid)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    }
+    await expect(f.deleteHandler({ ...f.event, senderFrame: { ...f.frame } }, deletion))
+      .resolves.toMatchObject({ error: { code: 'PERMISSION_DENIED' } })
+    expect(transport.invoke).toHaveBeenCalledTimes(2)
+    expect(f.deleteBookmark).toHaveBeenCalledTimes(2)
+  })
+
+  it('存储错误使用固定文案，Preload 拒绝错误类型和额外响应字段', async () => {
+    const f = setup()
+    f.deleteBookmark.mockImplementationOnce(() => { throw new AppError('STORAGE_FAILED', '私有路径') })
+    await expect(api.deleteBookmark(deletion)).resolves.toEqual({
+      ok: false, error: { code: 'STORAGE_FAILED', message: '无法删除书签，请稍后重试。' },
+    })
+    for (const value of [{ deleted: 1 }, { deleted: true, quote: '正文' }]) {
+      transport.invoke.mockResolvedValueOnce({ ok: true, value })
+      await expect(api.deleteBookmark(deletion)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    }
+  })
+
+  it('旧书库报告不支持，注销后旧 handler 无法再执行删除', async () => {
+    const f = setup(false)
+    await expect(api.deleteBookmark(deletion)).resolves.toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
+    f.dispose()
+    expect(transport.handlers.has(deleteChannel)).toBe(false)
+    await expect(f.deleteHandler(f.event, deletion)).resolves.toMatchObject({ error: { code: 'CANCELLED' } })
+    expect(f.deleteBookmark).not.toHaveBeenCalled()
   })
 })

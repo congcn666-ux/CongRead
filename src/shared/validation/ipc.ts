@@ -10,6 +10,7 @@ import type {
   AnnotationCreateRequest,
   AnnotationRecord,
   AnnotationsListRequest,
+  BookmarkDeleteRequest,
   BackupCreateRequest,
   BackupRestoreRequest,
   ImageMetadata,
@@ -54,6 +55,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.annotations.list
   | typeof V1_IPC_CHANNELS.annotations.create
+  | typeof V1_IPC_CHANNELS.annotations.deleteBookmark
   | typeof V1_IPC_CHANNELS.backup.create
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
@@ -317,6 +319,10 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) && isLocator(value.start) &&
         (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) &&
         isNullableBoundedString(value.note)
+    case V1_IPC_CHANNELS.annotations.deleteBookmark:
+      return hasExactKeys(value, ['bookId', 'annotationId']) &&
+        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && !value.bookId.includes('\0') &&
+        isNonEmptyBoundedString(value.annotationId, MAX_IDENTIFIER_LENGTH) && !value.annotationId.includes('\0')
     case V1_IPC_CHANNELS.backup.create:
       return hasExactKeys(value, ['destination']) && value.destination === 'file-dialog'
     case V1_IPC_CHANNELS.backup.restore:
@@ -375,6 +381,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         (isRecord(request) && request.bookId === record.bookId && request.kind === record.kind &&
           (request.kind !== 'bookmark' || !isTxtLocator(request.start) ||
             (isTxtLocator(record.start) && request.start.offset === record.start.offset)))))
+    case V1_IPC_CHANNELS.annotations.deleteBookmark:
+      return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['deleted']) &&
+        typeof candidate.deleted === 'boolean')
     case V1_IPC_CHANNELS.backup.create:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
         isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))
@@ -440,6 +449,7 @@ const requestTypeChecks: [
   ReaderUpdateProgressRequest,
   AnnotationsListRequest,
   AnnotationCreateRequest,
+  BookmarkDeleteRequest,
   BackupCreateRequest,
   BackupRestoreRequest,
   UpdatesCheckRequest,

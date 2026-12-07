@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
+import { DatabaseSync } from 'node:sqlite'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import type { AnnotationRecord } from '../../src/shared/ipc/contracts'
@@ -10,7 +11,7 @@ const primary = '分页甲书', secondary = '分页乙书'
 const labels = ['北岸🧭', '海港🚀', '山道', '潮汐', '日落']
 const text = '导言\n' + labels.join('\n\n') + '\n后记'
 
-test('真实书签接口逐页返回当前书籍的稳定结果，拒绝将游标带到另一书', async ({}, info) => {
+test('真实书签分页隔离不同书籍，删除后可从旧游标继续且重复删除稳定', async ({}, info) => {
   test.setTimeout(60_000)
   const data = info.outputPath('data'), source = info.outputPath(`${primary}.txt`)
   const secondSource = info.outputPath(`${secondary}.txt`)
@@ -19,6 +20,7 @@ test('真实书签接口逐页返回当前书籍的稳定结果，拒绝将游�
   await files.writeFile(secondSource, '乙书正文🧭。')
   const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
     CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: data, CONGREAD_E2E_IMPORT_PATH: source } })
+  let remainingIds: string[] = []
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
@@ -50,6 +52,7 @@ test('真实书签接口逐页返回当前书籍的稳定结果，拒绝将游�
       ? (left.createdAt > right.createdAt ? -1 : 1)
       : (left.id < right.id ? -1 : 1))
     const collected: AnnotationRecord[] = []
+    let firstPageCursor: string | null = null
     let cursor: string | null = null
     for (const expectedSize of [2, 2, 1]) {
       const result = await list(a.id, cursor)
@@ -60,6 +63,7 @@ test('真实书签接口逐页返回当前书籍的稳定结果，拒绝将游�
       if (expectedSize === 2) expect(typeof cursor).toBe('string')
       else expect(cursor).toBeNull()
       if (collected.length === 2) {
+        firstPageCursor = cursor
         expect(await list(b.id, cursor)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
       }
     }
@@ -67,7 +71,23 @@ test('真实书签接口逐页返回当前书籍的稳定结果，拒绝将游�
       .toEqual(own.map(({ id, bookId, start }) => ({ id, bookId, start })))
     expect(new Set(collected.map(({ id }) => id)).size).toBe(labels.length)
     expect(await list(b.id)).toMatchObject({ ok: true, value: { items: [{ id: foreign.id, bookId: b.id }], nextCursor: null } })
+    const remove = (bookId: string, annotationId: string) => page.evaluate((request) =>
+      window.congRead.annotations.deleteBookmark(request), { bookId, annotationId })
+    const noChange = { ok: true, value: { deleted: false } }
+    expect(await remove(a.id, foreign.id)).toEqual(noChange)
+    const anchor = collected[1]
+    expect(await remove(a.id, anchor.id)).toEqual({ ok: true, value: { deleted: true } })
+    expect(await remove(a.id, anchor.id)).toEqual(noChange)
+    const resumed = await list(a.id, firstPageCursor)
+    if (!resumed.ok) throw new Error('Expected a page after removing the cursor anchor')
+    expect(resumed.value.items.map(({ id }) => id)).toEqual(collected.slice(2, 4).map(({ id }) => id))
+    expect(await list(b.id)).toMatchObject({ ok: true, value: { items: [{ id: foreign.id, bookId: b.id }], nextCursor: null } })
+    remainingIds = [...own.filter(({ id }) => id !== anchor.id).map(({ id }) => id), foreign.id].sort()
     expect(await files.readFile(source, 'utf8')).toBe(text)
     expect(await files.readFile(secondSource, 'utf8')).toBe('乙书正文🧭。')
   } finally { await app.close() }
+  const db = new DatabaseSync(path.join(data, 'congread.sqlite'), { readOnly: true })
+  try {
+    expect(db.prepare("SELECT id FROM annotations WHERE kind = 'bookmark' ORDER BY id").all().map((row) => row.id)).toEqual(remainingIds)
+  } finally { db.close() }
 })

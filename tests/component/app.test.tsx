@@ -34,6 +34,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     annotations: {
       list: vi.fn().mockResolvedValue(unavailable),
       create: vi.fn().mockResolvedValue(unavailable),
+      deleteBookmark: vi.fn().mockResolvedValue(unavailable),
     },
     backup: {
       create: vi.fn().mockResolvedValue(unavailable),

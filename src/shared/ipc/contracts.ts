@@ -96,6 +96,13 @@ export interface AnnotationCreateRequest {
 
 export type AnnotationCreateResponse = IpcResult<AnnotationRecord>
 
+export interface BookmarkDeleteRequest {
+  bookId: string
+  annotationId: string
+}
+
+export type BookmarkDeleteResponse = IpcResult<{ deleted: boolean }>
+
 export interface BackupCreateRequest {
   destination: 'file-dialog'
 }

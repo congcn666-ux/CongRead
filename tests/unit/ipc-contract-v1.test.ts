@@ -5,7 +5,8 @@ describe('V1 IPC 契约', () => {
   it('为八个领域定义唯一且带版本的白名单 channel', () => {
     const channels = Object.values(V1_IPC_CHANNELS).flatMap((domain) => Object.values(domain))
     expect(new Set(channels).size).toBe(channels.length)
-    expect(channels).toHaveLength(24)
+    expect(channels).toHaveLength(25)
+    expect(V1_IPC_CHANNELS.annotations.deleteBookmark).toBe('annotations:v1:delete-bookmark')
     expect(channels.every((channel) => channel.includes(':v1:'))).toBe(true)
     expect(Object.keys(V1_IPC_CHANNELS)).toEqual([
       'library',

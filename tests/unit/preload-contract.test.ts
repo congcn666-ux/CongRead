@@ -48,7 +48,7 @@ describe('Preload 白名单契约', () => {
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
-    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'list'])
+    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'list'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
     expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../src/main/db/connection'
@@ -342,5 +342,72 @@ describe('TXT 书签分页', () => {
     expect(f.count()).toBe(2)
     db.prepare('DELETE FROM annotations WHERE id = ?').run('damaged')
     await expect(f.list(1)).resolves.toMatchObject({ items: [{ id: 'valid' }], nextCursor: null })
+  })
+})
+
+describe('TXT 书签删除', () => {
+  it('仅删除指定书签，重复、跨书、非书签、回收站和非 TXT 请求返回 false', async () => {
+    const f = await setup()
+    const db = f.database.connection.database
+    const source = path.join(f.database.directory, '原文.txt')
+    await writeFile(source, body, 'utf8')
+    db.prepare('UPDATE books SET original_path = ? WHERE id = ?').run(source, f.book.id)
+    f.analyze()
+    const selected = await f.create(body.indexOf('正文'))
+    f.insert('same-book', 1)
+    f.insert('highlight', 2, now, f.book.id, 'highlight')
+
+    const otherId = randomUUID()
+    const epubId = randomUUID()
+    await f.context.library.add({ ...f.book, id: otherId, contentHash: hash('其他书籍') })
+    await f.context.library.add({ ...f.book, id: epubId, contentHash: hash('EPUB 书籍') })
+    f.insert('other-book', 1, now, otherId)
+    await f.context.books.softDelete(otherId)
+    db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(epubId)
+    db.prepare("UPDATE books SET format = 'epub' WHERE id = ?").run(epubId)
+    db.prepare(`INSERT INTO annotations
+      (id, book_id, kind, locator_schema_version, locator_format, start_locator_json, created_at, updated_at)
+      VALUES (?, ?, 'bookmark', 1, 'epub', ?, ?, ?)`)
+      .run('epub-bookmark', epubId, '{"schemaVersion":1,"format":"epub","cfi":"epubcfi(/6/2)"}', now, now)
+
+    const annotationRows = () => db.prepare('SELECT * FROM annotations ORDER BY id').all()
+    const bookState = () => ({
+      books: db.prepare('SELECT * FROM books ORDER BY id').all(),
+      progress: db.prepare('SELECT * FROM reading_progress ORDER BY book_id').all(),
+      chapters: db.prepare('SELECT * FROM chapters ORDER BY id').all(),
+      analyses: db.prepare('SELECT * FROM chapter_analyses ORDER BY book_id').all(),
+    })
+    const before = annotationRows()
+    const state = bookState()
+    const remove = (annotationId: string, bookId = f.book.id) => f.context.annotations.deleteBookmark({ bookId, annotationId })
+
+    expect(remove('absent')).toBe(false)
+    expect(remove(selected.id, randomUUID())).toBe(false)
+    expect(remove('other-book')).toBe(false)
+    expect(remove('highlight')).toBe(false)
+    expect(remove('other-book', otherId)).toBe(false)
+    expect(remove('epub-bookmark', epubId)).toBe(false)
+    expect(annotationRows()).toEqual(before)
+    expect(remove(selected.id)).toBe(true)
+    expect(remove(selected.id)).toBe(false)
+    expect(annotationRows()).toEqual(before.filter((row) => row.id !== selected.id))
+    expect(bookState()).toEqual(state)
+    expect(await readFile(source, 'utf8')).toBe(body)
+    expect(await readFile(f.filename, 'utf8')).toBe(body)
+
+    f.database.connection.close()
+    f.database.connection.open()
+    expect(remove(selected.id)).toBe(false)
+    await f.context.books.restoreDeleted(otherId)
+    expect(remove('other-book', otherId)).toBe(true)
+  })
+
+  it('正文文件缺失也可按 ID 删除已失效的书签', async () => {
+    const f = await setup()
+    const bookmark = await f.create(0)
+    f.database.connection.database.prepare('UPDATE annotations SET orphaned = 1 WHERE id = ?').run(bookmark.id)
+    await unlink(f.filename)
+    expect(f.context.annotations.deleteBookmark({ bookId: f.book.id, annotationId: bookmark.id })).toBe(true)
+    expect(f.count()).toBe(0)
   })
 })
