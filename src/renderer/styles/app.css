@@ -107,6 +107,43 @@ dialog {
 
 dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, transparent); }
 
+.theme-dialog {
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+}
+.theme-dialog h2 { margin: 0; font-size: 18px; }
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.theme-option:hover { background: var(--color-hover); }
+.theme-option:has(input:checked) { border-color: var(--color-accent); background: var(--color-active); }
+.theme-option input { margin: 0; accent-color: var(--color-accent); }
+.theme-options[aria-disabled="true"] .theme-option { cursor: wait; }
+.theme-dialog-error, .theme-dialog-actions { display: flex; gap: 8px; margin-top: 16px; }
+.theme-dialog-error { align-items: center; padding: 8px; color: var(--color-error); background: var(--color-error-surface); border-radius: 8px; }
+.theme-dialog-error p { flex: 1; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.theme-dialog-actions { justify-content: flex-end; }
+.theme-dialog .secondary-button:disabled { opacity: .55; cursor: default; }
+
 ::selection { color: var(--color-selection-text); background-color: var(--color-selection-surface); }
 
 :is(button, input, select, textarea, a):focus-visible {
@@ -128,6 +165,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   max-width: 1180px;
   margin: 0 auto 48px;
 }
+
+.library-actions { display: flex; flex-shrink: 0; gap: 10px; white-space: nowrap; }
 
 .eyebrow {
   margin: 0 0 12px;
@@ -347,6 +386,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .back-button { justify-self: start; padding: 8px 10px; }
 
 .reader-tools { display: flex; justify-self: end; align-items: center; gap: 12px; }
+.theme-trigger { padding: 8px; white-space: nowrap; }
 .font-controls { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11px; }
 .font-controls button { width: 34px; height: 34px; }
 .font-controls span { min-width: 26px; text-align: center; }
@@ -514,6 +554,9 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 @media (max-width: 820px) {
   .library-page { padding-inline: 30px; }
   .library-header { align-items: center; }
+  .reader-toolbar { column-gap: 10px; padding-inline: 16px; }
+  .reader-navigation, .reader-tools { gap: 6px; }
+  .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: 8px; }
   .reader-content { width: calc(100% - 48px); }
   .task-status-panel { padding-inline: 16px; }
   .task-status-list { grid-template-columns: 1fr; }

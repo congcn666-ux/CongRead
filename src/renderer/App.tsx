@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { ThemeDialog } from './components/ThemeDialog'
 import { LibraryPage } from './pages/LibraryPage'
 import { ReaderPage } from './pages/ReaderPage'
 import { runCloseFlush } from './services/close-coordinator'
@@ -9,6 +10,7 @@ export function App() {
   const page = useAppStore((state) => state.page)
   const themeMode = useAppStore((state) => state.themeMode)
   const initialize = useAppStore((state) => state.initialize)
+  const themeDialog = useRef<HTMLDialogElement>(null)
 
   useLayoutEffect(() => {
     const root = document.documentElement
@@ -36,12 +38,19 @@ export function App() {
     void runCloseFlush().finally(() => window.congRead.confirmClose())
   }), [])
 
+  const openTheme = () => {
+    const dialog = themeDialog.current
+    dialog?.showModal()
+    dialog?.querySelector<HTMLInputElement>('input:checked')?.focus()
+  }
+
   return (
     <div className="application-frame">
       <div className="application-content">
-        {page === 'library' ? <LibraryPage /> : <ReaderPage />}
+        {page === 'library' ? <LibraryPage onOpenTheme={openTheme} /> : <ReaderPage onOpenTheme={openTheme} />}
       </div>
       <TaskStatusPanel />
+      <ThemeDialog dialogRef={themeDialog} />
     </div>
   )
 }

@@ -25,7 +25,7 @@ beforeEach(() => {
 })
 afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function open() {
-  render(<ReaderPage />)
+  render(<ReaderPage onOpenTheme={() => undefined} />)
   await screen.findByRole('heading', { name: book.title })
   // DOM presence alone does not mean React has flushed the passive restore effect.
   await waitFor(() => expect(frames.size).toBe(1))

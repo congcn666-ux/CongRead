@@ -26,6 +26,27 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   let { electronApp, page } = await launchApp(userDataPath)
 
   await expect(page.getByText('书架还是空的')).toBeVisible()
+  const themeButton = page.getByRole('button', { name: '主题', exact: true })
+  const themeDialog = page.getByRole('dialog', { name: '阅读主题' })
+  const system = themeDialog.getByRole('radio', { name: '跟随系统' })
+  const sepia = themeDialog.getByRole('radio', { name: '护眼' })
+  await themeButton.press('Enter')
+  await expect(system).toBeFocused()
+  await system.press('ArrowRight')
+  const light = themeDialog.getByRole('radio', { name: '浅色' })
+  await expect(light).toBeChecked()
+  await expect(themeDialog.getByRole('group', { name: '主题模式' })).not.toHaveAttribute('aria-disabled', 'true')
+  await light.press('ArrowRight')
+  await expect(sepia).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
+  await expect.poll(() => page.evaluate(() => window.congRead.getSettings())).toEqual({
+    ok: true, value: { fontSize: 20, themeMode: 'sepia' },
+  })
+  await page.screenshot({ path: testInfo.outputPath('theme-shelf.png') })
+  await sepia.press('Escape')
+  await expect(themeDialog).toBeHidden()
+  await expect(themeButton).toBeFocused()
+
   await page.getByRole('button', { name: '选择 TXT 文件' }).click()
   await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()
   await page.getByRole('button', { name: '打开《长夜样书》' }).click()
@@ -33,6 +54,28 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
 
   await page.getByRole('button', { name: '增大字号' }).click()
   await expect(page.getByText('22')).toBeVisible()
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+  await expect.poll(() => page.locator('.reader-toolbar').evaluate((toolbar) => {
+    const header = toolbar.getBoundingClientRect()
+    const title = toolbar.querySelector('h1')!
+    return title.clientWidth > 0 && title.scrollWidth <= title.clientWidth && [...toolbar.querySelectorAll('button')].every((button) => {
+      const rect = button.getBoundingClientRect()
+      return rect.left >= header.left && rect.right <= header.right
+    })
+  })).toBe(true)
+  await themeButton.press('Enter')
+  await expect(sepia).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('theme-reader-narrow.png') })
+  await themeDialog.getByRole('button', { name: '恢复默认' }).press('Enter')
+  await expect(system).toBeChecked()
+  await expect.poll(() => page.evaluate(() => window.congRead.getSettings())).toEqual({
+    ok: true, value: { fontSize: 22, themeMode: 'system' },
+  })
+  await themeDialog.getByRole('button', { name: '关闭' }).press('Enter')
+  await expect(themeDialog).toBeHidden()
+  await expect(themeButton).toBeFocused()
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
+
   const reader = page.getByTestId('reader-scroll')
   const readingProgress = page.getByRole('progressbar', { name: '阅读进度' })
   await reader.evaluate((element) => {

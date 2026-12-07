@@ -10,6 +10,7 @@ interface AppState {
   selectedBookId: string | null
   fontSize: number
   themeMode: ThemeMode
+  savingTheme: boolean
   loading: boolean
   error: string | null
   initialize(): Promise<void>
@@ -18,6 +19,7 @@ interface AppState {
   returnToLibrary(): Promise<void>
   deleteBook(bookId: string): Promise<void>
   setFontSize(fontSize: number): Promise<void>
+  setThemeMode(themeMode: ThemeMode): Promise<string | null>
   updateBook(book: Book): void
   setError(message: string | null): void
 }
@@ -28,6 +30,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedBookId: null,
   fontSize: DEFAULT_FONT_SIZE,
   themeMode: DEFAULT_THEME_MODE,
+  savingTheme: false,
   loading: true,
   error: null,
 
@@ -98,6 +101,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     set({ fontSize: result.value.fontSize })
+  },
+
+  async setThemeMode(themeMode) {
+    const { themeMode: previous, savingTheme } = get()
+    if (savingTheme || themeMode === previous) return null
+    set({ themeMode, savingTheme: true })
+
+    let error: string | null = null
+    try {
+      const result = await window.congRead.updateSettings({ themeMode })
+      if (!result.ok) error = result.error.message
+    } catch {
+      error = '主题保存失败，请重试。'
+    }
+    set({ themeMode: error === null ? themeMode : previous, savingTheme: false })
+    return error
   },
 
   updateBook(book) {

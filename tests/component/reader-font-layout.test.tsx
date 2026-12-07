@@ -28,7 +28,7 @@ it('调整字号后，已挂载的跨块命中仍按长段的实测高度连续�
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
     updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22, themeMode: 'system' } }),
   } as unknown as CongReadApi
-  render(<ReaderPage />)
+  render(<ReaderPage onOpenTheme={() => undefined} />)
   const continuation = await screen.findByText('🚀Q边界之后。')
   await waitFor(() => expect(continuation).toHaveStyle({ transform: 'translateY(2800px)' }))
   fireEvent.click(screen.getByRole('button', { name: '增大字号' }))

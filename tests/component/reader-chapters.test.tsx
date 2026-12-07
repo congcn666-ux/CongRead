@@ -48,7 +48,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 async function flush() { const callbacks = [...frames.values()]; frames.clear(); await act(async () => { for (const callback of callbacks) callback(0) }) }
 async function open() {
-  render(<ReaderPage />)
+  render(<ReaderPage onOpenTheme={() => undefined} />)
   await screen.findByRole('heading', { name: book.title })
   await flush(); scrollToIndex.mockClear()
   const reader = screen.getByTestId('reader-scroll')
@@ -246,7 +246,7 @@ describe('目录与阅读位置会话', () => {
   })
 
   it('键盘打开/Escape关闭恢复触发器焦点，重开后可按Enter跳转', async () => {
-    render(<ReaderPage />)
+    render(<ReaderPage onOpenTheme={() => undefined} />)
     const trigger = await screen.findByRole('button', { name: '目录' })
     const user = userEvent.setup()
     trigger.focus(); await user.keyboard('{Enter}')

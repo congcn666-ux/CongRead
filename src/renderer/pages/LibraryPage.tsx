@@ -1,6 +1,7 @@
 import type { Book } from '../../shared/models'
 import { useAppStore } from '../stores/app-store'
 import { ErrorBanner } from '../components/ErrorBanner'
+import { ThemeButton } from '../components/ThemeDialog'
 
 function formatRecentTime(book: Book): string {
   const date = new Date(book.lastReadAt ?? book.importedAt)
@@ -11,7 +12,7 @@ function formatRecentTime(book: Book): string {
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-export function LibraryPage() {
+export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { books, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
 
   const confirmDelete = async (book: Book) => {
@@ -28,10 +29,13 @@ export function LibraryPage() {
           <h1>CongRead</h1>
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
-        <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
-          <span aria-hidden="true">＋</span>
-          {loading ? '处理中…' : '导入 TXT'}
-        </button>
+        <div className="library-actions">
+          <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
+          <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
+            <span aria-hidden="true">＋</span>
+            {loading ? '处理中…' : '导入 TXT'}
+          </button>
+        </div>
       </header>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />

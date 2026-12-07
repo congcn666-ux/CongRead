@@ -76,6 +76,13 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
   }
 }
 
+function mockModal(container: HTMLElement) {
+  const dialog = container.querySelector('dialog')!
+  // JSDOM has no native dialog methods. The Electron test covers Escape and focus restoration.
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => { dialog.open = false }
+}
+
 describe('应用关键组件流程', () => {
   let systemTheme: EventTarget & { matches: boolean }
 
@@ -88,10 +95,86 @@ describe('应用关键组件流程', () => {
       selectedBookId: null,
       fontSize: DEFAULT_FONT_SIZE,
       themeMode: DEFAULT_THEME_MODE,
+      savingTheme: false,
       loading: true,
       error: null,
     })
     vi.stubGlobal('confirm', vi.fn(() => true))
+  })
+
+  it('立即预览主题，只保存主题字段并协调并发，恢复默认后继续跟随系统', async () => {
+    type SaveResult = Awaited<ReturnType<CongReadApi['updateSettings']>>
+    let resolveSave!: (result: SaveResult) => void
+    const pendingSave = new Promise<SaveResult>((resolve) => { resolveSave = resolve })
+    const updateSettings = vi.fn<CongReadApi['updateSettings']>().mockReturnValueOnce(pendingSave)
+      .mockResolvedValueOnce({ ok: true, value: { fontSize: 32, themeMode: 'system' } })
+    window.congRead = mockApi({ updateSettings })
+    const user = userEvent.setup()
+    mockModal(render(<App />).container)
+    await screen.findByText('书架还是空的')
+    await user.click(screen.getByRole('button', { name: '主题' }))
+    const guard = screen.getByRole('group', { name: '主题模式' })
+    const system = screen.getByRole('radio', { name: '跟随系统' })
+    const sepia = screen.getByRole('radio', { name: '护眼' })
+    const dark = screen.getByRole('radio', { name: '深色' })
+    const reset = screen.getByRole('button', { name: '恢复默认' })
+    expect(system).toHaveFocus()
+    expect(reset).toBeDisabled()
+
+    await user.click(sepia)
+    expect(sepia).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sepia')
+    expect(guard).toHaveAttribute('aria-disabled', 'true')
+    expect(reset).toBeDisabled()
+    await user.click(dark)
+    expect(sepia).toBeChecked()
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ themeMode: 'sepia' })
+
+    systemTheme.matches = true
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sepia')
+    await act(async () => resolveSave({ ok: true, value: { fontSize: 32, themeMode: 'sepia' } }))
+    expect(useAppStore.getState().fontSize).toBe(DEFAULT_FONT_SIZE)
+    expect(reset).toBeEnabled()
+
+    await user.click(reset)
+    expect(system).toBeChecked()
+    expect(updateSettings).toHaveBeenNthCalledWith(2, { themeMode: 'system' })
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    systemTheme.matches = false
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(useAppStore.getState().fontSize).toBe(DEFAULT_FONT_SIZE)
+  })
+
+  it('保存失败时还原原主题，并在弹窗内重试直到保存成功', async () => {
+    const updateSettings = vi.fn<CongReadApi['updateSettings']>()
+      .mockResolvedValueOnce({ ok: false, error: { code: 'STORAGE_FAILED', message: '阅读设置保存失败。' } })
+      .mockRejectedValueOnce(new Error('IPC disconnected'))
+      .mockResolvedValueOnce({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: 'dark' } })
+    window.congRead = mockApi({ updateSettings })
+    const user = userEvent.setup()
+    mockModal(render(<App />).container)
+    await screen.findByText('书架还是空的')
+    await user.click(screen.getByRole('button', { name: '主题' }))
+    await user.click(screen.getByRole('radio', { name: '深色' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('阅读设置保存失败。')
+    expect(screen.getByRole('radio', { name: '跟随系统' })).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    systemTheme.matches = true
+    systemTheme.dispatchEvent(new Event('change'))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('主题保存失败，请重试。')
+    expect(screen.getByRole('radio', { name: '跟随系统' })).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(screen.getByRole('radio', { name: '深色' })).toBeChecked()
+    expect(updateSettings.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ themeMode: 'dark' }]))
+    await user.click(screen.getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   afterEach(() => vi.unstubAllGlobals())

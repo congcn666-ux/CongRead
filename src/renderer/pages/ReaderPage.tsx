@@ -6,6 +6,7 @@ import type { BookContent } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
+import { ThemeButton } from '../components/ThemeDialog'
 import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
@@ -18,7 +19,7 @@ import { useAppStore } from '../stores/app-store'
 
 const SAVE_DELAY_MS = 1_500
 
-export function ReaderPage() {
+export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const {
     selectedBookId,
     fontSize,
@@ -417,6 +418,7 @@ export function ReaderPage() {
         </div>
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
+          <ThemeButton className="toolbar-button theme-trigger" onOpen={onOpenTheme} />
           <div className="font-controls" aria-label="字号设置">
             <button
               className="toolbar-button font-small"
