@@ -65,6 +65,8 @@ export interface AnnotationRecord {
   id: string
   bookId: string
   kind: AnnotationKind
+  chapterId?: string | null
+  chapterTitle?: string | null
   start: Locator
   end: Locator | null
   quote: string | null
@@ -81,6 +83,8 @@ export type AnnotationsListResponse = IpcResult<PageResponse<AnnotationRecord>>
 
 export interface AnnotationCreateRequest {
   bookId: string
+  /** The canonical body displayed by the reader when it captured start. */
+  contentHash?: string
   kind: AnnotationKind
   start: Locator
   end: Locator | null

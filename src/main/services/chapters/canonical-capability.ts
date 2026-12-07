@@ -41,7 +41,13 @@ export interface ChapterCanonicalCapability {
 }
 /** Read-only open/stat capability. Main may validate it but must never read its body. */
 export function openChapterCanonical(userData: string, bookId: string): ChapterCanonicalCapability {
-  if (normalizeImportPath(userData) !== userData || !isChapterGeneration(bookId)) throw new Error('Invalid canonical capability')
+  if (!isChapterGeneration(bookId)) throw new Error('Invalid canonical capability')
+  return openBookCanonical(userData, bookId)
+}
+
+/** Pin an imported (or migrated) TXT by file identity until its reader commits. */
+export function openBookCanonical(userData: string, bookId: string): ChapterCanonicalCapability {
+  if (normalizeImportPath(userData) !== userData || !isChapterGeneration(bookId.toLowerCase())) throw new Error('Invalid canonical capability')
   const directory = path.join(userData, 'books', bookId), filename = path.join(directory, 'content.txt')
   const folder = inspect(directory, 'directory'); settled(directory)
   const before = inspect(filename, 'file')

@@ -1,6 +1,7 @@
 import type { Book, ReaderSettings } from '../../shared/models'
 import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
+import type { SqliteAnnotationsRepository } from '../db/annotations-repository'
 
 export interface LibraryRepositoryContract {
   readonly importBackend: 'legacy-json' | 'sqlite'
@@ -34,6 +35,7 @@ export interface SettingsRepositoryContract {
 }
 
 export interface RepositoryContext {
+  readonly annotations?: Pick<SqliteAnnotationsRepository, 'create'>
   readonly library: LibraryRepositoryContract
   readonly settings: SettingsRepositoryContract
   close(): void

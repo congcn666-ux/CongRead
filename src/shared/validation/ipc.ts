@@ -177,10 +177,23 @@ function isAnnotationKind(value: unknown): boolean {
   return value === 'bookmark' || value === 'highlight' || value === 'underline' || value === 'note'
 }
 
+function isAnnotationTimestamp(value: unknown): value is string {
+  if (!isBoundedString(value, MAX_TIMESTAMP_LENGTH)) return false
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString() === value
+}
+
 function isAnnotationRecord(value: unknown): value is AnnotationRecord {
   if (!isRecord(value) || !hasExactKeys(value, [
     'id', 'bookId', 'kind', 'start', 'end', 'quote', 'note', 'createdAt', 'updatedAt',
-  ])) return false
+  ], ['chapterId', 'chapterTitle'])) return false
+  if (Object.hasOwn(value, 'chapterId') !== Object.hasOwn(value, 'chapterTitle')) return false
+  if (Object.hasOwn(value, 'chapterId')) {
+    if (value.chapterId !== null && !isNonEmptyBoundedString(value.chapterId, MAX_IDENTIFIER_LENGTH)) return false
+    if (value.chapterTitle !== null && !isNonEmptyBoundedString(value.chapterTitle, MAX_TEXT_SNIPPET_LENGTH)) return false
+    if (value.chapterId !== null && value.chapterTitle === null) return false
+    if (!isAnnotationTimestamp(value.createdAt) || !isAnnotationTimestamp(value.updatedAt) || value.createdAt > value.updatedAt) return false
+  }
   return (
     isNonEmptyBoundedString(value.id, MAX_IDENTIFIER_LENGTH) &&
     isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) &&
@@ -292,7 +305,9 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.annotations.create:
-      return hasExactKeys(value, ['bookId', 'kind', 'start', 'end', 'quote', 'note']) &&
+      return hasExactKeys(value, ['bookId', 'kind', 'start', 'end', 'quote', 'note'], ['contentHash']) &&
+        (!Object.hasOwn(value, 'contentHash') || (typeof value.contentHash === 'string' &&
+          value.contentHash.length === 64 && /^[a-f0-9]{64}$/.test(value.contentHash))) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) && isLocator(value.start) &&
         (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) &&
         isNullableBoundedString(value.note)
@@ -346,7 +361,10 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.annotations.list:
       return isResult(value, (candidate) => isPageResponse(candidate, isAnnotationRecord))
     case V1_IPC_CHANNELS.annotations.create:
-      return isResult(value, isAnnotationRecord)
+      return isResult(value, (record) => isAnnotationRecord(record) && (request === undefined ||
+        (isRecord(request) && request.bookId === record.bookId && request.kind === record.kind &&
+          (request.kind !== 'bookmark' || !isTxtLocator(request.start) ||
+            (isTxtLocator(record.start) && request.start.offset === record.start.offset)))))
     case V1_IPC_CHANNELS.backup.create:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
         isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))

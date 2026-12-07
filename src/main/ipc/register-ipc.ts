@@ -10,6 +10,8 @@ import { SettingsRepository } from '../services/settings-repository'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
+import { V1_IPC_CHANNELS } from '../../shared/ipc'
+import { annotationCreateHandler } from './create-annotation'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -44,6 +46,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
   const registeredChannels: string[] = []
+  let disposed = false
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
     ipcMain.handle(channel, listener)
     registeredChannels.push(channel)
@@ -110,13 +113,15 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
+  register(V1_IPC_CHANNELS.annotations.create, annotationCreateHandler(userDataPath, repositories?.annotations, () => disposed))
+
   } catch (error) {
+    disposed = true
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
     repositories?.close()
     throw error
   }
 
-  let disposed = false
   return () => {
     if (disposed) return
     disposed = true

@@ -21,6 +21,7 @@ import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
 import { DATABASE_MIGRATIONS } from './schema'
 import { SqliteChaptersRepository } from './chapters-repository'
+import { SqliteAnnotationsRepository } from './annotations-repository'
 import { validateSearchBookFacts, type SearchFactSnapshot, type SearchBookFacts } from '../services/search/query-book'
 import { createIndexFactSnapshot, validateIndexBookPage, type IndexFactSnapshot } from '../services/search/index-facts'
 
@@ -593,6 +594,7 @@ export interface SqliteRepositoryContext extends RepositoryContext {
   readonly books: SqliteBookRepository
   readonly readerSettings: SqliteReaderSettingsRepository
   readonly chapters: SqliteChaptersRepository
+  readonly annotations: SqliteAnnotationsRepository
 }
 
 export function createSqliteRepositoryContext(
@@ -604,5 +606,6 @@ export function createSqliteRepositoryContext(
   const readerSettings = new SqliteReaderSettingsRepository(connection, now)
   const library = new SqliteLibraryRepository(books)
   const chapters = new SqliteChaptersRepository(connection, now)
-  return Object.freeze({ books, readerSettings, chapters, library, settings: readerSettings, close: () => connection.close() })
+  const annotations = new SqliteAnnotationsRepository(connection, now)
+  return Object.freeze({ books, readerSettings, chapters, annotations, library, settings: readerSettings, close: () => connection.close() })
 }
