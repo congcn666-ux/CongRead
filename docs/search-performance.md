@@ -6,7 +6,7 @@
 
 计时在实际应用 Renderer 内，从调用 `window.congRead.search.query` 之前到 Promise 返回之后。包括 Preload 请求/响应校验、双向 IPC、发送者和输入校验、Main 当前事实/缓存身份复核、真实只读查询线程的启动/关闭、SQLite/FTS 候选与原文复核、精确总数、排序、分页、Locator 和有界高亮片段生成。不使用旧尖峰 SQL 代替生产查询，不在 Main 扫描整本，不复用测试假结果，不预热/丢弃首轮。
 
-这是模块 04 的首批结果到达 Renderer 的底座基准，**不含尚未实现的 F02 搜索面板布局/绘制与交互**。F02 必须对真实搜索面板再次验收用户首屏，不能凭本报告勾选功能模块。FTS5 + 原文复核方案曾暴露英文查询余量不足，优化真实原文匹配后已重新通过开发及新 ASAR 基准；失败历史保留在下文，后续格式、来源或 UI 增加后仍须重测。
+这是模块 04 的首批结果到达 Renderer 的底座基准。F02 搜索面板的布局、绘制与交互用下文的 `--reader` 模式单独验证。FTS5 + 原文复核方案曾暴露英文查询余量不足，优化真实原文匹配后已重新通过开发及新 ASAR 基准。失败历史保留在下文，后续格式、来源或 UI 增加后仍须重测。
 
 ## 复现方法
 
@@ -95,3 +95,21 @@ F02-04A 首次完整验证有 1,763 项测试、文档和 36 项真实桌面流�
 ## 2026-11-27 导航与缓存发布协调回归
 
 完整开发验证和新 Windows ASAR 分别完成同一 10 MiB 样本的 64 次 IPC 查询，结果全部正确，最慢分别为 222.8 ms 和 244.8 ms，两次命令退出 0。开发验证通过 1,820 项自动化测试和 38 项真实桌面流程，新包通过 33 项桌面专项。查询与状态读取在缓存原子提交前按单书协调，相关真实线程故障和此前包验收失败见[搜索缓存说明](./search-cache.md)。原始结果在 `playwright-report/verify-f02-navigation-cache-access*` 与 `packaged-f02-navigation-cache-access*`。界面提交到首屏绘制将在后续独立测量。
+## 阅读器画面首屏（F02-08）
+
+```text
+npm run test:search-benchmark -- --reader
+npm run test:search-benchmark -- --reader --packaged
+```
+
+两种构建分别使用 10 MiB 已索引样本、相同的 8 类关键词和每类 8 轮。每轮重新打开搜索面板，填写关键词后立即按 Enter。记录 Renderer 中受信按键事件的时间和结果区域依次进入等待、搜索中、正确终态的变化。独立原文扫描校验精确总数、首批 20 项的原文匹配与上下文，以及缺失词的空结果。开发版和程序包分别启动仅测试用的书库，原文件、受控正文、索引及书籍事实在测量前后做完整性核对。
+
+画面采集使用 Chromium DevTools 的 PNG 帧事件。按键后先被动采集，再停止采集并请求参照截图，以免截图触发重绘进入计时。核对状态文字、首条可见命中标记和列表可见区域。零结果只核对状态文字。空闲画面的同一区域是负对照。测试启动参数统一到 sRGB，像素比较保持精确。
+
+指标 `reader-enter-to-first-observed-result-frame-upper-bound` 使用最早符合参照的采集帧时间戳。当前 [Chromium 152 实现](https://github.com/chromium/chromium/blob/152.0.7977.65/content/browser/devtools/protocol/page_handler.cc#L145-L170) 在合成画面被采集后、编码前设置该时间戳，因此可作为正确画面已被绘制的保守上界。采集可能比实际绘制晚或跳过帧。PNG 解码和断言在计时之外，系统桌面合成、物理屏幕和硬件键盘延迟也不在本次范围内。测试按帧时间戳而非传输顺序选取起止，并核对采集期间 Windows 窗口始终可见且未获焦。
+
+首轮诊断（2026-12-07）：未固定颜色空间时，状态文字像素精确匹配，命中区域每像素最大通道差为 2，未生成首屏耗时。固定 sRGB、每轮重新打开面板并按帧时间比较后，开发版 64 次全部正确且达标，最慢 225.8 ms。Windows x64 ASAR 的 64 次结果全部正确，其中长中文第 5 轮为 335.2 ms，超过 300 ms。对应原始证据为 `playwright-report/f02-reader-frame-diagnostic-dev.log` 和 `playwright-report/f02-reader-frame-order-*`，继续测量时保留这些结果。
+
+被动采集的第一轮开发版最慢 261.3 ms。ASAR 的 64 次正确，其中单字第 7 轮为 571.3 ms。该轮从 Enter 到 DOM 结果提交为 558.1 ms，采集的时间戳再晚 13.2 ms，超时主要发生在结果进入界面之前，尚未定位到更细的原因。全部轮次保存在 `playwright-report/f02-reader-frame-passive-*`。
+
+最终验证在输入到 Enter 的实际间隔和两个时钟偏差均通过检查后，开发版、Windows x64 ASAR 各 64 轮全部正确且达标，最慢分别为 236.6 ms 和 269.0 ms。保留首轮和全部样本，两个命令退出码均为 0。结果为 `playwright-report/f02-reader-frame-final-dev.json` 与 `playwright-report/f02-reader-frame-final-asar.json`，逐轮的加载、DOM 提交和采集耗时在同名 `.log` 中。性能波动的原因仍未确定。

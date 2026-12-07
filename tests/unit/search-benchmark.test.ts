@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
 import { SearchRepository } from '../../src/main/services/search/repository'
 import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
-import { createBenchmarkFixture, checkBenchmarkPage, summarizeBenchmark, SEARCH_BENCHMARK_CASES,
+import { createBenchmarkFixture, checkBenchmarkPage, summarizeBenchmark, expectedReaderPage, readerFrameElapsed, SEARCH_BENCHMARK_CASES,
   SEARCH_BENCHMARK_BYTES, SEARCH_BENCHMARK_LIMIT_MS, SEARCH_BENCHMARK_PAGE_SIZE, SEARCH_BENCHMARK_ROUNDS,
   type BenchmarkMeasurement } from '../performance/search-benchmark'
 const connections: DatabaseConnection[] = []
@@ -41,6 +41,30 @@ describe('正式搜索首屏基准契约', () => {
   it('真实 Repository 的总数、前 20 个位置、格式定位、高亮及缺失词均通过独立 oracle', () => {
     const f = fixture()
     for (const value of f.cases) expect(checkBenchmarkPage(f.query(value.keyword), f.book.id, value.keyword, value.expected), value.id).toBe(true)
+  })
+  it('Reader 首屏独立原文校验保留顺序、大小写、页内截断、代理对与无结果状态', () => {
+    const text = 'abC' + 'x'.repeat(24) + '🚀' + 'x'.repeat(23) + 'AbC' + 'y'.repeat(79) + '🌙尾'
+    const offset = text.indexOf('AbC')
+    const page = expectedReaderPage(text, 'ABC', { total: 2, offsets: [0, offset] })
+    expect(page.status).toBe('共 2 处匹配，尚未定位。显示第 1–2 项。')
+    expect(page.rows[0]).toMatchObject({ number: '1.', before: '', match: 'abC' })
+    expect(page.rows[1]).toEqual({ number: '2.', before: '…' + 'x'.repeat(23), match: 'AbC', after: 'y'.repeat(79) + '…' })
+    expect(expectedReaderPage(text, '不存在', { total: 0, offsets: [] })).toEqual({ status: '未找到匹配内容。', rows: [] })
+    const acrossChunk = 'a'.repeat(4095) + '🚀理' + '句'.repeat(82)
+    expect(expectedReaderPage(acrossChunk, '理', { total: 1, offsets: [4097] }).rows[0])
+      .toEqual({ number: '1.', before: '🚀', match: '理', after: '句'.repeat(80) + '…' })
+  })
+  it('以真实合成帧时间结束计时，拒绝缺失时间戳、错序状态和提交前帧', () => {
+    const start = 1_800_000_000_000
+    expect(readerFrameElapsed(start, start + 1, start + 100, (start + 110) / 1000)).toBe(110)
+    for (const [enter, loading, ready, frame] of [[start, start - 1, start, start / 1000], [start, start + 1, start, start / 1000],
+      [start, start + 1, start + 100, (start + 99) / 1000], [start, start, start, NaN], [0, 0, 0, 0]] as const) {
+      expect(() => readerFrameElapsed(enter, loading, ready, frame)).toThrow('Invalid reader frame chronology')
+    }
+    const script = readFileSync(path.resolve('scripts/reader-search-benchmark.mjs'), 'utf8')
+    expect(script).toContain("cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 })")
+    expect(script).toContain("cdp.send('Page.screencastFrameAck', { sessionId })")
+    expect(script).toContain('!event.isTrusted')
   })
   it.each(['total', 'matchOffset', 'locator', 'book', 'count', 'cursor', 'snippet', 'coverage', 'state'] as const)('拒绝快速但错误的 %s 响应', (mode) => {
     const f = fixture(), testCase = f.cases[0]!, page = structuredClone(f.query(testCase.keyword))

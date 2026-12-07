@@ -6,10 +6,13 @@ import { createHash } from 'node:crypto'
 import { cpus, release, tmpdir, totalmem } from 'node:os'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
+import { measureReaderSearch } from './reader-search-benchmark.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), args = process.argv.slice(2)
-const packaged = args.length === 1 && args[0] === '--packaged'
-if (args.length && !packaged) throw new Error('Usage: npm run test:search-benchmark -- [--packaged]')
+const packaged = args.includes('--packaged'), reader = args.includes('--reader')
+if (new Set(args).size !== args.length || args.some((arg) => !['--packaged', '--reader'].includes(arg))) {
+  throw new Error('Usage: npm run test:search-benchmark -- [--packaged] [--reader]')
+}
 if (packaged && process.platform !== 'win32') throw new Error('Packaged benchmark currently supports Windows only')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 async function run() {
@@ -18,7 +21,7 @@ async function run() {
     ssr: path.join(root, 'tests/performance/search-benchmark.ts'), outDir: output, emptyOutDir: true,
     rollupOptions: { output: { format: 'cjs', entryFileNames: 'benchmark.cjs' } },
   } })
-  const { createBenchmarkFixture, checkBenchmarkPage, summarizeBenchmark, SEARCH_BENCHMARK_ROUNDS, SEARCH_BENCHMARK_PAGE_SIZE } =
+  const { createBenchmarkFixture, checkBenchmarkPage, summarizeBenchmark, expectedReaderPage, readerFrameElapsed, SEARCH_BENCHMARK_ROUNDS, SEARCH_BENCHMARK_PAGE_SIZE } =
     createRequire(import.meta.url)(path.join(output, 'benchmark.cjs'))
   const fixture = createBenchmarkFixture(), directory = await files.mkdtemp(path.join(tmpdir(), 'congread-search-benchmark-'))
   // Never accept an arbitrary cleanup or production data path from arguments/environment.
@@ -30,7 +33,7 @@ async function run() {
     const env = { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: userData, CONGREAD_E2E_IMPORT_PATH: source }
     for (const key of ['ELECTRON_RUN_AS_NODE', 'CONGREAD_SEARCH_SPIKE_TOKEN', 'CONGREAD_SQLITE_SMOKE_TOKEN']) delete env[key]
     app = await electron.launch({ executablePath: packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : createRequire(import.meta.url)('electron'),
-      args: packaged ? [] : [root], env, timeout: 30_000 })
+      args: [...(reader ? ['--force-color-profile=srgb'] : []), ...(packaged ? [] : [root])], env, timeout: 30_000 })
     const runtime = await app.evaluate(({ app }) => {
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite'), memory = new DatabaseSync(':memory:')
       try { return { electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome,
@@ -65,7 +68,24 @@ async function run() {
     if (book.contentHash !== fixture.sample.sha256 || book.contentLength !== fixture.sample.utf16Units) throw new Error('Benchmark sample changed')
     const beforeBook = JSON.stringify(book), measurements = [], cacheFile = path.join(userData, 'search-cache', `${book.id}.sqlite`)
     const beforeCache = hash(await files.readFile(cacheFile))
-    for (const testCase of fixture.cases) {
+    if (reader) {
+      const guard = process.platform !== 'win32' ? null : await app.evaluateHandle(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        const valid = () => !window.isDestroyed() && window.isVisible() && !window.isMinimized() &&
+          window.getOpacity() === 1 && !window.isFocusable() && !window.isFocused()
+        if (!valid()) throw new Error('Invalid background test window')
+        let interrupted = false
+        const interrupt = () => { interrupted = true }
+        const events = ['hide', 'minimize', 'focus']
+        for (const event of events) window.on(event, interrupt)
+        return { finish: () => {
+          for (const event of events) window.off(event, interrupt)
+          return !interrupted && valid()
+        } }
+      })
+      measurements.push(...await measureReaderSearch(page, fixture, SEARCH_BENCHMARK_ROUNDS, expectedReaderPage, readerFrameElapsed))
+      if (guard && !await guard.evaluate(({ finish }) => finish())) throw new Error('Background test window was interrupted')
+    } else for (const testCase of fixture.cases) {
       const samplesMs = []; let correct = true, total = 0
       for (let round = 0; round < SEARCH_BENCHMARK_ROUNDS; round++) {
         const result = await page.evaluate(async ({ bookId, keyword, pageSize }) => {
@@ -85,7 +105,7 @@ async function run() {
       hash(await files.readFile(source)) !== fixture.sample.sha256 ||
       hash(await files.readFile(path.join(userData, 'books', book.id, 'content.txt'))) !== fixture.sample.sha256) throw new Error('Benchmark modified read-only data')
     const summary = summarizeBenchmark(measurements)
-    const report = { ...summary, runtime, machine: { osRelease: release(), cpu: cpus()[0]?.model ?? 'unknown', logicalCpus: cpus().length, ramBytes: totalmem() },
+    const report = { ...summary, ...(reader ? { metric: 'reader-enter-to-first-observed-result-frame-upper-bound' } : {}), runtime, machine: { osRelease: release(), cpu: cpus()[0]?.model ?? 'unknown', logicalCpus: cpus().length, ramBytes: totalmem() },
       sample: fixture.sample, cacheBytes: (await files.stat(cacheFile)).size }
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (!report.passed) process.exitCode = 1

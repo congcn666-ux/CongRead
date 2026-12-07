@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isSearchPage, type SearchPage } from '../../src/shared/search'
 import { createSpikeSample, literalOracle } from '../../src/main/services/search/fts-spike'
+export { expectedReaderPage, readerFrameElapsed } from './reader-frame'
 
 export const SEARCH_BENCHMARK_LIMIT_MS = 300
 export const SEARCH_BENCHMARK_ROUNDS = 8
