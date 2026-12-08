@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ThemeDialog } from './components/ThemeDialog'
 import { LibraryPage } from './pages/LibraryPage'
 import { ReaderPage } from './pages/ReaderPage'
@@ -38,11 +38,11 @@ export function App() {
     void runCloseFlush().finally(() => window.congRead.confirmClose())
   }), [])
 
-  const openTheme = () => {
+  const openTheme = useCallback(() => {
     const dialog = themeDialog.current
     dialog?.showModal()
     dialog?.querySelector<HTMLInputElement>('input:checked')?.focus()
-  }
+  }, [])
 
   return (
     <div className="application-frame">

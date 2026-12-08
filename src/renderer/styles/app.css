@@ -486,15 +486,21 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 }
 
 .reader-content {
+  --reader-default-font-family: Georgia, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", serif;
+  --reader-horizontal-gutters: 80px;
   position: relative;
-  width: min(760px, calc(100% - 80px));
+  width: min(var(--reader-content-width), calc(100% - var(--reader-horizontal-gutters)));
   margin: 0 auto;
   padding-top: 54px;
   color: var(--color-reading-text);
-  font-family: Georgia, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", serif;
-  line-height: 1.9;
+  font-family: var(--reader-font-family, var(--reader-default-font-family));
+  font-size: var(--reader-font-size);
+  line-height: var(--reader-line-height);
+  text-align: var(--reader-text-align);
   letter-spacing: .012em;
 }
+
+.text-block[data-paragraph-end] { padding-block-end: var(--reader-paragraph-spacing); }
 
 .text-block {
   position: absolute;
@@ -557,7 +563,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   .reader-toolbar { column-gap: 10px; padding-inline: 16px; }
   .reader-navigation, .reader-tools { gap: 6px; }
   .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: 8px; }
-  .reader-content { width: calc(100% - 48px); }
+  .reader-content { --reader-horizontal-gutters: 48px; }
   .task-status-panel { padding-inline: 16px; }
   .task-status-list { grid-template-columns: 1fr; }
 }

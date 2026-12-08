@@ -1,15 +1,13 @@
 import { create } from 'zustand'
-import type { Book, ThemeMode } from '../../shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
+import type { Book, ReaderSettings, ThemeMode } from '../../shared/models'
+import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
 
 type Page = 'library' | 'reader'
 
-interface AppState {
+interface AppState extends ReaderSettings {
   page: Page
   books: Book[]
   selectedBookId: string | null
-  fontSize: number
-  themeMode: ThemeMode
   savingTheme: boolean
   loading: boolean
   error: string | null
@@ -25,12 +23,13 @@ interface AppState {
 }
 
 const startupTheme = document.documentElement.dataset.theme
+let pendingFontSizeSave: Promise<number> | null = null
 
 export const useAppStore = create<AppState>((set, get) => ({
   page: 'library',
   books: [],
   selectedBookId: null,
-  fontSize: DEFAULT_FONT_SIZE,
+  ...DEFAULT_READER_SETTINGS,
   themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
   savingTheme: false,
   loading: true,
@@ -45,8 +44,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       loading: false,
       books: booksResult.ok ? sortBooksByRecent(booksResult.value) : [],
-      fontSize: settingsResult.ok ? settingsResult.value.fontSize : DEFAULT_FONT_SIZE,
-      themeMode: settingsResult.ok ? settingsResult.value.themeMode : DEFAULT_THEME_MODE,
+      ...(settingsResult.ok ? settingsResult.value : DEFAULT_READER_SETTINGS),
       error: !booksResult.ok
         ? booksResult.error.message
         : !settingsResult.ok
@@ -95,14 +93,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async setFontSize(fontSize) {
-    const previous = get().fontSize
+    const previous = pendingFontSizeSave ?? Promise.resolve(get().fontSize)
     set({ fontSize, error: null })
-    const result = await window.congRead.updateSettings({ fontSize })
-    if (!result.ok) {
-      set({ fontSize: previous, error: result.error.message })
-      return
+
+    const save = previous.then(async (savedFontSize) => {
+      let confirmedFontSize = savedFontSize
+      let error: string | null = null
+      try {
+        const result = await window.congRead.updateSettings({ fontSize })
+        if (result.ok) confirmedFontSize = result.value.fontSize
+        else error = result.error.message
+      } catch {
+        error = '字号保存失败，请重试。'
+      }
+      if (pendingFontSizeSave === save) set({ fontSize: confirmedFontSize, error })
+      return confirmedFontSize
+    })
+    pendingFontSizeSave = save
+    await save
+    if (pendingFontSizeSave === save) {
+      pendingFontSizeSave = null
     }
-    set({ fontSize: result.value.fontSize })
   },
 
   async setThemeMode(themeMode) {

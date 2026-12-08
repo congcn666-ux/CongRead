@@ -78,12 +78,14 @@ test('真实章节计算期间仍能调字号、滚动和绘制，再通过公�
           // its anchor lock through the same manual-input handler as the reader.
           for (let attempts = 0; attempts < 30; attempts++) {
             await frame()
-            if (document.querySelector<HTMLElement>('article.reader-content')?.style.fontSize === '22px') break
+            const content = document.querySelector('article.reader-content')
+            if (content && getComputedStyle(content).fontSize === '22px') break
           }
           scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 300 }))
           scroll.scrollTop = 100_000; scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
           await frame(); await frame()
-          observation.fontSize = document.querySelector<HTMLElement>('article.reader-content')?.style.fontSize ?? null
+          const content = document.querySelector('article.reader-content')
+          observation.fontSize = content ? getComputedStyle(content).fontSize : null
           observation.progress = Number(document.querySelector('[aria-label="阅读进度"][role="progressbar"]')?.getAttribute('aria-valuenow'))
           observation.scrollTop = scroll.scrollTop
           observation.renderedAt = performance.now()

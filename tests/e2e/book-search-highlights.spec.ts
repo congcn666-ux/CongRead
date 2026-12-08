@@ -297,6 +297,18 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     await expect.poll(() => savedOffset(page)).toBe(expectedOffset)
     const nextBlock = { paragraphStart: '🚀Q边界之后。', offset: 0, units: 3 }
     const previousBlock = { paragraphStart: '侧'.repeat(12), offset: 1498, units: 1 }
+    await expect.poll(() => page.getByTestId('reader-scroll').evaluate((reader, targets) => {
+      const blocks = Array.from(reader.querySelectorAll('.text-block'))
+      const rows = targets.map((start) => blocks.find((block) => block.textContent!.startsWith(start)))
+      const [first, next] = rows
+      if (!first || !next) return null
+      return {
+        padding: [first, next].map((row) => getComputedStyle(row).paddingBlockEnd),
+        gap: Math.abs(next.getBoundingClientRect().top - first.getBoundingClientRect().bottom),
+      }
+    }, [previousBlock.paragraphStart, nextBlock.paragraphStart])).toMatchObject({
+      padding: ['0px', '20px'], gap: expect.closeTo(0, 0),
+    })
     await expect.poll(async () => (await inspectRanges(page)).selected.map((range) => range.text).join('')).toBe(boundaryMatch)
     await expect.poll(async () => (await pixels(page, [previousBlock, nextBlock])).map((point) => point.selected > 5)).toEqual([true, true])
     await page.screenshot({ path: info.outputPath('search-highlight-cross-block.png') })

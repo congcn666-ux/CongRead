@@ -6,7 +6,7 @@ import { App } from '../../src/renderer/App'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const book: Book = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -90,16 +90,37 @@ describe('应用关键组件流程', () => {
     systemTheme = Object.assign(new EventTarget(), { matches: false })
     vi.stubGlobal('matchMedia', vi.fn(() => systemTheme))
     useAppStore.setState({
+      ...DEFAULT_READER_SETTINGS,
       page: 'library',
       books: [],
       selectedBookId: null,
-      fontSize: DEFAULT_FONT_SIZE,
-      themeMode: DEFAULT_THEME_MODE,
       savingTheme: false,
       loading: true,
       error: null,
     })
     vi.stubGlobal('confirm', vi.fn(() => true))
+  })
+
+  it('依次保存快捷字号，迟到结果只更新自己的字段且连续失败恢复已保存字号', async () => {
+    type SaveResult = Awaited<ReturnType<CongReadApi['updateSettings']>>
+    let resolveFirst!: (result: SaveResult) => void
+    const updateSettings = vi.fn<CongReadApi['updateSettings']>()
+      .mockReturnValueOnce(new Promise<SaveResult>((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ ok: false, error: { code: 'STORAGE_FAILED', message: '字号存储失败。' } })
+    window.congRead = mockApi({ updateSettings })
+
+    const first = useAppStore.getState().setFontSize(22)
+    const second = useAppStore.getState().setFontSize(24)
+    expect(useAppStore.getState().fontSize).toBe(24)
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ fontSize: 22 }))
+
+    useAppStore.setState({ themeMode: 'sepia', fontFamily: '思源宋体', lineHeight: 2.1 })
+    resolveFirst({ ok: false, error: { code: 'STORAGE_FAILED', message: '第一次写入失败。' } })
+    await Promise.all([first, second])
+    expect(updateSettings.mock.calls).toEqual([[{ fontSize: 22 }], [{ fontSize: 24 }]])
+    expect(useAppStore.getState()).toMatchObject({
+      fontSize: DEFAULT_FONT_SIZE, themeMode: 'sepia', fontFamily: '思源宋体', lineHeight: 2.1, error: '字号存储失败。',
+    })
   })
 
   it('立即预览主题，只保存主题字段并协调并发，恢复默认后继续跟随系统', async () => {

@@ -1,9 +1,10 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
 import type { BookContent } from '../../shared/models'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../shared/models'
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ThemeButton } from '../components/ThemeDialog'
@@ -19,16 +20,39 @@ import { useAppStore } from '../stores/app-store'
 
 const SAVE_DELAY_MS = 1_500
 
-export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
+function quoteFontFamily(fontFamily: string): string {
+  const escaped = fontFamily.replace(/["\\\u0000-\u001f\u007f]/g, (character) => '\\' + character.charCodeAt(0).toString(16) + ' ')
+  return '"' + escaped + '"'
+}
+
+export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const {
     selectedBookId,
+    fontFamily,
     fontSize,
+    lineHeight,
+    paragraphSpacing,
+    contentWidth,
+    textAlign,
     error,
     setFontSize,
     returnToLibrary,
     updateBook,
     setError,
-  } = useAppStore()
+  } = useAppStore(useShallow((state) => ({
+    selectedBookId: state.selectedBookId,
+    fontFamily: state.fontFamily,
+    fontSize: state.fontSize,
+    lineHeight: state.lineHeight,
+    paragraphSpacing: state.paragraphSpacing,
+    contentWidth: state.contentWidth,
+    textAlign: state.textAlign,
+    error: state.error,
+    setFontSize: state.setFontSize,
+    returnToLibrary: state.returnToLibrary,
+    updateBook: state.updateBook,
+    setError: state.setError,
+  })))
   const [content, setContent] = useState<BookContent | null>(null)
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
@@ -86,7 +110,9 @@ export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const virtualItems = visibleContent ? virtualizer.getVirtualItems() : []
   const { stop: stopSearchHighlights, publish: publishSearchHighlights, schedule: scheduleSearchHighlights } =
     useReaderSearchHighlights(scrollElementRef, searchOpen ? visibleContent : null, blocks)
-  useLayoutEffect(scheduleSearchHighlights, [fontSize, virtualItems, scheduleSearchHighlights])
+  useLayoutEffect(scheduleSearchHighlights, [
+    fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign, virtualItems, scheduleSearchHighlights,
+  ])
 
   const saveProgress = useCallback(async () => {
     if (!selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
@@ -268,7 +294,7 @@ export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
     const session = sessionRevisionRef.current
     const reflow = exactAnchorRef.current ? { revision, measured: false } : null
     fontReflowRef.current = reflow
-    await setFontSize(nextSize)
+    await setFontSize(clampFontSize(nextSize))
     requestAnimationFrame(() => {
       if (activeBookRef.current !== bookId || sessionRevisionRef.current !== session) return
       if (reflow && fontReflowRef.current !== reflow) return
@@ -390,6 +416,16 @@ export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
     return start.offset
   }
 
+  const contentStyle = {
+    height: `${virtualizer.getTotalSize()}px`,
+    '--reader-font-family': fontFamily === null ? undefined : `${quoteFontFamily(fontFamily)}, var(--reader-default-font-family)`,
+    '--reader-font-size': `${fontSize}px`,
+    '--reader-line-height': String(lineHeight),
+    '--reader-paragraph-spacing': `${paragraphSpacing}em`,
+    '--reader-content-width': `${contentWidth}px`,
+    '--reader-text-align': textAlign,
+  } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
+
   return (
     <main className="reader-page">
       <header className="reader-toolbar">
@@ -454,16 +490,19 @@ export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>
         <article
           className="reader-content"
-          style={{ height: `${virtualizer.getTotalSize()}px`, fontSize: `${fontSize}px` }}
+          style={contentStyle}
           aria-label={content.book.title}
         >
           {virtualItems.map((virtualItem) => {
             const block = blocks[virtualItem.index]
+            // A newline can occupy its own block at the size boundary.
+            const endsParagraph = block.text.endsWith('\n') && block.endOffset > 1 && content.text[block.endOffset - 2] !== '\n'
             return (
               <p
                 key={block.id}
                 ref={virtualizer.measureElement}
                 data-index={virtualItem.index}
+                data-paragraph-end={endsParagraph || undefined}
                 className="text-block"
                 style={{ transform: `translateY(${virtualItem.start}px)` }}
               >
@@ -476,4 +515,4 @@ export function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
       </div>
     </main>
   )
-}
+})

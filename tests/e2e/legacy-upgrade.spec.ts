@@ -93,7 +93,7 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   await electronApp.close()
 })
 
-test('旧字号非法时迁移保留其余设置，局部写入后重启仍可读取', async ({}, testInfo) => {
+test('旧字号非法时保留其余设置，重启后的正文应用保存的完整排版', async ({}, testInfo) => {
   const userDataPath = testInfo.outputPath('invalid-legacy-font')
   await seedLegacy010(userDataPath)
   const settingsPath = path.join(userDataPath, 'settings.json')
@@ -104,7 +104,7 @@ test('旧字号非法时迁移保留其余设置，局部写入后重启仍可�
     ...DEFAULT_READER_SETTINGS, themeMode: 'sepia', fontFamily: '思源宋体', contentWidth: 900,
   } as const
   const saved = {
-    ...imported, fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0, textAlign: 'justify',
+    ...imported, fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0.75, textAlign: 'justify',
   } as const
   await test.step('首次启动完成迁移并保存局部设置', async () => {
     const { electronApp, page } = await launchApp(userDataPath)
@@ -113,7 +113,7 @@ test('旧字号非法时迁移保留其余设置，局部写入后重启仍可�
       await expect.poll(() => exists(path.join(userDataPath, 'congread-migration.stable.json'))).toBe(true)
       expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({ ok: true, value: imported })
       expect(await page.evaluate(() => window.congRead.updateSettings({
-        fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0, textAlign: 'justify',
+        fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0.75, textAlign: 'justify',
       }))).toEqual({ ok: true, value: saved })
       expect(await page.evaluate(() => window.congRead.updateSettings({ contentWidth: 319 }))).toMatchObject({
         ok: false, error: { code: 'INVALID_REQUEST' },
@@ -129,6 +129,24 @@ test('旧字号非法时迁移保留其余设置，局部写入后重启仍可�
     await expect(page.getByRole('heading', { name: '旧版迁移样书' })).toBeVisible()
     expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({ ok: true, value: saved })
     expect(await readFile(settingsPath)).toEqual(original)
+    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
+    await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
+    const content = page.locator('.reader-content')
+    const paragraph = content.locator('.text-block[data-paragraph-end]').first()
+    await expect(paragraph).toHaveCSS('font-family', /^"?思源宋体"?, Georgia, /)
+    await expect(paragraph).toHaveCSS('font-size', '22px')
+    await expect(paragraph).toHaveCSS('line-height', '46.2px')
+    await expect(paragraph).toHaveCSS('padding-block-end', '16.5px')
+    await expect(paragraph).toHaveCSS('text-align', 'justify')
+    await expect(paragraph).toHaveCSS('color', 'rgb(56, 42, 29)')
+    await expect(content).toHaveCSS('width', '900px')
+    await page.screenshot({ path: testInfo.outputPath('reader-typography-wide.png') })
+
+    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+    await expect.poll(() => content.evaluate((article) => {
+      return article.parentElement!.clientWidth - article.getBoundingClientRect().width
+    })).toBe(48)
+    await page.screenshot({ path: testInfo.outputPath('reader-typography-narrow.png') })
   } finally {
     await electronApp.close()
   }
