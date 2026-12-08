@@ -1,3 +1,5 @@
+/// <reference lib="es2024.string" />
+
 import { isBookFormat, isBookStatus, isTaskErrorCode, isTaskId } from '../domain'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
 import { MAX_SEARCH_CURSOR_LENGTH, MAX_SEARCH_FILTER_VALUES, MAX_SEARCH_PAGE_SIZE, MAX_SEARCH_QUERY_LENGTH,
