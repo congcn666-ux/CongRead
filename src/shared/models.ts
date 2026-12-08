@@ -1,8 +1,10 @@
+import { DEFAULT_READER_TYPOGRAPHY, READER_TYPOGRAPHY_LIMITS } from './reader-typography'
+
 export const LIBRARY_SCHEMA_VERSION = 1 as const
 export const SETTINGS_SCHEMA_VERSION = 1 as const
-export const DEFAULT_FONT_SIZE = 20
-export const MIN_FONT_SIZE = 14
-export const MAX_FONT_SIZE = 34
+export const DEFAULT_FONT_SIZE = DEFAULT_READER_TYPOGRAPHY.fontSize
+export const MIN_FONT_SIZE = READER_TYPOGRAPHY_LIMITS.fontSize.min
+export const MAX_FONT_SIZE = READER_TYPOGRAPHY_LIMITS.fontSize.max
 export const MAX_BOOK_BYTES = 20 * 1024 * 1024
 /** A bounded UTF-8 copy may expand after decoding a valid 20 MiB source. */
 export const MAX_CANONICAL_TEXT_BYTES = 4 * MAX_BOOK_BYTES

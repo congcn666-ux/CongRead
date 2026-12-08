@@ -9,7 +9,8 @@ import {
   type Locator,
 } from '../../shared/locator'
 import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
+import { DEFAULT_THEME_MODE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
+import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
 import type {
   LibraryRepositoryContract,
   RepositoryContext,
@@ -126,15 +127,9 @@ export interface StoredBook {
 
 export interface CreateStoredBookInput extends StoredBook {}
 
-export interface ReaderSettingsRecord {
+export interface ReaderSettingsRecord extends ReaderTypography {
   schemaVersion: number
   theme: Exclude<ThemeMode, 'sepia'> | 'eye-care'
-  fontFamily: string | null
-  fontSize: number
-  lineHeight: number
-  paragraphSpacing: number
-  contentWidth: number
-  textAlign: 'left' | 'justify'
   readingMode: 'scroll' | 'paged'
   updatedAt: string
 }
@@ -142,12 +137,7 @@ export interface ReaderSettingsRecord {
 export const DEFAULT_READER_SETTINGS_RECORD: Readonly<Omit<ReaderSettingsRecord, 'updatedAt'>> = Object.freeze({
   schemaVersion: 1,
   theme: DEFAULT_THEME_MODE,
-  fontFamily: null,
-  fontSize: DEFAULT_FONT_SIZE,
-  lineHeight: 1.8,
-  paragraphSpacing: 1,
-  contentWidth: 760,
-  textAlign: 'left',
+  ...DEFAULT_READER_TYPOGRAPHY,
   readingMode: 'scroll',
 })
 
@@ -524,12 +514,7 @@ function parseSettingsRow(value: unknown): ReaderSettingsRecord {
   if (!isRecord(value) || !hasExactKeys(value, SETTINGS_ROW_KEYS)) return corrupt()
   if (
     value.schemaVersion !== 1 || !['system', 'light', 'eye-care', 'dark'].includes(value.theme as string) ||
-    !(value.fontFamily === null || (typeof value.fontFamily === 'string' && value.fontFamily.length > 0 && value.fontFamily.length <= 200)) ||
-    typeof value.fontSize !== 'number' || !Number.isSafeInteger(value.fontSize) || value.fontSize < 14 || value.fontSize > 34 ||
-    typeof value.lineHeight !== 'number' || !Number.isFinite(value.lineHeight) || value.lineHeight < 1 || value.lineHeight > 3 ||
-    typeof value.paragraphSpacing !== 'number' || !Number.isFinite(value.paragraphSpacing) || value.paragraphSpacing < 0 || value.paragraphSpacing > 4 ||
-    typeof value.contentWidth !== 'number' || !Number.isSafeInteger(value.contentWidth) || value.contentWidth < 320 || value.contentWidth > 1600 ||
-    (value.textAlign !== 'left' && value.textAlign !== 'justify') ||
+    !isReaderTypography(value) ||
     (value.readingMode !== 'scroll' && value.readingMode !== 'paged') || !isIsoTimestamp(value.updatedAt)
   ) return corrupt()
   return value as unknown as ReaderSettingsRecord

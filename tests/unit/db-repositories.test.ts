@@ -10,6 +10,7 @@ import type { BookRecord } from '../../src/shared/domain'
 import type { Locator } from '../../src/shared/locator'
 import type { Book } from '../../src/shared/models'
 import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE } from '../../src/shared/models'
+import { DEFAULT_READER_TYPOGRAPHY } from '../../src/shared/reader-typography'
 
 const now = '2026-09-05T08:00:00.000Z'
 const fixtures: ReturnType<typeof createTestDatabase>[] = []
@@ -243,6 +244,17 @@ describe('SQLite Repository V2', () => {
     }
     expect(database.prepare('SELECT theme, font_family AS fontFamily FROM reader_settings').get())
       .toEqual({ theme: 'eye-care', fontFamily: 'Noto Serif' })
+  })
+
+  it('SQLite 默认排版与共享模型一致并校验写入边界', async () => {
+    const { context, fixture } = setup()
+    await expect(context.readerSettings.getRecord()).resolves.toMatchObject(DEFAULT_READER_TYPOGRAPHY)
+    fixture.connection.database.prepare('INSERT INTO reader_settings (id, schema_version, updated_at) VALUES (1, 1, ?)').run(now)
+    const stored = await context.readerSettings.getRecord()
+    expect(stored).toMatchObject(DEFAULT_READER_TYPOGRAPHY)
+    await expect(context.readerSettings.updateRecord({ ...stored, lineHeight: 3.1 }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(context.readerSettings.getRecord()).resolves.toEqual(stored)
   })
 
   it('主题和字号写入失败时保留旧设置，重试可成功', async () => {
