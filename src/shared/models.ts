@@ -13,6 +13,7 @@ export type SourceEncoding = 'utf-8' | 'gb18030'
 const THEME_MODES = ['light', 'sepia', 'dark', 'system'] as const
 export type ThemeMode = (typeof THEME_MODES)[number]
 export const DEFAULT_THEME_MODE = 'system'
+export const THEME_ARGUMENT = '--congread-theme='
 
 export interface ReadingProgress {
   anchorOffset: number

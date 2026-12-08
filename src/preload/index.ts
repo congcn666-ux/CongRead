@@ -39,7 +39,7 @@ import {
   type ChapterStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
-import type { ReaderSettingsUpdate } from '../shared/models'
+import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
   parseBookSearchRequest,
@@ -48,6 +48,20 @@ import {
   validateV1IpcRequest,
   validateV1IpcResponse,
 } from '../shared/validation'
+
+const theme = process.argv.find((arg) => arg.startsWith(THEME_ARGUMENT))?.slice(THEME_ARGUMENT.length)
+if (isThemeMode(theme) && theme !== 'system') {
+  // At document start the HTML parser may not have created <html> yet.
+  if (document.documentElement) document.documentElement.dataset.theme = theme
+  else {
+    const observer = new MutationObserver(() => {
+      if (!document.documentElement) return
+      document.documentElement.dataset.theme = theme
+      observer.disconnect()
+    })
+    observer.observe(document, { childList: true })
+  }
+}
 
 function ipcFailure(code: 'INVALID_REQUEST' | 'INTERNAL_ERROR', message: string) {
   return { ok: false as const, error: { code, message } }

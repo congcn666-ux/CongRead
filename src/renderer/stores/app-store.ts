@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Book, ThemeMode } from '../../shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, sortBooksByRecent } from '../../shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
 
 type Page = 'library' | 'reader'
 
@@ -24,12 +24,14 @@ interface AppState {
   setError(message: string | null): void
 }
 
+const startupTheme = document.documentElement.dataset.theme
+
 export const useAppStore = create<AppState>((set, get) => ({
   page: 'library',
   books: [],
   selectedBookId: null,
   fontSize: DEFAULT_FONT_SIZE,
-  themeMode: DEFAULT_THEME_MODE,
+  themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
   savingTheme: false,
   loading: true,
   error: null,

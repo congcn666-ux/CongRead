@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
+import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
 import { registerSearchIpc } from './ipc/register-search-ipc'
@@ -13,6 +14,8 @@ import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 import { recoverImports } from './services/import/recovery'
 import { LibraryRepository } from './services/library-repository'
+import { SettingsRepository } from './services/settings-repository'
+import type { SettingsRepositoryContract } from './services/repository-contracts'
 import { PostImportQueue } from './services/import/post-processing-queue'
 import { writeSearchSpikeResult } from './services/search/fts-spike'
 import { createIndexProcessor } from './services/search/index-processor'
@@ -35,19 +38,24 @@ if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
 
 const writeStorageLog = createStorageLogger()
 
-function createWindow(onFirstLoad?: () => void): BrowserWindow {
+async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: () => void): Promise<void> {
+  const reader = await settings.get().catch(() => null)
+  const theme = reader?.themeMode ?? DEFAULT_THEME_MODE
+  const palette = theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme
+  const canvas = { light: '#f6f3ec', sepia: '#e9dcc0', dark: '#1d1b18' }
   const rendererFile = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)
   const mainWindow = new BrowserWindow({
     width: 1180,
     height: 800,
     minWidth: 760,
     minHeight: 560,
-    backgroundColor: '#f6f3ec',
+    backgroundColor: canvas[palette],
     title: 'CongRead',
     autoHideMenuBar: true,
     ...backgroundTestWindowOptions(),
     webPreferences: {
       ...backgroundTestWebPreferences(),
+      additionalArguments: [THEME_ARGUMENT + theme],
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
@@ -108,7 +116,6 @@ function createWindow(onFirstLoad?: () => void): BrowserWindow {
       void mainWindow.loadFile(rendererFile)
     }
   } })
-  return mainWindow
 }
 
 app.whenReady().then(async () => {
@@ -137,6 +144,11 @@ app.whenReady().then(async () => {
     return
   }
   const storage = await prepareApplicationStorage(app.getPath('userData'), { logger: writeStorageLog })
+  const repositories = storage.repositories ?? {
+    library: new LibraryRepository(app.getPath('userData')),
+    settings: new SettingsRepository(app.getPath('userData')),
+    close: storage.close,
+  }
   let disposeRepositories: () => void
   let disposeTasks: () => void
   let closeSearch = (): void => undefined
@@ -147,7 +159,7 @@ app.whenReady().then(async () => {
   const coordinator = new TaskCoordinator()
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
-    const library = storage.repositories?.library ?? new LibraryRepository(app.getPath('userData'))
+    const { library } = repositories
     await recoverImports(app.getPath('userData'), library)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters) : undefined
@@ -174,7 +186,7 @@ app.whenReady().then(async () => {
       })
     }
     failureStage = 'ipc_registration'
-    disposeRepositories = registerIpcHandlers(app.getPath('userData'), storage.repositories, postImportQueue)
+    disposeRepositories = registerIpcHandlers(app.getPath('userData'), repositories, postImportQueue)
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
@@ -208,12 +220,12 @@ app.whenReady().then(async () => {
     closeRepositories: disposeRepositories,
     closeStorage: storage.close,
   })
-  createWindow(() => {
+  await createWindow(repositories.settings, () => {
     void storage.markStable().catch(() => undefined)
     startBackgroundRecovery()
   })
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow(repositories.settings)
   })
 }).catch(() => {
   writeStorageLog({ event: 'storage_startup', result: 'failed', reason: 'FAILED', stage: 'inspect' })
