@@ -31,15 +31,7 @@ export function isSearchField(value: unknown): value is SearchHit['field'] {
 }
 /** Reject unpaired surrogates before SQLite's UTF-8 conversion can change offsets or query semantics. */
 export function isSearchText(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index)
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(++index)
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
-    } else if (code >= 0xdc00 && code <= 0xdfff) return false
-  }
-  return true
+  return typeof value === 'string' && value.isWellFormed()
 }
 export function isSearchLocator(value: unknown): value is Locator {
   if (!record(value)) return false

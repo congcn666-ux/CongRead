@@ -180,4 +180,11 @@ describe('Main 分块契约与既有适配器分离', () => {
     for (const value of ['\ud800', '\udc00', 'a\ud800b', '\ud800\ud800']) expect(isSearchText(value)).toBe(false)
     expect(isSearchDocument({ ...document(), text: 'a\0阅读' })).toBe(true)
   })
+
+  it('拥有区可以紧邻非 BMP 字符，但不能截断代理对或接受损坏的重叠区', () => {
+    const text = 'a\0🚀b'
+    expect([1, 2, 3, 4, 5].map((ownedLength) => isSearchDocument({ ...document(), text, ownedLength })))
+      .toEqual([true, true, false, true, true])
+    expect(isSearchDocument({ ...document(), text: 'a\0\ud800', ownedLength: 2 })).toBe(false)
+  })
 })

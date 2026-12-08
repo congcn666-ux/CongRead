@@ -65,7 +65,9 @@ export function isSearchDocument(value: unknown): value is SearchDocument {
     typeof document.text !== 'string' || document.text.length > SEARCH_CHUNK_LENGTH + SEARCH_CHUNK_OVERLAP ||
     !isSearchText(document.text)) return false
   const owned = document.ownedLength as number
+  // The full text is well formed, so a low surrogate at the boundary splits a pair.
+  const next = document.text.charCodeAt(owned)
   return owned > 0 && owned <= SEARCH_CHUNK_LENGTH && document.text.length >= owned &&
-    document.text.length <= owned + SEARCH_CHUNK_OVERLAP && isSearchText(document.text.slice(0, owned)) &&
+    document.text.length <= owned + SEARCH_CHUNK_OVERLAP && !(next >= 0xdc00 && next <= 0xdfff) &&
     Number.isSafeInteger((document.sourceOffset as number) + document.text.length)
 }
