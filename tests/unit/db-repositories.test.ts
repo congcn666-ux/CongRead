@@ -9,7 +9,7 @@ import {
 import type { BookRecord } from '../../src/shared/domain'
 import type { Locator } from '../../src/shared/locator'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE } from '../../src/shared/models'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 import { DEFAULT_READER_TYPOGRAPHY } from '../../src/shared/reader-typography'
 
 const now = '2026-09-05T08:00:00.000Z'
@@ -210,8 +210,8 @@ describe('SQLite Repository V2', () => {
 
   it('设置提供默认值、兼容 clamp，并持久化完整 V2 记录', async () => {
     const { context, fixture } = setup()
-    expect(await context.settings.get()).toEqual({ fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE })
-    expect(await context.settings.update({ fontSize: 999 })).toEqual({ fontSize: 34, themeMode: DEFAULT_THEME_MODE })
+    expect(await context.settings.get()).toEqual(DEFAULT_READER_SETTINGS)
+    expect(await context.settings.update({ fontSize: 999 })).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 34 })
     const record = await context.readerSettings.updateRecord({
       ...DEFAULT_READER_SETTINGS_RECORD,
       theme: 'dark',
@@ -220,7 +220,9 @@ describe('SQLite Repository V2', () => {
       updatedAt: now,
     })
     expect(record).toMatchObject({ theme: 'dark', fontSize: 22, fontFamily: "Noto Sans', font_size=1 --" })
-    expect(await context.settings.get()).toEqual({ fontSize: 22, themeMode: 'dark' })
+    expect(await context.settings.get()).toEqual({
+      ...DEFAULT_READER_SETTINGS, fontSize: 22, themeMode: 'dark', fontFamily: "Noto Sans', font_size=1 --",
+    })
     const unknownSetting = { ...record, unknown: true } as unknown as typeof record
     await expect(context.readerSettings.updateRecord(unknownSetting)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
 
@@ -233,17 +235,18 @@ describe('SQLite Repository V2', () => {
   it('将旧护眼设置读为 sepia，分别更新主题与字号并保留其他排版字段', async () => {
     const { context, fixture } = setup()
     const database = fixture.connection.database
-    database.prepare(`INSERT INTO reader_settings (id, schema_version, theme, font_family, font_size, updated_at)
-      VALUES (1, 1, 'eye-care', 'Noto Serif', 26, ?)`).run(now)
-    await expect(context.settings.get()).resolves.toEqual({ fontSize: 26, themeMode: 'sepia' })
-    await expect(context.settings.update({ fontSize: 28 })).resolves.toEqual({ fontSize: 28, themeMode: 'sepia' })
+    database.prepare(`INSERT INTO reader_settings (id, schema_version, theme, font_family, font_size, reading_mode, updated_at)
+      VALUES (1, 1, 'eye-care', 'Noto Serif', 26, 'paged', ?)`).run(now)
+    const initial = { ...DEFAULT_READER_SETTINGS, fontSize: 26, fontFamily: 'Noto Serif', themeMode: 'sepia' } as const
+    await expect(context.settings.get()).resolves.toEqual(initial)
+    await expect(context.settings.update({ fontSize: 28 })).resolves.toEqual({ ...initial, fontSize: 28 })
 
     for (const themeMode of ['light', 'dark', 'system', 'sepia'] as const) {
-      await expect(context.settings.update({ themeMode })).resolves.toEqual({ fontSize: 28, themeMode })
-      await expect(context.settings.get()).resolves.toEqual({ fontSize: 28, themeMode })
+      await expect(context.settings.update({ themeMode })).resolves.toEqual({ ...initial, fontSize: 28, themeMode })
+      await expect(context.settings.get()).resolves.toEqual({ ...initial, fontSize: 28, themeMode })
     }
-    expect(database.prepare('SELECT theme, font_family AS fontFamily FROM reader_settings').get())
-      .toEqual({ theme: 'eye-care', fontFamily: 'Noto Serif' })
+    expect(database.prepare('SELECT theme, font_family AS fontFamily, reading_mode AS readingMode FROM reader_settings').get())
+      .toEqual({ theme: 'eye-care', fontFamily: 'Noto Serif', readingMode: 'paged' })
   })
 
   it('SQLite 默认排版与共享模型一致并校验写入边界', async () => {
@@ -257,16 +260,17 @@ describe('SQLite Repository V2', () => {
     await expect(context.readerSettings.getRecord()).resolves.toEqual(stored)
   })
 
-  it('主题和字号写入失败时保留旧设置，重试可成功', async () => {
+  it('主题和排版共同写入失败时保留所有旧设置，重试可成功', async () => {
     const { context, fixture } = setup()
-    await context.settings.update({ fontSize: 24, themeMode: 'dark' })
+    const initial = { ...DEFAULT_READER_SETTINGS, fontFamily: '思源宋体', fontSize: 24, themeMode: 'dark' } as const
+    await context.settings.update(initial)
     fixture.connection.database.exec(`CREATE TRIGGER fail_settings BEFORE UPDATE ON reader_settings
       BEGIN SELECT RAISE(ABORT, 'injected settings failure'); END`)
-    const update = { fontSize: 28, themeMode: 'sepia' } as const
+    const update = { fontSize: 28, themeMode: 'sepia', lineHeight: 2.4, contentWidth: 950 } as const
     await expect(context.settings.update(update)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
-    await expect(context.settings.get()).resolves.toEqual({ fontSize: 24, themeMode: 'dark' })
+    await expect(context.settings.get()).resolves.toEqual(initial)
     fixture.connection.database.exec('DROP TRIGGER fail_settings')
-    await expect(context.settings.update(update)).resolves.toEqual(update)
+    await expect(context.settings.update(update)).resolves.toEqual({ ...initial, ...update })
   })
 
   it('共享单连接并由上下文幂等关闭', async () => {

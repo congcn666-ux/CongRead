@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { DatabaseSync } from 'node:sqlite'
 import { cp, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const projectRoot = path.resolve(__dirname, '../..')
 const executablePath = require('electron') as unknown as string
@@ -49,10 +50,10 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   const firstStable = await readFile(stablePath)
   for (const [relative, bytes] of legacyBytes) expect(await readFile(path.join(userDataPath, relative))).toEqual(bytes)
   expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({
-    ok: true, value: { fontSize: 26, themeMode: 'system' },
+    ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 26 },
   })
   expect(await page.evaluate(() => window.congRead.updateSettings({ themeMode: 'sepia' }))).toEqual({
-    ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+    ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 26, themeMode: 'sepia' },
   })
 
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
@@ -81,7 +82,7 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   ;({ electronApp, page } = await launchApp(userDataPath))
   await expect(page.getByText('已读 100.0%')).toBeVisible()
   expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({
-    ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+    ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 26, themeMode: 'sepia' },
   })
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
   await expect(page.getByText('26')).toBeVisible()
@@ -90,6 +91,47 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   expect(await readFile(stablePath)).toEqual(firstStable)
   for (const [relative, bytes] of legacyBytes) expect(await readFile(path.join(userDataPath, relative))).toEqual(bytes)
   await electronApp.close()
+})
+
+test('旧字号非法时迁移保留其余设置，局部写入后重启仍可读取', async ({}, testInfo) => {
+  const userDataPath = testInfo.outputPath('invalid-legacy-font')
+  await seedLegacy010(userDataPath)
+  const settingsPath = path.join(userDataPath, 'settings.json')
+  const original = Buffer.from('{"schemaVersion":1,"reader":{"fontSize":99,"themeMode":"sepia","fontFamily":"思源宋体","contentWidth":900}}\n')
+  await writeFile(settingsPath, original)
+
+  const imported = {
+    ...DEFAULT_READER_SETTINGS, themeMode: 'sepia', fontFamily: '思源宋体', contentWidth: 900,
+  } as const
+  const saved = {
+    ...imported, fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0, textAlign: 'justify',
+  } as const
+  await test.step('首次启动完成迁移并保存局部设置', async () => {
+    const { electronApp, page } = await launchApp(userDataPath)
+    try {
+      await expect(page.getByRole('heading', { name: '旧版迁移样书' })).toBeVisible()
+      await expect.poll(() => exists(path.join(userDataPath, 'congread-migration.stable.json'))).toBe(true)
+      expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({ ok: true, value: imported })
+      expect(await page.evaluate(() => window.congRead.updateSettings({
+        fontSize: 22, lineHeight: 2.1, paragraphSpacing: 0, textAlign: 'justify',
+      }))).toEqual({ ok: true, value: saved })
+      expect(await page.evaluate(() => window.congRead.updateSettings({ contentWidth: 319 }))).toMatchObject({
+        ok: false, error: { code: 'INVALID_REQUEST' },
+      })
+      expect(await readFile(settingsPath)).toEqual(original)
+    } finally {
+      await electronApp.close()
+    }
+  })
+
+  const { electronApp, page } = await launchApp(userDataPath)
+  try {
+    await expect(page.getByRole('heading', { name: '旧版迁移样书' })).toBeVisible()
+    expect(await page.evaluate(() => window.congRead.getSettings())).toEqual({ ok: true, value: saved })
+    expect(await readFile(settingsPath)).toEqual(original)
+  } finally {
+    await electronApp.close()
+  }
 })
 
 test('故障启动不标 stable 或替换旧数据，修复旧 JSON 后下次启动成功重试', async ({}, testInfo) => {

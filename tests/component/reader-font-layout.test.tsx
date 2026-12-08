@@ -4,6 +4,7 @@ import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -26,7 +27,7 @@ it('调整字号后，已挂载的跨块命中仍按长段的实测高度连续�
   window.congRead = {
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
-    updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22, themeMode: 'system' } }),
+    updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 22 } }),
   } as unknown as CongReadApi
   render(<ReaderPage onOpenTheme={() => undefined} />)
   const continuation = await screen.findByText('🚀Q边界之后。')

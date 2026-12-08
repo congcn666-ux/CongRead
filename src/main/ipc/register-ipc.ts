@@ -3,6 +3,7 @@ import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
 import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, isThemeMode } from '../../shared/models'
+import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
 import { AppError, asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
@@ -34,9 +35,13 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new AppError('INVALID_REQUEST', '阅读设置无效。')
   }
-  const { fontSize, themeMode } = value as Record<string, unknown>
+  const { fontSize, themeMode, ...typography } = value as Record<string, unknown>
+  const fields = Object.entries(typography)
+  const suppliedFields = fields.filter(([, field]) => field !== undefined)
   if (
-    (fontSize === undefined && themeMode === undefined) ||
+    (fontSize === undefined && themeMode === undefined && suppliedFields.length === 0) ||
+    fields.some(([key]) => !Object.hasOwn(DEFAULT_READER_TYPOGRAPHY, key)) ||
+    !isReaderTypography({ ...DEFAULT_READER_TYPOGRAPHY, ...Object.fromEntries(suppliedFields) }) ||
     (fontSize !== undefined &&
       (typeof fontSize !== 'number' || !Number.isFinite(fontSize) || fontSize < MIN_FONT_SIZE || fontSize > MAX_FONT_SIZE)) ||
     (themeMode !== undefined && !isThemeMode(themeMode))

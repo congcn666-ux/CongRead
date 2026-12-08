@@ -11,6 +11,7 @@ vi.mock('electron', () => ({ ipcMain: { handle, removeHandler }, dialog: { showO
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -39,7 +40,7 @@ describe('Repository 生产选择边界', () => {
     await expect(stat(path.join(root, 'congread.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('JSON 回退的设置 IPC 校验主题，并将字号和主题分别保存', async () => {
+  it('JSON 回退的设置 IPC 校验局部更新、保留其它字段并支持字体重置', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'congread-repository-selection-'))
     roots.push(root)
     const settingsPath = path.join(root, 'settings.json')
@@ -54,19 +55,28 @@ describe('Repository 生产选择边界', () => {
     const [, get] = handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.getSettings)!
     const [, update] = handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.updateSettings)!
     try {
-      await expect(get(event)).resolves.toEqual({ ok: true, value: { fontSize: 26, themeMode: 'system' } })
+      const initial = { ...DEFAULT_READER_SETTINGS, fontSize: 26 }
+      await expect(get(event)).resolves.toEqual({ ok: true, value: initial })
       await expect(update(event, { themeMode: 'sepia' })).resolves.toEqual({
-        ok: true, value: { fontSize: 26, themeMode: 'sepia' },
+        ok: true, value: { ...initial, themeMode: 'sepia' },
       })
-      await expect(update(event, { fontSize: 28 })).resolves.toEqual({
-        ok: true, value: { fontSize: 28, themeMode: 'sepia' },
+      const format = { fontFamily: '思源宋体', lineHeight: 2.1, paragraphSpacing: 0, contentWidth: 900, textAlign: 'justify' }
+      await expect(update(event, format)).resolves.toEqual({
+        ok: true, value: { ...initial, ...format, themeMode: 'sepia' },
       })
+
+      const current = { ...initial, ...format, fontFamily: null, fontSize: 28, themeMode: 'sepia' }
+      await expect(update(event, { fontFamily: null, fontSize: 27.5 })).resolves.toEqual({ ok: true, value: current })
       const persisted = await readFile(settingsPath)
-      for (const input of [{}, { themeMode: 'eye-care' }, { themeMode: null }, { fontSize: 99, themeMode: 'dark' }]) {
+      for (const input of [
+        {}, { contentWidth: undefined }, { themeMode: 'eye-care' }, { themeMode: null }, { fontSize: 99, themeMode: 'dark' },
+        { fontFamily: '' }, { lineHeight: Number.NaN }, { paragraphSpacing: -1 }, { contentWidth: 300.5 },
+        { textAlign: 'center' }, { lineHeight: 2, unknown: true },
+      ]) {
         await expect(update(event, input)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
       }
       expect(await readFile(settingsPath)).toEqual(persisted)
-      await expect(get(event)).resolves.toEqual({ ok: true, value: { fontSize: 28, themeMode: 'sepia' } })
+      await expect(get(event)).resolves.toEqual({ ok: true, value: current })
     } finally {
       revoke()
       dispose()

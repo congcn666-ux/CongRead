@@ -9,7 +9,7 @@ import {
   type Locator,
 } from '../../shared/locator'
 import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
-import { DEFAULT_THEME_MODE, calculatePercentage, clampFontSize, sortBooksByRecent } from '../../shared/models'
+import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, sortBooksByRecent } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
 import type {
   LibraryRepositoryContract,
@@ -145,8 +145,8 @@ export function toStoredTheme(themeMode: ThemeMode): ReaderSettingsRecord['theme
   return themeMode === 'sepia' ? 'eye-care' : themeMode
 }
 
-function toReaderSettings({ fontSize, theme }: ReaderSettingsRecord): ReaderSettings {
-  return { fontSize, themeMode: theme === 'eye-care' ? 'sepia' : theme }
+function toReaderSettings({ schemaVersion, theme, readingMode, updatedAt, ...typography }: ReaderSettingsRecord): ReaderSettings {
+  return { ...typography, themeMode: theme === 'eye-care' ? 'sepia' : theme }
 }
 
 function parseBookRow(value: unknown): StoredBook {
@@ -576,14 +576,16 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
     return this.connection.transaction((database) => {
       const row = database.prepare(SETTINGS_SELECT).get()
       const current = row === undefined ? { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp } : parseSettingsRow(row)
+      const settingsResult = applyReaderSettingsUpdate(toReaderSettings(current), settings)
+      const { themeMode, ...typography } = settingsResult
       const updated = {
         ...current,
-        fontSize: settings.fontSize === undefined ? current.fontSize : clampFontSize(settings.fontSize),
-        theme: settings.themeMode === undefined ? current.theme : toStoredTheme(settings.themeMode),
+        ...typography,
+        theme: toStoredTheme(themeMode),
         updatedAt: timestamp,
       }
       saveSettingsRecord(database, updated)
-      return toReaderSettings(updated)
+      return settingsResult
     })
   }
 }

@@ -12,7 +12,7 @@ import {
   type StorageLogRecord,
 } from '../../src/main/db/storage-startup'
 import type { Book } from '../../src/shared/models'
-import { calculatePercentage } from '../../src/shared/models'
+import { DEFAULT_READER_SETTINGS, calculatePercentage } from '../../src/shared/models'
 
 const roots: string[] = []
 const runId = 'd'.repeat(32)
@@ -78,7 +78,7 @@ describe('DB-09 生产启动协调与稳定标记', () => {
     const prepared = await prepareApplicationStorage(root, options())
     expect(prepared.backend).toBe('sqlite')
     expect(await prepared.repositories?.library.list()).toEqual([book])
-    expect(await prepared.repositories?.settings.get()).toEqual({ fontSize: 27, themeMode: 'system' })
+    expect(await prepared.repositories?.settings.get()).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 27 })
     await absent(path.join(root, STABLE_MARKER_NAME))
 
     expect(await prepared.markStable()).toBe('created')

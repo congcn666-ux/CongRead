@@ -4,13 +4,9 @@ import path from 'node:path'
 import type { Stats } from 'node:fs'
 import type { Book, ReaderSettings, ReadingProgress } from '../../shared/models'
 import {
-  DEFAULT_FONT_SIZE,
-  DEFAULT_THEME_MODE,
+  DEFAULT_READER_SETTINGS,
   LIBRARY_SCHEMA_VERSION,
   MAX_CANONICAL_TEXT_UNITS,
-  MAX_FONT_SIZE,
-  MIN_FONT_SIZE,
-  SETTINGS_SCHEMA_VERSION,
   calculatePercentage,
   parseSettingsData,
 } from '../../shared/models'
@@ -71,8 +67,6 @@ const BOOK_KEYS = new Set([
   'importedAt', 'lastReadAt', 'progress',
 ])
 const PROGRESS_KEYS = new Set(['anchorOffset', 'percentage', 'updatedAt'])
-const SETTINGS_KEYS = new Set(['schemaVersion', 'reader'])
-const READER_KEYS = new Set(['fontSize', 'themeMode'])
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const SHA_256 = /^[0-9a-f]{64}$/
 
@@ -314,12 +308,6 @@ function parseLibrary(value: unknown): readonly LegacyBookMetadata[] {
 }
 
 function parseSettings(value: unknown): Readonly<ReaderSettings> {
-  if (
-    !isRecord(value) || !hasExactKeys(value, SETTINGS_KEYS) || value.schemaVersion !== SETTINGS_SCHEMA_VERSION ||
-    !isRecord(value.reader) || Object.keys(value.reader).some((key) => !READER_KEYS.has(key)) ||
-    typeof value.reader.fontSize !== 'number' || !Number.isSafeInteger(value.reader.fontSize) ||
-    value.reader.fontSize < MIN_FONT_SIZE || value.reader.fontSize > MAX_FONT_SIZE
-  ) return fail('INVALID_SCHEMA')
   const settings = parseSettingsData(value)
   if (!settings) return fail('INVALID_SCHEMA')
   return Object.freeze(settings.reader)
@@ -363,7 +351,7 @@ export async function captureLegacyData(
     const settingsBytes = await secureReadFile(root, path.join(root, 'settings.json'), MAX_LEGACY_SETTINGS_BYTES, true, hooks)
     const books = libraryBytes === null ? Object.freeze([] as LegacyBookMetadata[]) : parseLibrary(parseJson(libraryBytes))
     const settings = settingsBytes === null
-      ? Object.freeze({ fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE })
+      ? DEFAULT_READER_SETTINGS
       : parseSettings(parseJson(settingsBytes))
     const booksRoot = await secureDirectory(root, path.join(root, 'books'), true)
     if (books.length > 0 && booksRoot === null) return fail('INVALID_LAYOUT')

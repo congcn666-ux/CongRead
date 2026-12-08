@@ -10,7 +10,7 @@ import {
   readFileHandleBounded,
 } from '../../src/main/db/legacy-discovery'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE, MAX_BOOK_BYTES, calculatePercentage } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_READER_SETTINGS, MAX_BOOK_BYTES, calculatePercentage } from '../../src/shared/models'
 
 const roots: string[] = []
 let root: string
@@ -120,6 +120,12 @@ describe('0.1.0 legacy 只读发现', () => {
     await writeFile(libraryPath, JSON.stringify({ schemaVersion: 1, books: [book] }), 'utf8')
     await writeFile(settingsPath, JSON.stringify({ schemaVersion: 1, reader: { fontSize: 22, extra: true } }), 'utf8')
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
+    await writeFile(settingsPath, JSON.stringify({ schemaVersion: 2, reader: { themeMode: 'dark' } }), 'utf8')
+    await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
+    await writeFile(settingsPath, JSON.stringify({ schemaVersion: 1, reader: [] }), 'utf8')
+    await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
+    await writeFile(settingsPath, JSON.stringify({ schemaVersion: 1, reader: {}, extra: false }), 'utf8')
+    await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
   })
 
   it('损坏 JSON 和非法 UTF-8 使用稳定错误且不泄露内容或路径', async () => {
@@ -135,15 +141,24 @@ describe('0.1.0 legacy 只读发现', () => {
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
   })
 
-  it('缺失 settings 使用默认值，但损坏或越界 settings 必须失败', async () => {
+  it('缺失设置文件使用默认值，损坏 JSON 或非法主题仍拒绝', async () => {
     await writeFile(path.join(root, 'library.json'), JSON.stringify({ schemaVersion: 1, books: [] }), 'utf8')
-    expect((await discoverLegacyData(root)).settings).toEqual({ fontSize: DEFAULT_FONT_SIZE, themeMode: 'system' })
+    expect((await discoverLegacyData(root)).settings).toEqual(DEFAULT_READER_SETTINGS)
     await writeFile(path.join(root, 'settings.json'), '{bad settings', 'utf8')
-    await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
-    await writeFile(path.join(root, 'settings.json'), JSON.stringify({ schemaVersion: 1, reader: { fontSize: 35 } }), 'utf8')
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
     await writeFile(path.join(root, 'settings.json'), JSON.stringify({ schemaVersion: 1, reader: { fontSize: 22, themeMode: 'eye-care' } }), 'utf8')
     await expectReason(discoverLegacyData(root), 'INVALID_SCHEMA')
+  })
+
+  it.each([[undefined], [35], [22.5], ['24'], [null]])('字号为 %j 时保留合法主题和排版', async (fontSize) => {
+    const reader = { fontSize, themeMode: 'sepia', contentWidth: 900, lineHeight: 2.3, paragraphSpacing: -1 }
+    const source = Buffer.from(JSON.stringify({ schemaVersion: 1, reader }))
+    const settingsPath = path.join(root, 'settings.json')
+    await writeFile(settingsPath, source)
+    expect((await discoverLegacyData(root)).settings).toEqual({
+      ...DEFAULT_READER_SETTINGS, themeMode: 'sepia', contentWidth: 900, lineHeight: 2.3,
+    })
+    expect(await readFile(settingsPath)).toEqual(source)
   })
 
   it('拒绝 UUID、SHA、encoding、时间、安全整数及 progress 不一致', async () => {

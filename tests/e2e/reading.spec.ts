@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import path from 'node:path'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const projectRoot = path.resolve(__dirname, '../..')
 const executablePath = require('electron') as unknown as string
@@ -40,7 +41,7 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await expect(sepia).toBeChecked()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
   await expect.poll(() => page.evaluate(() => window.congRead.getSettings())).toEqual({
-    ok: true, value: { fontSize: 20, themeMode: 'sepia' },
+    ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' },
   })
   await page.screenshot({ path: testInfo.outputPath('theme-shelf.png') })
   await sepia.press('Escape')
@@ -69,7 +70,7 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await themeDialog.getByRole('button', { name: '恢复默认' }).press('Enter')
   await expect(system).toBeChecked()
   await expect.poll(() => page.evaluate(() => window.congRead.getSettings())).toEqual({
-    ok: true, value: { fontSize: 22, themeMode: 'system' },
+    ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 22 },
   })
   await themeDialog.getByRole('button', { name: '关闭' }).press('Enter')
   await expect(themeDialog).toBeHidden()

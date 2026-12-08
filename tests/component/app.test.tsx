@@ -6,7 +6,7 @@ import { App } from '../../src/renderer/App'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE, DEFAULT_THEME_MODE } from '../../src/shared/models'
+import { DEFAULT_FONT_SIZE, DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE } from '../../src/shared/models'
 
 const book: Book = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -66,9 +66,9 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
     deleteBook: vi.fn().mockResolvedValue({ ok: true, value: true }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
-    getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE } }),
+    getSettings: vi.fn().mockResolvedValue({ ok: true, value: DEFAULT_READER_SETTINGS }),
     updateSettings: vi.fn<CongReadApi['updateSettings']>().mockImplementation(async (settings) => ({
-      ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: DEFAULT_THEME_MODE, ...settings },
+      ok: true, value: { ...DEFAULT_READER_SETTINGS, ...settings },
     })),
     onBeforeClose: vi.fn(() => () => undefined),
     confirmClose: vi.fn(),
@@ -107,7 +107,7 @@ describe('应用关键组件流程', () => {
     let resolveSave!: (result: SaveResult) => void
     const pendingSave = new Promise<SaveResult>((resolve) => { resolveSave = resolve })
     const updateSettings = vi.fn<CongReadApi['updateSettings']>().mockReturnValueOnce(pendingSave)
-      .mockResolvedValueOnce({ ok: true, value: { fontSize: 32, themeMode: 'system' } })
+      .mockResolvedValueOnce({ ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 32 } })
     window.congRead = mockApi({ updateSettings })
     const user = userEvent.setup()
     mockModal(render(<App />).container)
@@ -133,7 +133,7 @@ describe('应用关键组件流程', () => {
     systemTheme.matches = true
     systemTheme.dispatchEvent(new Event('change'))
     expect(document.documentElement).toHaveAttribute('data-theme', 'sepia')
-    await act(async () => resolveSave({ ok: true, value: { fontSize: 32, themeMode: 'sepia' } }))
+    await act(async () => resolveSave({ ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 32, themeMode: 'sepia' } }))
     expect(useAppStore.getState().fontSize).toBe(DEFAULT_FONT_SIZE)
     expect(reset).toBeEnabled()
 
@@ -151,7 +151,7 @@ describe('应用关键组件流程', () => {
     const updateSettings = vi.fn<CongReadApi['updateSettings']>()
       .mockResolvedValueOnce({ ok: false, error: { code: 'STORAGE_FAILED', message: '阅读设置保存失败。' } })
       .mockRejectedValueOnce(new Error('IPC disconnected'))
-      .mockResolvedValueOnce({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: 'dark' } })
+      .mockResolvedValueOnce({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'dark' } })
     window.congRead = mockApi({ updateSettings })
     const user = userEvent.setup()
     mockModal(render(<App />).container)
@@ -226,8 +226,8 @@ describe('应用关键组件流程', () => {
   it('读取已保存的主题，打开阅读器并独立保存字号', async () => {
     const api = mockApi({
       listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),
-      getSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: DEFAULT_FONT_SIZE, themeMode: 'sepia' } }),
-      updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { fontSize: 22, themeMode: 'sepia' } }),
+      getSettings: vi.fn().mockResolvedValue({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' } }),
+      updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 22, themeMode: 'sepia' } }),
     })
     window.congRead = api
     const user = userEvent.setup()

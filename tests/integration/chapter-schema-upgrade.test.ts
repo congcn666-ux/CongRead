@@ -9,6 +9,7 @@ import { DATABASE_MIGRATIONS } from '../../src/main/db/schema'
 import { migrationSetHash, type SchemaMigration } from '../../src/main/db/migrations'
 import type { PreparedApplicationStorage } from '../../src/main/db/storage-startup'
 import type { Book } from '../../src/shared/models'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 import { createTxtChapterId } from '../../src/main/db/chapters-repository'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
 
@@ -135,7 +136,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
       const current = await startupWith()
       expect(current.backend).toBe('sqlite')
       expect((await current.repositories!.library.get(book.id)).progress.anchorOffset).toBe(82)
-      expect(await current.repositories!.settings.get()).toEqual({ fontSize: 29, themeMode: 'system' })
+      expect(await current.repositories!.settings.get()).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 29 })
       expect(current.repositories!.chapters.getHiddenSnapshot(book.id)).toMatchObject({ revision: 1, totalChoices: 1, matchingChoices: 1 })
       expect(await current.markStable()).toBe('ready'); current.close()
       expect(facts()).toEqual(before)
@@ -172,7 +173,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
       expect(current.backend).toBe('sqlite')
       expect(current.runId).toBe(runId)
       expect(await current.repositories!.library.list()).toEqual(expect.arrayContaining([previous.updated, previous.added]))
-      expect(await current.repositories!.settings.get()).toEqual({ fontSize: 31, themeMode: 'system' })
+      expect(await current.repositories!.settings.get()).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 31 })
       expect(await current.markStable()).toBe(!stable && attempt === 0 ? 'created' : 'ready')
       current.close()
       expect(facts()).toEqual(previous.facts)

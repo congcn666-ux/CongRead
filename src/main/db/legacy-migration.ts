@@ -263,14 +263,13 @@ async function removeOwnedContent(file: OwnedFile | null, expected: Buffer | nul
 }
 
 function publicManifest(discovery: Readonly<LegacyDiscovery>): SourceManifest {
+  const { fontSize, themeMode } = discovery.settings
   return Object.freeze({
     version: 1,
     libraryFound: discovery.libraryFound,
     settingsFound: discovery.settingsFound,
     booksDirectoryFound: discovery.booksDirectoryFound,
-    settings: Object.freeze(discovery.settings.themeMode === DEFAULT_THEME_MODE
-      ? { fontSize: discovery.settings.fontSize }
-      : { ...discovery.settings }),
+    settings: Object.freeze(themeMode === DEFAULT_THEME_MODE ? { fontSize } : { fontSize, themeMode }),
     books: Object.freeze(discovery.books.map(({ metadata, contentRelativePath, contentByteLength }) => Object.freeze({
       id: metadata.id,
       contentRelativePath: contentRelativePath.replaceAll('\\', '/'),
@@ -352,18 +351,14 @@ function importLegacyData(
     )
     afterImportedBook?.(bookIndex)
   }
+  const { themeMode, fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign } = captured.discovery.settings
   database.prepare(`INSERT INTO reader_settings (
     id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
     content_width, text_align, reading_mode, updated_at
   ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
-    toStoredTheme(captured.discovery.settings.themeMode),
-    DEFAULT_READER_SETTINGS_RECORD.fontFamily,
-    captured.discovery.settings.fontSize,
-    DEFAULT_READER_SETTINGS_RECORD.lineHeight,
-    DEFAULT_READER_SETTINGS_RECORD.paragraphSpacing,
-    DEFAULT_READER_SETTINGS_RECORD.contentWidth,
-    DEFAULT_READER_SETTINGS_RECORD.textAlign,
+    toStoredTheme(themeMode),
+    fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign,
     DEFAULT_READER_SETTINGS_RECORD.readingMode,
     completedAt,
   )
@@ -437,15 +432,11 @@ function validateImportedData(
   FROM reading_progress ORDER BY book_id`).all()
   if (!jsonEqual(progress, expectedProgress)) return fail('VALIDATION_FAILED')
 
+  const { themeMode, ...typography } = captured.discovery.settings
   const expectedSettings = {
     schemaVersion: DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
-    theme: toStoredTheme(captured.discovery.settings.themeMode),
-    fontFamily: DEFAULT_READER_SETTINGS_RECORD.fontFamily,
-    fontSize: captured.discovery.settings.fontSize,
-    lineHeight: DEFAULT_READER_SETTINGS_RECORD.lineHeight,
-    paragraphSpacing: DEFAULT_READER_SETTINGS_RECORD.paragraphSpacing,
-    contentWidth: DEFAULT_READER_SETTINGS_RECORD.contentWidth,
-    textAlign: DEFAULT_READER_SETTINGS_RECORD.textAlign,
+    theme: toStoredTheme(themeMode),
+    ...typography,
     readingMode: DEFAULT_READER_SETTINGS_RECORD.readingMode,
     updatedAt: completedAt,
   }

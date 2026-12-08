@@ -14,7 +14,7 @@ import {
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { SettingsRepository } from '../../src/main/services/settings-repository'
 import type { Book } from '../../src/shared/models'
-import { DEFAULT_FONT_SIZE, calculatePercentage } from '../../src/shared/models'
+import { DEFAULT_READER_SETTINGS, calculatePercentage } from '../../src/shared/models'
 
 const roots: string[] = []
 const runId = 'a'.repeat(32)
@@ -133,10 +133,11 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
         libraryJson: { present: boolean; base64: string }
         settingsJson: { present: boolean; base64: string }
       }
-      manifest: { books: Array<Record<string, unknown>>; legacyBooksMustBeRetained: boolean }
+      manifest: { books: Array<Record<string, unknown>>; settings: Record<string, unknown>; legacyBooksMustBeRetained: boolean }
     }
     expect(Buffer.from(snapshot.sources.libraryJson.base64, 'base64')).toEqual(before[0].bytes)
     expect(Buffer.from(snapshot.sources.settingsJson.base64, 'base64')).toEqual(before[1].bytes)
+    expect(snapshot.manifest.settings).toEqual({ fontSize: 24 })
     expect(snapshot.manifest.books).toEqual([{
       id: book.id,
       contentRelativePath: 'books/' + book.id + '/content.txt',
@@ -165,7 +166,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
       expect(connection.database.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
       const repository = createSqliteRepositoryContext(connection, () => now)
       expect(await repository.library.list()).toEqual([book])
-      expect(await repository.settings.get()).toEqual({ fontSize: 24, themeMode: 'system' })
+      expect(await repository.settings.get()).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 24 })
       expect(connection.database.prepare('SELECT run_id AS runId FROM legacy_migration_completion').get()).toEqual({ runId })
     } finally {
       connection.close()
@@ -184,7 +185,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     try {
       const repository = createSqliteRepositoryContext(connection, () => now)
       expect(await repository.library.list()).toEqual([])
-      expect(await repository.settings.get()).toEqual({ fontSize: DEFAULT_FONT_SIZE, themeMode: 'system' })
+      expect(await repository.settings.get()).toEqual(DEFAULT_READER_SETTINGS)
     } finally {
       connection.close()
     }
@@ -197,7 +198,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     })
   })
 
-  it('迁移失败后在 JSON 回退期间保存主题，重试保留主题、字号和源文件', async () => {
+  it('迁移失败后在 JSON 回退期间保存主题和排版，重试保留所有设置及源文件', async () => {
     await writeLegacy()
     await expectReason(migrateLegacyStorage(root, options((stage) => {
       if (stage === 'afterImport') throw new Error('injected migration failure')
@@ -206,8 +207,9 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     await expectAbsent(databasePath)
 
     const fallback = new SettingsRepository(root)
-    const updated = { fontSize: 24, themeMode: 'sepia' } as const
-    await expect(fallback.update({ themeMode: 'sepia' })).resolves.toEqual(updated)
+    const patch = { themeMode: 'sepia', fontFamily: '思源宋体', lineHeight: 2.5, contentWidth: 880 } as const
+    const updated = { ...DEFAULT_READER_SETTINGS, fontSize: 24, ...patch }
+    await expect(fallback.update(patch)).resolves.toEqual(updated)
     const filename = path.join(root, 'settings.json')
     const savedBytes = await readFile(filename)
     const result = await migrateLegacyStorage(root, { ...options(), createRunId: () => 'b'.repeat(32) })
@@ -217,7 +219,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     const repository = createSqliteRepositoryContext(new DatabaseConnection(databasePath).open(), () => now)
     try {
       await expect(repository.settings.get()).resolves.toEqual(updated)
-      await expect(repository.readerSettings.getRecord()).resolves.toMatchObject({ theme: 'eye-care' })
+      await expect(repository.readerSettings.getRecord()).resolves.toMatchObject({ theme: 'eye-care', lineHeight: 2.5 })
     } finally {
       repository.close()
     }

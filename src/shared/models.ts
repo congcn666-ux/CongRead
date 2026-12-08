@@ -1,4 +1,9 @@
-import { DEFAULT_READER_TYPOGRAPHY, READER_TYPOGRAPHY_LIMITS } from './reader-typography'
+import {
+  DEFAULT_READER_TYPOGRAPHY,
+  READER_TYPOGRAPHY_LIMITS,
+  normalizeReaderTypography,
+  type ReaderTypography,
+} from './reader-typography'
 
 export const LIBRARY_SCHEMA_VERSION = 1 as const
 export const SETTINGS_SCHEMA_VERSION = 1 as const
@@ -41,14 +46,16 @@ export interface LibraryData {
   books: Book[]
 }
 
-export interface ReaderSettings {
-  fontSize: number
+export interface ReaderSettings extends ReaderTypography {
   themeMode: ThemeMode
 }
 
-export type ReaderSettingsUpdate =
-  | { fontSize: number; themeMode?: ThemeMode }
-  | { fontSize?: number; themeMode: ThemeMode }
+export type ReaderSettingsUpdate = Partial<ReaderSettings>
+
+export const DEFAULT_READER_SETTINGS = Object.freeze({
+  ...DEFAULT_READER_TYPOGRAPHY,
+  themeMode: DEFAULT_THEME_MODE,
+} as const satisfies ReaderSettings)
 
 export interface SettingsData {
   schemaVersion: typeof SETTINGS_SCHEMA_VERSION
@@ -92,6 +99,18 @@ export type Result<T> =
 export function clampFontSize(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_FONT_SIZE
   return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)))
+}
+
+export function applyReaderSettingsUpdate(current: ReaderSettings, {
+  fontFamily = current.fontFamily,
+  fontSize = current.fontSize,
+  lineHeight = current.lineHeight,
+  paragraphSpacing = current.paragraphSpacing,
+  contentWidth = current.contentWidth,
+  textAlign = current.textAlign,
+  themeMode = current.themeMode,
+}: ReaderSettingsUpdate): ReaderSettings {
+  return { fontFamily, fontSize: clampFontSize(fontSize), lineHeight, paragraphSpacing, contentWidth, textAlign, themeMode }
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {
@@ -168,17 +187,20 @@ export function parseLibraryData(value: unknown): LibraryData | null {
 }
 
 export function parseSettingsData(value: unknown): SettingsData | null {
-  if (!value || typeof value !== 'object') return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const data = value as Record<string, unknown>
-  if (data.schemaVersion !== SETTINGS_SCHEMA_VERSION || !data.reader || typeof data.reader !== 'object') {
+  if (
+    Object.keys(data).length !== 2 || data.schemaVersion !== SETTINGS_SCHEMA_VERSION ||
+    !data.reader || typeof data.reader !== 'object' || Array.isArray(data.reader)
+  ) {
     return null
   }
   const reader = data.reader as Record<string, unknown>
   const themeMode = reader.themeMode === undefined ? DEFAULT_THEME_MODE : reader.themeMode
-  if (typeof reader.fontSize !== 'number' || !isThemeMode(themeMode)) return null
+  if (Object.keys(reader).some((key) => !Object.hasOwn(DEFAULT_READER_SETTINGS, key)) || !isThemeMode(themeMode)) return null
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
-    reader: { fontSize: clampFontSize(reader.fontSize), themeMode },
+    reader: { ...normalizeReaderTypography(reader), themeMode },
   }
 }
 
