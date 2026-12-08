@@ -20,8 +20,10 @@
 
 ## 模块完成标准
 
-2026-12-08 的全量回归有 1927 项单元、组件和集成测试通过，1 项按原平台条件跳过，49 项 Electron 测试通过。全量开发版和打包版的 64 次搜索结果均正确，最慢分别为 391.3 ms 和 399.4 ms，超过 300 ms 门槛。同机复测前一已验收 ASAR，最慢为 391.7 ms。模块待性能门禁通过后验收。首帧采样位于 `playwright-report/f04-06-cold-start-evidence/` 和 `playwright-report/f04-06-packaged-cold-start-evidence/`，性能报告见 `playwright-report/verify-f04-ack-fixed.log` 和 `playwright-report/packaged-f04-final-benchmark.json`。
+2026-12-08 首轮部署回归的搜索结果全部正确，但开发版和打包版最慢分别为 391.3 ms 和 399.4 ms。同机复测前一已验收 ASAR 的最慢耗时为 391.7 ms。故障记录保存在 `playwright-report/verify-f04-ack-fixed.log` 和 `playwright-report/packaged-f04-final-benchmark.json`。
 
-- [ ] 浅色、护眼、深色及跟随系统覆盖全部界面且重启保持。
-- [ ] 核心交互焦点清晰，颜色对比度满足项目无障碍阈值。
-- [ ] 单元、组件和端到端视觉/行为测试通过，已创建独立 commit。
+- [x] 浅色、护眼、深色及跟随系统覆盖全部界面且重启保持。
+- [x] 核心交互焦点清晰，颜色对比度满足项目无障碍阈值。
+- [x] 单元、组件和端到端视觉/行为测试通过，已创建独立 commit。
+
+2026-12-08 最终复测在 `11a0973` 和 `5cafd30` 后通过 `npm run verify`。117 个文件共 1928 项单元、组件和集成测试通过，1 项按既有平台条件跳过，文档、类型及 49 项桌面流程通过。Windows x64 ASAR 另通过 10 项真实桌面测试。原样本的开发版与打包版各 64 次查询全部正确，最慢分别为 162.5 ms 和 164.5 ms。从 Enter 到首张已验证结果画面各 64 次，最慢分别为 224.1 ms 和 207.4 ms，均在 300 ms 门槛内。最新记录见 `playwright-report/verify-f04-unicode-final.log`、`playwright-report/packaged-f04-unicode-final-result.json`、`playwright-report/f04-unicode-reader-result.json` 和 `playwright-report/f04-unicode-packaged-cold-start/`。
