@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AnnotationMarkKind, AnnotationRecord } from '../../../shared/ipc/contracts'
+import { ExportBook } from './ExportBook'
 import type { SearchIndexState } from '../../../shared/search'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
 import { requestSearchIndexStatus } from '../../services/search-index-status'
@@ -174,6 +175,7 @@ export function AnnotationPanel({ page, book, reload, onClose, offsetFor, onNavi
       })}
       {limit < page.items.length && <li><button className="secondary-button" onClick={() => setLimit(limit + 30)}>显示更多</button></li>}
     </ul>}
+    {book && <ExportBook key={book.id} bookId={book.id} />}
     {action && <MarkDialog {...action} reload={reload} onClose={() => setAction(undefined)} />}
   </aside>
 }

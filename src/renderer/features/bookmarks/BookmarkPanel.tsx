@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
+import { ExportBook } from '../annotations/ExportBook'
 
 interface Props {
   bookId: string
@@ -97,5 +98,6 @@ export function BookmarkPanel({ bookId, refresh, offsetFor, onNavigate, onClose 
     </ul>}
     {cursor && <button className="secondary-button book-search-retry" type="button" disabled={busy}
       onClick={() => void load(cursor)}>加载更多书签</button>}
+    <ExportBook key={bookId} bookId={bookId} />
   </aside>
 }

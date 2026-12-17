@@ -494,6 +494,13 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .annotation-panel li button { padding: 6px; font-size: 13px; }
 .annotation-panel li button:disabled { opacity: .55; cursor: default; }
 .annotation-note select { padding: 6px; margin-bottom: 12px; color: inherit; background: var(--color-surface); }
+.export-book { flex: none; margin-top: auto; padding: 12px 4px 2px; border-top: 1px solid var(--color-divider); }
+.export-book > div { display: flex; align-items: center; gap: 8px; }
+.export-book :is(select, button) { min-height: 36px; padding: 6px 8px; font-size: 13px; }
+.export-book select { color: inherit; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; }
+.export-book button { flex: 1; color: var(--color-accent); background: var(--color-active); }
+.export-book p { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--color-muted); }
+.export-book [role=alert] { color: var(--color-error); }
 .book-search-hit { display: block; width: 100%; min-height: 36px; padding: 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; cursor: pointer; }
 .book-search-hit:hover, .book-search-hit:focus-visible { background: var(--color-hover); }
 .book-search-hit[aria-current="location"] { background: var(--color-active); box-shadow: inset 3px 0 var(--color-accent); }
