@@ -107,6 +107,27 @@ dialog {
 
 dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, transparent); }
 
+.selection-toolbar {
+  position: fixed; z-index: 10; display: flex; flex-wrap: wrap; justify-content: center;
+  width: 232px;
+  padding: 4px; border-radius: 12px; background: var(--color-surface); color: var(--color-text);
+  border: 1px solid var(--color-border); font-size: 14px;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-shadow) 18%, transparent);
+}
+.selection-toolbar button {
+  padding: 8px 12px; border: 0; border-radius: 8px; color: inherit; background: transparent; cursor: pointer;
+}
+.selection-toolbar button:hover { background: var(--color-divider); }
+.selection-toolbar [role=alert], .annotation-note [role=alert] { color: var(--color-error); }
+.annotation-note blockquote {
+  margin: 14px 0; padding-left: 12px; border-left: 3px solid var(--color-accent);
+  color: var(--color-muted); max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.annotation-note textarea {
+  width: 100%; min-height: 8em; resize: vertical; background: inherit; color: inherit;
+  font: inherit; border: 1px solid var(--color-border); border-radius: 8px; padding: 10px;
+}
+
 .theme-dialog, .shortcut-dialog, .encoding-dialog {
   width: min(360px, calc(100% - 32px));
   max-height: calc(100% - 32px);

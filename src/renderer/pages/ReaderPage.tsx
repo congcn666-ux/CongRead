@@ -1,4 +1,5 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
+import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
@@ -718,6 +719,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           })}
         </article>
       </div>
+      <SelectionToolbar key={content.book.id + content.book.contentHash} scrollRef={scrollElementRef}
+        content={content} blocks={blocks} />
       </div>
     </main>
   )
