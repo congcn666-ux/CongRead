@@ -30,8 +30,9 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     if (showStats || editing || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
+      else setError('未收到本地文件，请拖入 TXT 文件或文件夹。')
     })
-  }, [showStats, editing, loading, importBook])
+  }, [showStats, editing, loading, importBook, setError])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)

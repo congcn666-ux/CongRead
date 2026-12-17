@@ -315,13 +315,35 @@ describe('应用关键组件流程', () => {
     expect(window.congRead.chooseAndImportBook).not.toHaveBeenCalled()
   })
 
+  it('空放下提示本地文件，连续放下在任务结束前只发起一次请求', async () => {
+    let drop!: (count: number) => void
+    let finish!: () => void
+    const choose = vi.fn<CongReadApi['chooseAndImportBook']>(() => new Promise(resolve => {
+      finish = () => resolve({ ok: true, value: null })
+    }))
+    window.congRead = mockApi({
+      onFileDrop: listener => { drop = listener; return vi.fn() },
+      chooseAndImportBook: choose,
+    })
+    render(<App />)
+    await screen.findByText('书架还是空的')
+    act(() => drop(0))
+    expect(screen.getByRole('alert')).toHaveTextContent('未收到本地文件')
+    expect(choose).not.toHaveBeenCalled()
+    act(() => { drop(1); drop(1) })
+    expect(choose).toHaveBeenCalledTimes(1)
+    expect(choose).toHaveBeenCalledWith('drop')
+    await act(async () => finish())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('扫描期间可取消，结算后移除监听并保留逐项结果', async () => {
     let notify!: Parameters<CongReadApi['onBatchProgress']>[0]
     let finish!: () => void
     const off = vi.fn()
     const api = mockApi({
       onBatchProgress: listener => { notify = listener; return off },
-      chooseAndImportBook: () => new Promise(resolve => { finish = () => resolve({ ok: true, value: [] }) }),
+      chooseAndImportBook: () => new Promise(resolve => { finish = () => resolve({ ok: true, value: [{ batchId: 'batch', name: '甲.txt', ok: false, error: { code: 'CANCELLED', message: '已取消' } }] }) }),
     })
     window.congRead = api
     render(<App />)
@@ -348,16 +370,21 @@ describe('应用关键组件流程', () => {
     let notify!: Parameters<CongReadApi['onBatchProgress']>[0]
     window.congRead = mockApi({ onBatchProgress: listener => { notify = listener; return vi.fn() },
       chooseAndImportBook: async () => {
-        ;[null, 'DUPLICATE_BOOK', 'EMPTY_FILE', null].forEach((code, index) =>
+        ;[null, 'DUPLICATE_BOOK', 'EMPTY_FILE'].forEach((code, index) =>
           notify({ id: 'batch', total: 4, item: { index, code, name: index + '.txt' } }))
         return { ok: true, value: [
-      { ok: true, value: book }, { ok: false, error: { code: 'DUPLICATE_BOOK', message: '重复' } },
-      { ok: false, error: { code: 'EMPTY_FILE', message: '空文件' } }, { ok: true, value: second },
-    ] } } })
+          { batchId: 'batch', name: '0.txt', ok: true, value: book },
+          { batchId: 'batch', name: '1.txt', ok: false, error: { code: 'DUPLICATE_BOOK', message: '重复' } },
+          { batchId: 'batch', name: '2.txt', ok: false, error: { code: 'EMPTY_FILE', message: '空文件' } },
+          { batchId: 'batch', name: '末项.txt', ok: true, value: second },
+        ] }
+      },
+    })
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
     expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
     expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getByText('末项.txt')).toBeVisible()
     expect(screen.getByText('第二册')).toBeVisible()
   })
 

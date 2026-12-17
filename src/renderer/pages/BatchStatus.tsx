@@ -43,7 +43,7 @@ export function BatchStatus() {
       </div>}
       {items.length > 0 && <ol>
         {items.slice(0, limit).map(({ index, name, code }) =>
-          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}</span><strong>{label(code)}</strong></li>)}
+          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}</span><strong>{code === 'UNSUPPORTED_FILE' ? '不支持此格式' : label(code)}</strong></li>)}
         {items.length > limit && <li><button className="secondary-button" onClick={() => setLimit(limit + 30)}>显示更多结果</button></li>}
       </ol>}
     </section>

@@ -47,7 +47,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     const results = await importCandidates(books, candidates, { jobs, signal, onResult })
     const text = results.flatMap((item, index) => item.ok ? [] : [(index + 1) + '\t' + item.error.code]).join('\n')
     if (text) report = { sender, id, text }
-    return results
+    return results.map((item, index) => ({ ...item, batchId: id, name: path.basename(candidates[index]!.filePath) }))
   }
 
   return {

@@ -9,6 +9,8 @@ const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${proce
 test('原生文件和目录混合拖入书架后使用批量导入结果', async ({}, info) => {
   const profile = info.outputPath('profile')
   const file = info.outputPath('独立.txt')
+  const unsupported = info.outputPath('notes.md')
+  await writeFile(unsupported, '其他格式')
   const folder = info.outputPath('系列')
   const nested = path.join(folder, '分册', '章节.txt')
   await mkdir(profile, { recursive: true })
@@ -22,12 +24,17 @@ test('原生文件和目录混合拖入书架后使用批量导入结果', async
     const page = await app.firstWindow()
     await expect(page.getByRole('button', { name: '选择 TXT 文件' })).toBeVisible()
     const session = await page.context().newCDPSession(page)
-    const drag = { x: 100, y: 230, data: { items: [], files: [file, folder], dragOperationsMask: 1 } }
+    const drag = { x: 100, y: 230, data: { items: [], files: [file, folder, unsupported], dragOperationsMask: 1 } }
     await session.send('Input.dispatchDragEvent', { type: 'dragEnter', ...drag })
     await session.send('Input.dispatchDragEvent', { type: 'dragOver', ...drag })
     await expect(page.getByText('松开以导入 TXT 文件或文件夹')).toBeVisible()
     await session.send('Input.dispatchDragEvent', { type: 'drop', ...drag })
-    await expect(page.getByText('已导入 2 本，重复 1 本，失败 0 本，取消 0 本。')).toBeVisible()
+    await expect(page.getByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
+    await expect(page.getByText('不支持此格式')).toBeVisible()
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+      await session.send('Input.dispatchDragEvent', { type, ...drag })
+    }
+    await expect(page.getByText('已导入 0 本，重复 3 本，失败 1 本，取消 0 本。')).toBeVisible()
     const result = await page.evaluate(() => window.congRead.listBooks())
     if (!result.ok) throw new Error(result.error.message)
     expect(result.value.map(book => book.originalPath).sort()).toEqual([file, nested].sort())

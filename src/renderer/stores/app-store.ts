@@ -113,7 +113,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
     const result = await window.congRead.chooseAndImportBook(source).finally(unsubscribe)
     const batch = get().batch
-    if (batch) set({ batch: { ...batch, finished: true } })
+    // The invoke reply may arrive before the last asynchronous progress event.
+    if (result.ok && Array.isArray(result.value)) {
+      const items = result.value.map((item, index) => ({
+        index, name: item.name, code: item.ok ? null : item.error.code,
+      }))
+      set({ batch: { id: result.value[0]?.batchId ?? batch?.id ?? '', items, total: items.length,
+        cancelling: false, finished: true } })
+    } else if (batch) set({ batch: { ...batch, finished: true } })
     if (!result.ok) {
       set({ loading: false, error: result.error.message })
       return
