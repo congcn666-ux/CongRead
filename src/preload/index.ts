@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { createDropBridge } from './drop'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, type BatchProgress, type CongReadApi, type UpdateProgressInput } from '../shared/ipc-contract'
 import {
   V1_IPC_CHANNELS,
@@ -256,8 +257,11 @@ function copyBatchProgress(payload: unknown): BatchProgress | null {
   return { id, total, item: { index, name, code } }
 }
 
+const drop = createDropBridge(file => webUtils.getPathForFile(file))
+
 const api: CongReadApi = Object.freeze({
   ...v1Api,
+  onFileDrop: drop.subscribe,
   listBooks: () => ipcRenderer.invoke(IPC_CHANNELS.listBooks),
   chooseAndImportBook: async (source?: 'folder') => {
     if (source === undefined) return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook)

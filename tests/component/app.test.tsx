@@ -73,6 +73,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       locate: vi.fn().mockResolvedValue(unavailable),
     },
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
+    onFileDrop: vi.fn(() => vi.fn()),
     onBatchProgress: vi.fn(() => vi.fn()),
     batchReport: vi.fn().mockResolvedValue({ ok: true, value: true }),
     cancelBatch: vi.fn().mockResolvedValue({ ok: true, value: true }),
