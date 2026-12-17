@@ -1,8 +1,29 @@
 import type { ReadingCheckpoint } from '../services/reading-stats/session'
+import { aggregateReading } from '../services/reading-stats/aggregate'
 import { StorageError, type DatabaseConnection } from './connection'
 
 export class SqliteReadingSessions {
   constructor(private readonly connection: DatabaseConnection) {}
+
+  summary(now: number) {
+    return this.connection.run(db => {
+      const result = db.prepare(`SELECT s.book_id, b.title, coalesce(p.percentage, 0) AS percentage,
+        s.started_at, s.ended_at, s.active_seconds, s.estimated_characters
+        FROM reading_sessions s JOIN books b ON b.id = s.book_id
+        LEFT JOIN reading_progress p ON p.book_id = s.book_id
+        WHERE s.ended_at IS NOT NULL AND s.active_seconds > 0`)
+      function* rows() {
+        for (const row of result.iterate()) {
+          yield {
+            bookId: String(row.book_id), title: String(row.title), percentage: Number(row.percentage),
+            start: Date.parse(String(row.started_at)), end: Date.parse(String(row.ended_at)),
+            seconds: Number(row.active_seconds), characters: Number(row.estimated_characters),
+          }
+        }
+      }
+      return aggregateReading(rows(), now)
+    })
+  }
 
   save({ id, bookId, start, end, characters, lastActivity }: ReadingCheckpoint): boolean {
     const from = new Date(start).toISOString()

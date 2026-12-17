@@ -110,6 +110,23 @@ it('主进程异常退出只保留已写入的心跳，写入错误恢复后继�
   expect(rows()).toMatchObject([{ active_seconds: 30, ended_at: '2026-01-01T00:00:30.000Z' }])
 })
 
+it('本地日历聚合跨午夜的心跳并读取当前进度，手动已读不覆盖实际百分比', async () => {
+  const { repositories, connection } = await setup()
+  const midnight = new Date(2026, 1, 1).getTime()
+  const point = { id: 'test', bookId, start: midnight - 5000, lastActivity: midnight - 5000, end: midnight + 5000, characters: 71 }
+  expect(repositories.readingSessions.save(point)).toBe(true)
+  expect(repositories.readingSessions.save(point)).toBe(true)
+  await repositories.library.updateProgress(bookId, 750)
+  repositories.books.setStatus(bookId, 'finished')
+  connection.close()
+  connection.open()
+  expect(repositories.readingSessions.summary(point.end)).toEqual({
+    seconds: 10, characters: 71, streak: 2,
+    days: [{ date: '2026-01-31', seconds: 5, characters: 35 }, { date: '2026-02-01', seconds: 5, characters: 36 }],
+    books: [{ bookId, title: '游记', percentage: 75, seconds: 10, characters: 71 }],
+  })
+})
+
 it('目录跳转前结算，跳过的正文不算字数', async () => {
   const { send, rows } = await setup()
   send('start')
