@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const cwd = fileURLToPath(new URL('../', import.meta.url))
+const privatePaths = [
+  '.env', '.env.production', '.npmrc', 'certs/sign.pfx', 'certs/private.key',
+  'user-data/Preferences', 'books/book/source.bin', 'library.json', 'settings.json',
+  'profile/congread.sqlite', 'profile/congread.sqlite-wal', 'profile/congread.sqlite-shm',
+  'exports/annotations.json', 'backups/library.zip', 'old.bundle', 'novel.epub',
+  'novel.pdf', 'personal.txt', 'tests/fixtures/unreviewed.txt', 'out/CongRead.exe',
+  'test-results/screenshot.png', 'playwright-report/index.html', '.codex/config.toml',
+]
+const publicPaths = [
+  '.env.example', 'package-lock.json', 'src/main/app.ts', 'docs/tasks/progress.md',
+  'tests/fixtures/长夜样书.txt', 'tests/fixtures/legacy-0.1.0/library.json',
+  'tests/fixtures/legacy-0.1.0/books/11111111-1111-4111-8111-111111111111/content.txt',
+]
+const ignored = execFileSync('git', ['-c', 'core.excludesFile=', 'check-ignore', '--no-index', '--stdin', '-z'], {
+  cwd, encoding: 'utf8', input: [...privatePaths, ...publicPaths, ''].join('\0'),
+})
+assert.deepEqual(ignored.split('\0').filter(Boolean), privatePaths)
+assert.equal(execFileSync('git', ['ls-files', '-ci', '--exclude-per-directory=.gitignore'], { cwd, encoding: 'utf8' }), '')
