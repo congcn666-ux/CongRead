@@ -1,6 +1,6 @@
 import type { BookExport, ExportEntry } from './book'
 
-const kinds = { bookmark: '书签', highlight: '高亮', underline: '下划线', note: '笔记' }
+import { kinds, singleLine, splitLines } from './format'
 
 function literal(line: string) {
   return line.replace(/[!-/:-@\[-`{-~]/g, char => '\\' + char)
@@ -8,11 +8,11 @@ function literal(line: string) {
 }
 
 function heading(value: string) {
-  return literal(value.replace(/[\r\n\u2028\u2029]+/g, ' '))
+  return literal(singleLine(value))
 }
 
 function quoted(value: string) {
-  return value.split(/\r\n|[\n\r\u2028\u2029]/).map(line => '> ' + literal(line)).join('  \n')
+  return splitLines(value).map(line => '> ' + literal(line)).join('  \n')
 }
 
 function entryText(entry: ExportEntry, number: number) {
