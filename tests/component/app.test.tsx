@@ -288,6 +288,19 @@ describe('应用关键组件流程', () => {
     expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
   })
 
+  it('多选保留所有成功项目，重复和失败不产生额外书卡', async () => {
+    const second = { ...book, id: '22222222-2222-4222-8222-222222222222', title: '第二册' }
+    window.congRead = mockApi({ chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: [
+      { ok: true, value: book }, { ok: false, error: { code: 'DUPLICATE_BOOK', message: '重复' } },
+      { ok: false, error: { code: 'EMPTY_FILE', message: '空文件' } }, { ok: true, value: second },
+    ] }) })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
+    expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本。')).toBeVisible()
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getByText('第二册')).toBeVisible()
+  })
+
   it('读取已保存的主题，打开阅读器并独立保存字号', async () => {
     const api = mockApi({
       listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),

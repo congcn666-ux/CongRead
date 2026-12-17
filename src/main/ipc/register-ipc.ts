@@ -20,6 +20,7 @@ import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
 import { readingActivityHandler } from './reading-activity'
+import { importSelection } from '../services/import/selection'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -83,12 +84,12 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
         return books.import(path.resolve(e2ePath))
       }
       const result = await dialog.showOpenDialog({
-        title: '导入 TXT 书籍',
-        properties: ['openFile'],
+        title: '导入 TXT 书籍（可多选）',
+        properties: ['openFile', 'multiSelections'],
         filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
       })
       if (result.canceled || !result.filePaths[0]) return null
-      return books.import(result.filePaths[0])
+      return importSelection(books, result.filePaths)
     }, '导入失败，请稍后重试。')
   })
 

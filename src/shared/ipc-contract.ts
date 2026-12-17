@@ -28,7 +28,7 @@ export interface UpdateProgressInput {
 
 export interface CongReadApi extends CongReadV1Api {
   listBooks(): Promise<Result<Book[]>>
-  chooseAndImportBook(): Promise<Result<Book | null>>
+  chooseAndImportBook(): Promise<Result<Book | Result<Book>[] | null>>
   readBook(bookId: string): Promise<Result<BookContent>>
   previewEncoding(bookId: string, encoding: SourceEncoding, limit?: number): Promise<Result<EncodingPreview>>
   switchEncoding(bookId: string, encoding: SourceEncoding, confirmedRevision?: string): Promise<Result<EncodingSwitchResult>>

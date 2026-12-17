@@ -3,7 +3,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import iconv from 'iconv-lite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { importSelection } from '../../src/main/services/import/selection'
 import { TxtFormatAdapter } from '../../src/main/formats'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { LibraryRepository } from '../../src/main/services/library-repository'
@@ -18,6 +19,32 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
 describe('导入入口实际使用文件头', () => {
+  it('多选逐个规范化为 ImportSource，保留选择顺序并隔离异常路径', async () => {
+    const other = path.join(root, '第二册.TXT')
+    await writeFile(filePath, '第一册')
+    await writeFile(other, '第二册')
+    const probe = vi.spyOn(TxtFormatAdapter.prototype, 'probe')
+    try {
+      const service = new BookImportService(userData, library)
+      expect(await importSelection(service, [])).toBeNull()
+      const selected = await importSelection(service, [root + path.sep + '.' + path.sep + '伪装.txt',
+        'relative.txt', other, filePath])
+      expect(selected).toMatchObject([
+        { ok: true, value: { originalPath: filePath } },
+        { ok: false, error: { code: 'INVALID_REQUEST' } },
+        { ok: true, value: { originalPath: other } },
+        { ok: false, error: { code: 'DUPLICATE_BOOK' } },
+      ])
+      expect(probe.mock.calls.map(([source]) => source.filePath)).toEqual([filePath, other, filePath])
+      for (const [source] of probe.mock.calls) {
+        expect(source.fileName).toBe(path.basename(source.filePath))
+        expect(source.byteLength).toBe(9)
+        expect(source.header).toHaveLength(9)
+        expect(source.readChunks).toBeTypeOf('function')
+      }
+    } finally { probe.mockRestore() }
+  })
+
   it.each([
     ['PDF', Buffer.from('%PDF-1.7\nThis entire fake PDF is printable ASCII')],
     ['EPUB/ZIP', Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.from('mimetypeapplication/epub+zip')])],

@@ -91,8 +91,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ loading: false })
       return
     }
-    const books = sortBooksByRecent([result.value, ...get().books])
-    set({ loading: false, books })
+    const items = Array.isArray(result.value) ? result.value : [{ ok: true as const, value: result.value }]
+    const added = items.flatMap(item => item.ok ? [item.value] : [])
+    const duplicates = items.filter(item => !item.ok && item.error.code === 'DUPLICATE_BOOK').length
+    const failed = items.length - added.length - duplicates
+    const books = sortBooksByRecent([...added, ...get().books])
+    set({ loading: false, books, error: duplicates || failed
+      ? `已导入 ${added.length} 本，重复 ${duplicates} 本，失败 ${failed} 本。` : null })
   },
 
   openBook(bookId) {

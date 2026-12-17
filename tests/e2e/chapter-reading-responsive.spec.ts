@@ -117,7 +117,7 @@ test('真实章节计算期间仍能调字号、滚动和绘制，再通过公�
       })
       return { finished, start: async () => {
         const result = await window.congRead.chooseAndImportBook()
-        if (!result.ok || !result.value) throw new Error('Could not import the second book')
+        if (!result.ok || !result.value || Array.isArray(result.value)) throw new Error('Could not import the second book')
         observation.bookId = result.value.id; bind(result.value.id)
         return result.value.id
       }, close: () => { closed = true; clearTimeout(deadline); dispose() } }
