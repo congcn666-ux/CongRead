@@ -1,5 +1,5 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
@@ -11,6 +11,7 @@ import { ThemeButton } from '../components/ThemeDialog'
 import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
+import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
 import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
@@ -82,6 +83,15 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const [content, setContent] = useState<BookContent | null>(null)
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
+  const [{ immersive }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
+  const immersiveTrigger = useRef<HTMLButtonElement>(null)
+  const restoreToolbarFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (restoreToolbarFocus.current) {
+      immersiveTrigger.current?.focus({ preventScroll: true })
+      restoreToolbarFocus.current = false
+    }
+  }, [immersive])
   const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'typography' | null>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
   const [typographyDraft, setTypographyDraft] = useState<TypographyDraft>({})
@@ -393,6 +403,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         case 'bookmarks': return togglePanel(command.id)
         case 'smaller': return changeSize(-2)
         case 'larger': return changeSize(2)
+        case 'immersive': return toggleImmersive()
         case 'fullscreen': return window.congRead.toggleFullscreen()
         case 'help': return shortcuts.current?.showModal()
       }
@@ -411,27 +422,29 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const closeChapters = () => {
-    setPanel(null)
-    chapterTriggerRef.current?.focus({ preventScroll: true })
+  const toggleImmersive = () => {
+    if (immersive) restoreToolbarFocus.current = true
+    else {
+      if (searchOpen) closeSearch()
+      else setPanel(null)
+      scrollElementRef.current?.focus({ preventScroll: true })
+    }
+    dispatchDisplay({ type: 'toggleToolbar' })
   }
 
+  const closePanel = (trigger: HTMLButtonElement | null) => {
+    setPanel(null)
+    const target = immersive ? scrollElementRef.current : trigger
+    target?.focus({ preventScroll: true })
+  }
+  const closeChapters = () => closePanel(chapterTriggerRef.current)
   const closeSearch = () => {
     ++searchSessionRef.current
     stopSearchHighlights()
-    setPanel(null)
-    searchTriggerRef.current?.focus({ preventScroll: true })
+    closePanel(searchTriggerRef.current)
   }
-
-  const closeBookmarks = () => {
-    setPanel(null)
-    bookmarkTriggerRef.current?.focus({ preventScroll: true })
-  }
-
-  const closeTypography = () => {
-    setPanel(null)
-    typographyTriggerRef.current?.focus({ preventScroll: true })
-  }
+  const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
+  const closeTypography = () => closePanel(typographyTriggerRef.current)
 
   const openPanel = (next: NonNullable<typeof panel>) => {
     if (searchOpen) {
@@ -535,8 +548,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
 
   return (
-    <main className="reader-page">
-      <header className="reader-toolbar">
+    <main className="reader-page" data-immersive={immersive || undefined}>
+      <header className="reader-toolbar" hidden={immersive}>
         <div
           className="reading-progress-track"
           role="progressbar"
@@ -562,6 +575,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         </div>
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
+          <button ref={immersiveTrigger} className="toolbar-button immersive-trigger" type="button"
+            title="沉浸阅读" onClick={toggleImmersive}>沉浸</button>
           <ThemeButton className="toolbar-button theme-trigger" onOpen={onOpenTheme} />
           <button ref={typographyTriggerRef} className="toolbar-button typography-trigger" type="button"
             aria-expanded={panel === 'typography'} aria-controls="reader-typography"
@@ -594,6 +609,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           <span className="reading-progress-label">{Math.round(readingPercentage)}%</span>
         </div>
       </header>
+      {immersive && <button type="button" className="toolbar-button toolbar-recall" onClick={toggleImmersive}
+        aria-label="退出沉浸，显示工具栏" title="显示工具栏">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <path d="M2 3h12M3 7l5 5 5-5" />
+        </svg>
+      </button>}
       <ShortcutDialog dialogRef={shortcuts} />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>

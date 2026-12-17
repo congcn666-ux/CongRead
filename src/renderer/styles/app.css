@@ -361,6 +361,16 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .privacy-note { max-width: 1180px; margin: 38px auto 0; color: var(--color-muted); text-align: center; font-size: 11px; }
 
 .reader-page { display: grid; grid-template-rows: 64px auto 1fr; height: 100%; background: var(--color-paper); }
+.reader-page[data-immersive] { position: relative; grid-template-rows: 0 auto 1fr; }
+.reader-page[data-immersive] :is(.book-search-heading, .chapter-panel-heading) { padding-left: 16px; }
+.application-content:has(.reader-page[data-immersive]) + .task-status-panel:not(:has(
+  .task-status-error, .task-status-item:not(.task-state-succeeded, .task-state-cancelled)
+)) { display: none; }
+.reader-toolbar[hidden] { display: none; }
+.toolbar-recall {
+  position: absolute; z-index: 6; top: 6px; left: 0; width: 24px; height: 32px;
+  display: grid; place-items: center; padding: 0;
+}
 
 .reader-toolbar {
   position: relative;
@@ -400,7 +410,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .back-button { justify-self: start; padding: 8px 10px; }
 
 .reader-tools { display: flex; justify-self: end; align-items: center; gap: 12px; }
-.theme-trigger, .typography-trigger { padding: 8px; white-space: nowrap; }
+.theme-trigger, .typography-trigger, .immersive-trigger { padding: 8px; white-space: nowrap; }
 .font-controls { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11px; }
 .font-controls button { width: 34px; height: 34px; }
 .font-controls span { min-width: 26px; text-align: center; }
@@ -611,14 +621,15 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 }
 
 @media (max-height: 600px) {
-  .shortcut-dialog dl > div { min-height: 32px; }
+  .shortcut-dialog dl > div { min-height: 29px; }
 }
 
 @media (max-width: 820px) {
   .library-page { padding-inline: 30px; }
   .library-header { align-items: center; }
   .reader-toolbar { column-gap: 10px; padding-inline: 16px; }
-  .reader-navigation, .reader-tools { gap: 6px; }
+  .reader-navigation, .reader-tools { gap: 3px; }
+  .theme-trigger, .typography-trigger, .immersive-trigger { padding-inline: 5px; }
   .bookmark-control { flex-direction: column; gap: 0; }
   .bookmark-status { min-width: 0; line-height: 16px; }
   .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: 8px; }

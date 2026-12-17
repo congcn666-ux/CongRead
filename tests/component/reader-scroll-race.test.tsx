@@ -111,6 +111,22 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it('沉浸与全屏独立，隐藏工具栏后仍能聚焦正文并唤回', async () => {
+    const reader = await open()
+    const fullscreen = vi.fn()
+    window.congRead.toggleFullscreen = fullscreen
+    const trigger = screen.getByRole('button', { name: '沉浸' })
+    fireEvent.click(trigger)
+    expect(reader).toHaveFocus()
+    expect(trigger).not.toBeVisible()
+    fireEvent.keyDown(reader, { key: 'i', ctrlKey: true, repeat: true })
+    fireEvent.click(screen.getByRole('button', { name: '退出沉浸，显示工具栏' }))
+    expect(trigger).toHaveFocus()
+    fireEvent.keyDown(trigger, { key: 'i', ctrlKey: true })
+    expect(reader).toHaveFocus()
+    expect(fullscreen).not.toHaveBeenCalled()
+  })
+
   it('反复进入和退出阅读页只保留一个按键监听，卸载后完全释放', async () => {
     const add = vi.spyOn(document, 'addEventListener')
     const remove = vi.spyOn(document, 'removeEventListener')

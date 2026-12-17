@@ -25,6 +25,38 @@ const test = base.extend<{ readerApp: { app: ElectronApplication, page: Page } }
   },
 })
 
+test('沉浸隐藏工具栏，键盘可开关侧栏和唤回，窗口保持普通模式', async ({ readerApp: { app, page } }, info) => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+  const reader = page.getByTestId('reader-scroll')
+  const trigger = page.getByRole('button', { name: '沉浸', exact: true })
+  const recall = page.getByRole('button', { name: '退出沉浸，显示工具栏' })
+  const tasks = page.getByRole('region', { name: '后台任务' })
+  await expect(tasks).toContainText('最近任务')
+  await trigger.press('Enter')
+  await expect(reader).toBeFocused()
+  await expect(page.locator('.reader-toolbar')).toBeHidden()
+  await expect(tasks).toBeHidden()
+  await expect.poll(() => reader.evaluate(el => el.clientHeight)).toBe(await page.evaluate(() => innerHeight))
+  await expect.poll(() => reader.evaluate(el => el.getBoundingClientRect().top)).toBe(0)
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())).toBe(false)
+  await page.screenshot({ path: info.outputPath('immersive.png') })
+  await page.keyboard.press('Control+f')
+  await expect(page.getByRole('region', { name: '书内搜索' })).toBeVisible()
+  expect(await page.locator('.book-search-heading h2').evaluate(el =>
+    el.getBoundingClientRect().left >= document.querySelector('.toolbar-recall')!.getBoundingClientRect().right)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(reader).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(recall).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(trigger).toBeFocused()
+  await expect(tasks).toBeVisible()
+  await page.keyboard.press('Control+i')
+  await expect(reader).toBeFocused()
+  await page.keyboard.press('Control+i')
+  await expect(trigger).toBeFocused()
+})
+
 test('阅读移动只滚动一次，原生按钮保留空格操作', async ({ readerApp: { page } }) => {
   const reader = page.getByTestId('reader-scroll')
   await reader.focus()
