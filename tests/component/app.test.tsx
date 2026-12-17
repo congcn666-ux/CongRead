@@ -293,6 +293,28 @@ describe('应用关键组件流程', () => {
     expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
   })
 
+  it('书架拖入提示跨子元素保持稳定，离开、放下和无效类型分别处理', async () => {
+    window.congRead = mockApi()
+    render(<App />)
+    const button = await screen.findByRole('button', { name: '选择 TXT 文件' })
+    const shelf = screen.getByRole('main')
+    const dataTransfer = { types: ['Files'], dropEffect: '' }
+    fireEvent.dragEnter(shelf, { dataTransfer })
+    fireEvent.dragEnter(button, { dataTransfer })
+    fireEvent.dragLeave(shelf)
+    expect(screen.getByText('松开以导入 TXT 文件或文件夹')).toBeVisible()
+    expect(dataTransfer.dropEffect).toBe('copy')
+    fireEvent.dragLeave(button)
+    expect(screen.queryByText('松开以导入 TXT 文件或文件夹')).toBeNull()
+    dataTransfer.types = ['text/uri-list']
+    expect(fireEvent.dragOver(shelf, { dataTransfer })).toBe(false)
+    expect(dataTransfer.dropEffect).toBe('none')
+    expect(screen.getByText('请拖入本地文件或文件夹')).toBeVisible()
+    expect(fireEvent.drop(shelf, { dataTransfer })).toBe(false)
+    expect(screen.queryByText('请拖入本地文件或文件夹')).toBeNull()
+    expect(window.congRead.chooseAndImportBook).not.toHaveBeenCalled()
+  })
+
   it('扫描期间可取消，结算后移除监听并保留逐项结果', async () => {
     let notify!: Parameters<CongReadApi['onBatchProgress']>[0]
     let finish!: () => void

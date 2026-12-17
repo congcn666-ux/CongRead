@@ -1,3 +1,4 @@
+import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
 import { useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
@@ -24,6 +25,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
+  const drop = useShelfDrop(loading || !!editing)
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
@@ -50,7 +52,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   }} />
 
   return (
-    <main className="library-page">
+    <main className="library-page" {...drop.handlers}>
+      {drop.overlay}
       <header className="library-header">
         <div>
           <p className="eyebrow">YOUR QUIET SHELF</p>

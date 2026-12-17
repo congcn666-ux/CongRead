@@ -775,3 +775,19 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   .library-header, .library-actions { flex-wrap: wrap; }
   .library-actions { flex-shrink: 1; }
 }
+
+.shelf-drop {
+  position: fixed;
+  inset: 16px;
+  z-index: 10;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  border: 2px dashed currentColor;
+  border-radius: 20px;
+  font-size: clamp(18px, 3vw, 28px);
+}
