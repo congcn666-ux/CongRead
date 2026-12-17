@@ -434,9 +434,12 @@ describe('阅读定位回调不能覆盖更晚滚动', () => {
     fireEvent.click(screen.getByRole('button', { name: '增大字号' }))
     if (phase === 'queued-frame') await act(async () => { resolve(); await saving })
     const nextBook = { ...book, id: '22222222-2222-4222-8222-222222222222', title: '新会话书籍' }
+    const previousFrame = nextFrame
     vi.mocked(window.congRead.readBook).mockResolvedValue({ ok: true, value: { book: nextBook, text: '新书正文' } })
     act(() => useAppStore.setState({ selectedBookId: nextBook.id }))
     await screen.findByRole('heading', { name: nextBook.title })
+    // The old typography frame may still be queued when the new heading mounts.
+    await waitFor(() => expect([...frames.keys()].some(id => id > previousFrame)).toBe(true))
     if (phase === 'awaiting-settings') await act(async () => { resolve(); await saving })
     await flushFrames()
     expect(virtualizer.measure).not.toHaveBeenCalled()
