@@ -18,6 +18,7 @@ import { writeExport } from '../services/export/write'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
+import { libraryOrganizationHandlers } from './library-organization-handlers'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -149,6 +150,13 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     (destination, text, check) => writeExport(userDataPath, destination, text, check), () => disposed))
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
+
+  const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed)
+  register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
+  register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
+  register(V1_IPC_CHANNELS.library.organize, organization.organize)
+  register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)
+  register(V1_IPC_CHANNELS.library.deleteTag, organization.deleteTag)
 
   } catch (error) {
     disposed = true

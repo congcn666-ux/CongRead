@@ -1,0 +1,104 @@
+import { _electron as electron, expect, test, type Page } from '@playwright/test'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+
+const root = path.resolve(__dirname, '../..')
+const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
+const executablePath = packaged
+  ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe')
+  : require('electron') as string
+
+test('在窄窗整理书籍，重启后保留状态和多个标签，删除标签后书签仍可跳转', async ({}, info) => {
+  test.setTimeout(60_000)
+  const title = '书架整理样书'
+  const line = '晨雾散开后，远处的桥显露在眼前。'
+  const firstTag = '待读书会'
+  const renamedTag = '读书会已讨论'
+  const longTag = '值得重读的一段中文'.repeat(10)
+  const source = info.outputPath(`${title}.txt`)
+  const profile = info.outputPath('profile')
+  await mkdir(info.outputDir, { recursive: true })
+  await writeFile(source, `${line}\n\n${'沿岸的芦苇随风轻摇。\n\n'.repeat(100)}`)
+
+  const launch = () => electron.launch({
+    executablePath,
+    args: packaged ? [] : [root],
+    env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source },
+  })
+  const openBook = (page: Page) => page.getByRole('button', { name: `打开《${title}》`, exact: true })
+  const openOrganizer = async (page: Page) => {
+    await page.getByRole('button', { name: `整理《${title}》`, exact: true }).press('Enter')
+    const organizer = page.getByRole('dialog', { name: '整理书籍', exact: true })
+    await expect(organizer).toBeVisible()
+    return organizer
+  }
+
+  const app = await launch()
+  try {
+    expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
+    const page = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+    await page.getByRole('button', { name: '选择 TXT 文件', exact: true }).press('Enter')
+    await openBook(page).press('Enter')
+    await expect(page.getByTestId('reader-scroll').getByText(line, { exact: true })).toBeInViewport()
+    await page.getByRole('button', { name: '添加书签', exact: true }).press('Enter')
+    await expect(page.getByRole('status', { name: '书签状态' })).toHaveText('已添加书签')
+    await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+
+    const organizer = await openOrganizer(page)
+    const status = organizer.getByRole('combobox', { name: '阅读状态', exact: true })
+    await expect(organizer.getByRole('checkbox')).toHaveCount(0)
+    await status.selectOption('finished')
+    const tagName = organizer.getByRole('textbox', { name: '标签名称', exact: true })
+    for (const tag of [firstTag, longTag]) {
+      await tagName.fill(tag)
+      await organizer.getByRole('button', { name: '新建标签', exact: true }).press('Enter')
+      await expect(organizer.getByRole('checkbox', { name: tag, exact: true })).toBeChecked()
+    }
+    const save = organizer.getByRole('button', { name: '保存', exact: true })
+    await save.scrollIntoViewIfNeeded()
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await expect(organizer.getByText(longTag, { exact: true })).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('organize.png') })
+    await save.press('Enter')
+    await expect(organizer).toBeHidden()
+  } finally {
+    await app.close()
+  }
+
+  const reopened = await launch()
+  try {
+    const page = await reopened.firstWindow()
+    const organizer = await openOrganizer(page)
+    const tag = (name: string) => organizer.getByRole('checkbox', { name, exact: true })
+    await expect(organizer.getByRole('combobox', { name: '阅读状态', exact: true })).toHaveValue('finished')
+    await expect(tag(firstTag)).toBeChecked()
+    await expect(tag(longTag)).toBeChecked()
+
+    await organizer.getByRole('button', { name: `重命名标签《${firstTag}》`, exact: true }).press('Enter')
+    const tagName = organizer.getByRole('textbox', { name: '标签名称', exact: true })
+    await expect(tagName).toHaveValue(firstTag)
+    await tagName.fill(renamedTag)
+    await organizer.getByRole('button', { name: '确认改名', exact: true }).press('Enter')
+    await expect(tag(renamedTag)).toBeChecked()
+    await expect(tag(firstTag)).toHaveCount(0)
+
+    await organizer.getByRole('button', { name: `删除标签《${renamedTag}》`, exact: true }).press('Enter')
+    await organizer.getByRole('button', { name: '确认删除', exact: true }).press('Enter')
+    await expect(tag(renamedTag)).toHaveCount(0)
+    await expect(tag(longTag)).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(organizer).toBeHidden()
+
+    await openBook(page).press('Enter')
+    await page.getByRole('button', { name: '书签', exact: true }).press('Enter')
+    const bookmarks = page.getByRole('region', { name: '书签列表', exact: true })
+    const bookmark = bookmarks.getByRole('button', { name: /^跳转到书签：晨雾散开后/ })
+    await expect(bookmark).toBeEnabled()
+    await bookmark.press('Enter')
+    await expect(page.getByTestId('reader-scroll').getByText(line, { exact: true })).toBeInViewport()
+  } finally {
+    await reopened.close()
+  }
+})

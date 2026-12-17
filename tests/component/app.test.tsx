@@ -25,6 +25,11 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
   const unavailable = { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '未接入测试。' } }
   return {
     library: {
+      shelfPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
+      tagPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
+      organize: vi.fn().mockResolvedValue(unavailable),
+      saveTag: vi.fn().mockResolvedValue(unavailable),
+      deleteTag: vi.fn().mockResolvedValue(unavailable),
       list: vi.fn().mockResolvedValue(unavailable),
       importFiles: vi.fn().mockResolvedValue(unavailable),
     },

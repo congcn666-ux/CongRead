@@ -1,4 +1,4 @@
-import type { BookRecord, TaskSnapshot } from '../domain'
+import type { BookRecord, BookStatus, ShelfBook, Tag, TaskSnapshot } from '../domain'
 import type { Locator } from '../locator'
 import type { IpcResult } from './result'
 import type { SearchIndexStatus, SearchPage, SearchQueryInput } from '../search'
@@ -38,6 +38,30 @@ export interface LibraryImportRequest {
 }
 
 export type LibraryImportResponse = IpcResult<{ acceptedTaskId: string | null }>
+
+export type ShelfPageResponse = IpcResult<PageResponse<ShelfBook>>
+export type TagPageResponse = IpcResult<PageResponse<Tag>>
+
+export interface OrganizeRequest {
+  bookId: string
+  status: BookStatus
+  tagIds: string[]
+}
+
+export type OrganizeResponse = IpcResult<OrganizeRequest>
+
+export interface SaveTagRequest {
+  id: string | null
+  name: string
+}
+
+export type SaveTagResponse = IpcResult<Tag>
+
+export interface DeleteTagRequest {
+  id: string
+}
+
+export type DeleteTagResponse = IpcResult<{ deleted: boolean }>
 
 export interface ReaderOpenRequest {
   bookId: string

@@ -2,6 +2,11 @@ export const V1_IPC_CHANNELS = {
   library: {
     list: 'library:v1:list',
     importFiles: 'library:v1:import-files',
+    shelfPage: 'library:v1:shelf-page',
+    tagPage: 'library:v1:tag-page',
+    organize: 'library:v1:organize',
+    saveTag: 'library:v1:save-tag',
+    deleteTag: 'library:v1:delete-tag',
   },
   reader: {
     open: 'reader:v1:open',

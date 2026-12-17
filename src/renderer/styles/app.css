@@ -361,6 +361,41 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .book-details p { margin: 0 0 8px; color: var(--color-muted); font-size: 12px; }
 .book-details time { color: var(--color-muted); font-size: 11px; }
 
+.shelf-error { max-width: 1180px; margin: 0 auto 12px; color: var(--color-error); }
+.book-organization {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 0 16px; padding: 5px 0; border-top: 1px solid var(--color-divider);
+  color: var(--color-muted); font-size: 12px;
+}
+.book-organization strong { flex: none; color: var(--color-accent); }
+.book-organization span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.book-organization button { flex: none; padding: 7px 10px; color: var(--color-accent); font-weight: 600; }
+.organize-dialog {
+  width: min(460px, calc(100% - 36px)); max-height: calc(100% - 36px); padding: 22px;
+  border: 1px solid var(--color-border); border-radius: 18px; font-size: 14px;
+}
+.organize-dialog h2 { margin: 0 0 18px; font-size: 19px; overflow-wrap: anywhere; }
+.organize-dialog h3 { margin: 18px 0 0; font-size: 15px; }
+.organize-dialog small { margin-left: 8px; color: var(--color-muted); font-weight: 400; }
+.organize-dialog fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
+.organize-dialog p { margin: 6px 0 12px; font-size: 13px; line-height: 1.6; color: var(--color-muted); overflow-wrap: anywhere; }
+.organize-dialog form, .organize-status, .organize-tags > div, .organize-tags label { display: flex; align-items: center; gap: 8px; }
+.organize-status { justify-content: space-between; }
+.organize-dialog :is(select, input:not([type=checkbox])) {
+  min-width: 0; padding: 9px; border: 1px solid var(--color-border); color: inherit;
+  background: var(--color-surface); border-radius: 8px; font: inherit;
+}
+.organize-dialog select { min-width: 116px; }
+.organize-dialog form input, .organize-tags label { flex: 1; min-width: 0; }
+.organize-dialog form button { flex: none; padding: 9px 12px; }
+.organize-tags { margin-top: 12px; max-height: min(220px, 32vh); overflow-y: auto; }
+.organize-tags > div { border-bottom: 1px solid var(--color-divider); padding: 7px 0; }
+.organize-tags label { cursor: pointer; overflow-wrap: anywhere; line-height: 1.6; }
+.organize-tags input { flex: none; accent-color: var(--color-accent); width: 16px; height: 16px; }
+.organize-tags button, .organize-confirm button { padding: 7px; font-size: 13px; }
+.organize-dialog [role=alert], .organize-confirm button:last-child { color: var(--color-error); }
+.organize-dialog .theme-dialog-actions { justify-content: end; }
+
 .progress-track { height: 3px; margin: 0 0 12px; overflow: hidden; border-radius: 2px; background: var(--color-track); }
 .progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--color-accent); }
 

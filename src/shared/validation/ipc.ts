@@ -1,5 +1,6 @@
 import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreRequest, hiddenStatusMatches, hiddenPageMatches, chapterMutationMatches } from '../chapters/validation'
-import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
+import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, MAX_BOOK_TAGS, normalizeTagName,
+  type ShelfBook, type Tag } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
@@ -20,7 +21,10 @@ import type {
   LibraryBookSummary,
   LibraryImportRequest,
   LibraryListRequest,
+  OrganizeRequest,
+  PageRequest,
   PageResponse,
+  SaveTagRequest,
   ReaderOpenRequest,
   ReaderUpdateProgressRequest,
   UpdatesCheckRequest,
@@ -54,6 +58,11 @@ const MAX_TIMESTAMP_LENGTH = 64
 export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.list
   | typeof V1_IPC_CHANNELS.library.importFiles
+  | typeof V1_IPC_CHANNELS.library.shelfPage
+  | typeof V1_IPC_CHANNELS.library.tagPage
+  | typeof V1_IPC_CHANNELS.library.organize
+  | typeof V1_IPC_CHANNELS.library.saveTag
+  | typeof V1_IPC_CHANNELS.library.deleteTag
   | typeof V1_IPC_CHANNELS.reader.open
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.annotations.list
@@ -147,7 +156,7 @@ function isBoundedBookRecord(value: unknown): boolean {
   )
 }
 
-function isPageRequest(value: unknown): boolean {
+function isPageRequest(value: unknown): value is PageRequest {
   if (!isRecord(value)) return false
   return (
     (value.cursor === null || isBoundedString(value.cursor, MAX_CURSOR_LENGTH)) &&
@@ -156,6 +165,43 @@ function isPageRequest(value: unknown): boolean {
     value.pageSize >= 1 &&
     value.pageSize <= MAX_PAGE_SIZE
   )
+}
+
+function isPageCursor(value: unknown): value is string {
+  return isNonEmptyBoundedString(value, MAX_CURSOR_LENGTH) && !value.includes('\0')
+}
+
+function isShelfPageRequest(value: unknown): value is PageRequest {
+  return isRecord(value) && hasExactKeys(value, ['cursor', 'pageSize']) && isPageRequest(value) &&
+    (value.cursor === null || isPageCursor(value.cursor))
+}
+
+function isTagIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= MAX_BOOK_TAGS && Object.keys(value).length === value.length &&
+    [...value].every(isIdentifier) && new Set(value).size === value.length
+}
+
+function isShelfBook(value: unknown): value is ShelfBook {
+  return isRecord(value) && hasExactKeys(value, ['id', 'title', 'author', 'status', 'importedAt', 'lastReadAt', 'percentage', 'tagIds']) &&
+    isIdentifier(value.id) && isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) &&
+    isNullableBoundedString(value.author) && isBookStatus(value.status) && isTimestamp(value.importedAt) &&
+    (value.lastReadAt === null || isTimestamp(value.lastReadAt)) &&
+    typeof value.percentage === 'number' && value.percentage >= 0 && value.percentage <= 100 && isTagIds(value.tagIds)
+}
+
+function isTag(value: unknown): value is Tag {
+  return isRecord(value) && hasExactKeys(value, ['id', 'name']) && isIdentifier(value.id) &&
+    typeof value.name === 'string' && normalizeTagName(value.name) === value.name
+}
+
+function isOrganizeRequest(value: unknown): value is OrganizeRequest {
+  return isRecord(value) && hasExactKeys(value, ['bookId', 'status', 'tagIds']) &&
+    isIdentifier(value.bookId) && isBookStatus(value.status) && isTagIds(value.tagIds)
+}
+
+function isSaveTagRequest(value: unknown): value is SaveTagRequest {
+  return isRecord(value) && hasExactKeys(value, ['id', 'name']) &&
+    (value.id === null || isIdentifier(value.id)) && normalizeTagName(value.name) !== null
 }
 
 export function isImageMetadata(value: unknown): value is ImageMetadata {
@@ -186,7 +232,7 @@ function isAnnotationMarkKind(value: unknown): value is AnnotationMarkKind {
   return value === 'highlight' || value === 'underline' || value === 'note'
 }
 
-function isAnnotationIdentifier(value: unknown): value is string {
+function isIdentifier(value: unknown): value is string {
   return isNonEmptyBoundedString(value, MAX_IDENTIFIER_LENGTH) && !value.includes('\0')
 }
 
@@ -213,11 +259,13 @@ function hasTxtMarkFields(value: Partial<Record<keyof TxtMarkFields, unknown>>):
     isMarkText(quote) && quote.length === end.offset - start.offset
 }
 
-export function isAnnotationTimestamp(value: unknown): value is string {
+function isTimestamp(value: unknown): value is string {
   if (!isBoundedString(value, MAX_TIMESTAMP_LENGTH)) return false
   const time = Date.parse(value)
   return Number.isFinite(time) && new Date(time).toISOString() === value
 }
+
+export { isTimestamp as isAnnotationTimestamp }
 
 function isAnnotationRecord(value: unknown): value is AnnotationRecord {
   if (!isRecord(value) || !hasExactKeys(value, [
@@ -229,7 +277,7 @@ function isAnnotationRecord(value: unknown): value is AnnotationRecord {
     if (value.chapterId !== null && !isNonEmptyBoundedString(value.chapterId, MAX_IDENTIFIER_LENGTH)) return false
     if (value.chapterTitle !== null && !isNonEmptyBoundedString(value.chapterTitle, MAX_TEXT_SNIPPET_LENGTH)) return false
     if (value.chapterId !== null && value.chapterTitle === null) return false
-    if (!isAnnotationTimestamp(value.createdAt) || !isAnnotationTimestamp(value.updatedAt) || value.createdAt > value.updatedAt) return false
+    if (!isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt) || value.createdAt > value.updatedAt) return false
   }
   return (
     isNonEmptyBoundedString(value.id, MAX_IDENTIFIER_LENGTH) &&
@@ -246,8 +294,8 @@ export function isTxtBookmarkRecord(value: unknown): value is AnnotationRecord {
 }
 
 export function isTxtMarkRecord(value: unknown): value is AnnotationRecord & TxtMarkFields {
-  return isAnnotationRecord(value) && hasTxtMarkFields(value) && isAnnotationIdentifier(value.bookId) &&
-    isAnnotationIdentifier(value.id) && isAnnotationTimestamp(value.createdAt) && isAnnotationTimestamp(value.updatedAt) &&
+  return isAnnotationRecord(value) && hasTxtMarkFields(value) && isIdentifier(value.bookId) &&
+    isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
     Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
 }
 
@@ -263,12 +311,11 @@ function isAnnotationCreateRequest(value: Record<string, unknown>): boolean {
       (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) && isNullableBoundedString(value.note)
   }
   return Object.hasOwn(value, 'contentHash') && isContentHash(value.contentHash) &&
-    isAnnotationIdentifier(value.bookId) && hasTxtMarkFields(value)
+    isIdentifier(value.bookId) && hasTxtMarkFields(value)
 }
 
 function isAnnotationMutationTarget(value: Record<string, unknown>): boolean {
-  return isAnnotationIdentifier(value.bookId) && isAnnotationIdentifier(value.annotationId) &&
-    isAnnotationTimestamp(value.expectedUpdatedAt)
+  return isIdentifier(value.bookId) && isIdentifier(value.annotationId) && isTimestamp(value.expectedUpdatedAt)
 }
 
 function isIpcError(value: unknown): value is IpcError {
@@ -355,6 +402,14 @@ function isPageResponse<T>(value: unknown, isItem: (candidate: unknown) => candi
     (value.nextCursor === null || isBoundedString(value.nextCursor, MAX_CURSOR_LENGTH))
 }
 
+function shelfPageMatches<T extends { id: string }>(value: unknown, request: PageRequest, isItem: (candidate: unknown) => candidate is T): boolean {
+  return isPageResponse(value, isItem) && value.items.length <= request.pageSize &&
+    Object.keys(value.items).length === value.items.length &&
+    new Set(value.items.map(({ id }) => id)).size === value.items.length &&
+    (value.nextCursor === null || (isPageCursor(value.nextCursor) && value.nextCursor !== request.cursor &&
+      value.items.length === request.pageSize))
+}
+
 function annotationsPageMatches(page: PageResponse<AnnotationRecord>, request: unknown): boolean {
   return isRecord(request) && typeof request.pageSize === 'number' && page.items.length <= request.pageSize &&
     (page.nextCursor === null || (page.nextCursor.length > 0 && page.nextCursor !== request.cursor &&
@@ -378,7 +433,7 @@ function annotationCreateMatches(value: unknown, request: unknown): boolean {
     request.quote === value.quote && request.note === value.note
 }
 
-function isAnnotationDeleteResponse(value: unknown): boolean {
+function isDeleteResponse(value: unknown): boolean {
   return isRecord(value) && hasExactKeys(value, ['deleted']) && typeof value.deleted === 'boolean'
 }
 
@@ -393,6 +448,15 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
         (value.source === 'file-dialog' || value.source === 'drop') && Array.isArray(value.filePaths) &&
         value.filePaths.length >= 1 && value.filePaths.length <= MAX_IMPORT_PATHS &&
         value.filePaths.every((path) => isNonEmptyBoundedString(path, MAX_PATH_LENGTH))
+    case V1_IPC_CHANNELS.library.shelfPage:
+    case V1_IPC_CHANNELS.library.tagPage:
+      return isShelfPageRequest(value)
+    case V1_IPC_CHANNELS.library.organize:
+      return isOrganizeRequest(value)
+    case V1_IPC_CHANNELS.library.saveTag:
+      return isSaveTagRequest(value)
+    case V1_IPC_CHANNELS.library.deleteTag:
+      return hasExactKeys(value, ['id']) && isIdentifier(value.id)
     case V1_IPC_CHANNELS.reader.open:
       return hasExactKeys(value, ['bookId']) && isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.reader.updateProgress:
@@ -405,11 +469,10 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return isAnnotationCreateRequest(value)
     case V1_IPC_CHANNELS.annotations.deleteBookmark:
       return hasExactKeys(value, ['bookId', 'annotationId']) &&
-        isAnnotationIdentifier(value.bookId) && isAnnotationIdentifier(value.annotationId)
+        isIdentifier(value.bookId) && isIdentifier(value.annotationId)
     case V1_IPC_CHANNELS.annotations.listMarks:
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
-        isAnnotationIdentifier(value.bookId) &&
-        (value.cursor === null || (isNonEmptyBoundedString(value.cursor, MAX_CURSOR_LENGTH) && !value.cursor.includes('\0')))
+        isIdentifier(value.bookId) && (value.cursor === null || isPageCursor(value.cursor))
     case V1_IPC_CHANNELS.annotations.update:
       return hasExactKeys(value, ['bookId', 'annotationId', 'kind', 'note', 'expectedUpdatedAt']) &&
         isAnnotationMutationTarget(value) && isAnnotationMarkKind(value.kind) && isMarkNote(value.kind, value.note)
@@ -459,6 +522,23 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['acceptedTaskId']) &&
         (candidate.acceptedTaskId === null ||
           isNonEmptyBoundedString(candidate.acceptedTaskId, MAX_IDENTIFIER_LENGTH)))
+    case V1_IPC_CHANNELS.library.shelfPage:
+      return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isShelfBook))
+    case V1_IPC_CHANNELS.library.tagPage:
+      return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isTag))
+    case V1_IPC_CHANNELS.library.organize: {
+      if (!isOrganizeRequest(request)) return false
+      const { bookId, status, tagIds } = request
+      const requestedTagIds = new Set(tagIds)
+      return isResult(value, (candidate) => isOrganizeRequest(candidate) && candidate.bookId === bookId &&
+        candidate.status === status && candidate.tagIds.length === tagIds.length &&
+        candidate.tagIds.every((id) => requestedTagIds.has(id)))
+    }
+    case V1_IPC_CHANNELS.library.saveTag:
+      return isSaveTagRequest(request) && isResult(value, (candidate) => isTag(candidate) &&
+        (request.id === null || candidate.id === request.id) && candidate.name === normalizeTagName(request.name))
+    case V1_IPC_CHANNELS.library.deleteTag:
+      return validateV1IpcRequest(channel, request) && isResult(value, isDeleteResponse)
     case V1_IPC_CHANNELS.reader.open:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['book', 'content', 'locator']) &&
         isBoundedBookRecord(candidate.book) && isBoundedString(candidate.content, MAX_READER_CONTENT_LENGTH) &&
@@ -472,7 +552,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.annotations.create:
       return isResult(value, (record) => annotationCreateMatches(record, request))
     case V1_IPC_CHANNELS.annotations.deleteBookmark:
-      return isResult(value, isAnnotationDeleteResponse)
+      return isResult(value, isDeleteResponse)
     case V1_IPC_CHANNELS.annotations.listMarks:
       return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
         isPageResponse(candidate, isTxtMarkRecord) && annotationsPageMatches(candidate, request) &&
@@ -486,7 +566,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         Date.parse(record.updatedAt) > expected)
     }
     case V1_IPC_CHANNELS.annotations.deleteMark:
-      return validateV1IpcRequest(channel, request) && isResult(value, isAnnotationDeleteResponse)
+      return validateV1IpcRequest(channel, request) && isResult(value, isDeleteResponse)
     case V1_IPC_CHANNELS.annotations.exportBook:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['state']) &&
         (candidate.state === 'saved' || candidate.state === 'cancelled'))

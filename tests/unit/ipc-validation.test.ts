@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LOCATOR_SCHEMA_VERSION } from '../../src/shared/locator'
 import { createTaskSnapshot } from '../../src/main/services/tasks/state-machine'
+import { MAX_BOOK_TAGS, MAX_TAG_NAME_LENGTH } from '../../src/shared/domain'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import {
   MAX_IMAGE_BYTE_LENGTH,
@@ -32,6 +33,78 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('校验书架和标签分页边界、游标和精确项目结构', () => {
+    const { shelfPage, tagPage } = V1_IPC_CHANNELS.library
+    const request = { cursor: null, pageSize: 1 }
+    const shelfBook = { id: book.id, title: book.title, author: book.author, status: book.status,
+      importedAt: book.importedAt, lastReadAt: null, percentage: 0, tagIds: [] }
+    const tag = { id: 'tag-1', name: '📚'.repeat(MAX_TAG_NAME_LENGTH) }
+    const page = (items: unknown[], nextCursor: string | null = null) => ({ ok: true, value: { items, nextCursor } })
+    for (const [channel, item] of [[shelfPage, shelfBook], [tagPage, tag]] as const) {
+      expect(validateV1IpcRequest(channel, request)).toBe(true)
+      for (const invalid of [{ cursor: '' }, { cursor: 'bad\0cursor' }, { cursor: 'x'.repeat(513) },
+        { pageSize: 0 }, { pageSize: 1.5 }, { pageSize: MAX_PAGE_SIZE + 1 }, { includeDeleted: false }]) {
+        expect(validateV1IpcRequest(channel, { ...request, ...invalid })).toBe(false)
+      }
+      expect(validateV1IpcResponse(channel, page([], null), request)).toBe(true)
+      expect(validateV1IpcResponse(channel, page([item], 'next'), request)).toBe(true)
+      expect(validateV1IpcResponse(channel, page([item], 'next'), { ...request, cursor: 'next' })).toBe(false)
+      expect(validateV1IpcResponse(channel, page([item, item]), { ...request, pageSize: 2 })).toBe(false)
+      for (const invalid of [page([item, { ...item, id: 'other' }]), page(Array(1)),
+        page([], 'next'), page([item], ''), page([{ ...item, sourcePath: 'C:\\secret.txt' }]),
+        page(Object.assign([item], { sourcePath: 'C:\\secret.txt' }))]) {
+        expect(validateV1IpcResponse(channel, invalid, request)).toBe(false)
+      }
+    }
+    for (const invalid of [{ status: 'archived' }, { importedAt: '今天' }, { lastReadAt: '昨天' },
+      { percentage: NaN }, { percentage: -1 }, { percentage: 101 }, { tagIds: Array(1) },
+      { tagIds: ['tag-1', 'tag-1'] }, { tagIds: Array.from({ length: MAX_BOOK_TAGS + 1 }, (_, index) => `tag-${index}`) }]) {
+      expect(validateV1IpcResponse(shelfPage, page([{ ...shelfBook, ...invalid }]), request)).toBe(false)
+    }
+    for (const name of [' 历史 ', 'Cafe\u0301', '字\n字', '📚'.repeat(MAX_TAG_NAME_LENGTH + 1)]) {
+      expect(validateV1IpcResponse(tagPage, page([{ ...tag, name }]), request)).toBe(false)
+    }
+  })
+
+  it('校验书籍整理与标签变更，并将成功结果绑定到原请求', () => {
+    const { organize, saveTag, deleteTag } = V1_IPC_CHANNELS.library
+    const request = { bookId: book.id, status: 'finished', tagIds: ['b', 'a'] }
+    const ok = (value: unknown) => ({ ok: true, value })
+    expect(validateV1IpcRequest(organize, request)).toBe(true)
+    expect(validateV1IpcRequest(organize, { ...request, tagIds: [] })).toBe(true)
+    expect(validateV1IpcResponse(organize, ok({ ...request, tagIds: ['a', 'b'] }), request)).toBe(true)
+    for (const invalid of [{ bookId: 'book\0' }, { status: 'archived' }, { tagIds: [' '] }, { tagIds: Array(1) },
+      { tagIds: ['a', 'a'] }, { tagIds: Object.assign(['a'], { path: 'private' }) },
+      { tagIds: Array.from({ length: MAX_BOOK_TAGS + 1 }, (_, index) => `tag-${index}`) }, { path: 'private' }]) {
+      expect(validateV1IpcRequest(organize, { ...request, ...invalid })).toBe(false)
+    }
+    for (const mismatch of [{ bookId: 'other' }, { status: 'reading' }, { tagIds: ['b'] }, { tagIds: ['a', 'other'] }]) {
+      expect(validateV1IpcResponse(organize, ok({ ...request, ...mismatch }), request)).toBe(false)
+    }
+
+    const saving = { id: 'tag-1', name: '　Cafe\u0301 📚　' }
+    const tag = { id: saving.id, name: 'Café 📚' }
+    expect(validateV1IpcRequest(saveTag, saving)).toBe(true)
+    expect(validateV1IpcRequest(saveTag, { id: null, name: '📚'.repeat(MAX_TAG_NAME_LENGTH) })).toBe(true)
+    expect(validateV1IpcResponse(saveTag, ok(tag), saving)).toBe(true)
+    expect(validateV1IpcResponse(saveTag, ok(tag), { ...saving, id: null })).toBe(true)
+    for (const invalid of [{ id: '' }, { name: '  ' }, { name: '字\n字' }, { name: '字\uD800' },
+      { name: '📚'.repeat(MAX_TAG_NAME_LENGTH + 1) }, { bookId: 'other' }]) {
+      expect(validateV1IpcRequest(saveTag, { ...saving, ...invalid })).toBe(false)
+    }
+    for (const mismatch of [{ id: 'other' }, { name: '历史' }, { name: saving.name }, { path: 'private' }]) {
+      expect(validateV1IpcResponse(saveTag, ok({ ...tag, ...mismatch }), saving)).toBe(false)
+    }
+
+    const deletion = { id: tag.id }
+    expect(validateV1IpcRequest(deleteTag, deletion)).toBe(true)
+    expect(validateV1IpcRequest(deleteTag, { id: null })).toBe(false)
+    expect(validateV1IpcRequest(deleteTag, { ...deletion, deleted: true })).toBe(false)
+    expect(validateV1IpcResponse(deleteTag, ok({ deleted: false }), deletion)).toBe(true)
+    expect(validateV1IpcResponse(deleteTag, ok({ deleted: 'false' }), deletion)).toBe(false)
+    expect(validateV1IpcResponse(deleteTag, ok({ ...deletion, deleted: true }), deletion)).toBe(false)
+  })
+
   it('接受合法请求并拒绝超限分页及递归未知字段', () => {
     expect(validateV1IpcRequest(V1_IPC_CHANNELS.library.list, {
       cursor: null, pageSize: MAX_PAGE_SIZE, includeDeleted: false,

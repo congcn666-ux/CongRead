@@ -17,6 +17,15 @@ import type {
   LibraryImportResponse,
   LibraryListRequest,
   LibraryListResponse,
+  DeleteTagRequest,
+  DeleteTagResponse,
+  OrganizeRequest,
+  OrganizeResponse,
+  PageRequest,
+  SaveTagRequest,
+  SaveTagResponse,
+  ShelfPageResponse,
+  TagPageResponse,
   ReaderOpenRequest,
   ReaderOpenResponse,
   ReaderUpdateProgressRequest,
@@ -44,6 +53,11 @@ export interface CongReadV1Api {
   readonly library: {
     list(request: LibraryListRequest): Promise<LibraryListResponse>
     importFiles(request: LibraryImportRequest): Promise<LibraryImportResponse>
+    shelfPage(request: PageRequest): Promise<ShelfPageResponse>
+    tagPage(request: PageRequest): Promise<TagPageResponse>
+    organize(request: OrganizeRequest): Promise<OrganizeResponse>
+    saveTag(request: SaveTagRequest): Promise<SaveTagResponse>
+    deleteTag(request: DeleteTagRequest): Promise<DeleteTagResponse>
   }
   readonly reader: {
     open(request: ReaderOpenRequest): Promise<ReaderOpenResponse>

@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import type { Book } from '../../shared/models'
+import { OrganizeDialog, statusLabels } from '../features/library/OrganizeDialog'
+import { useShelf } from '../features/library/useShelf'
 import { useAppStore } from '../stores/app-store'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ThemeButton } from '../components/ThemeDialog'
@@ -14,6 +17,9 @@ function formatRecentTime(book: Book): string {
 
 export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { books, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
+  const { data, failed, reload, setData } = useShelf(books)
+  const [editing, setEditing] = useState<string | null>(null)
+  const current = editing && data?.books.get(editing)
 
   const confirmDelete = async (book: Book) => {
     if (window.confirm(`从书架删除《${book.title}》？\n\n原始 TXT 文件不会被删除。`)) {
@@ -60,39 +66,51 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
             <h2>我的书架</h2>
             <span>{books.length} 本</span>
           </div>
+          {failed && <div className="shelf-error" role="alert">未能读取书架分类。<button className="secondary-button" onClick={reload}>重试</button></div>}
           <div className="book-grid">
-            {books.map((book, index) => (
-              <article className="book-card" key={book.id}>
-                <button
-                  className="book-open"
-                  type="button"
-                  aria-label={`打开《${book.title}》`}
-                  onClick={() => openBook(book.id)}
-                >
-                  <div className={`book-cover cover-${index % 4}`} aria-hidden="true">
-                    <span>{book.title.slice(0, 1)}</span>
-                  </div>
-                  <div className="book-details">
-                    <h3>{book.title}</h3>
-                    <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%` : '尚未开始'}</p>
-                    <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
-                      <span style={{ width: `${book.progress.percentage}%` }} />
+            {books.map((book, index) => {
+              const record = data?.books.get(book.id)
+              const names = record?.tagIds.map(id => data?.tags.get(id)?.name).filter(Boolean).join(' · ')
+              return (
+                <article className="book-card" key={book.id}>
+                  <button
+                    className="book-open"
+                    type="button"
+                    aria-label={`打开《${book.title}》`}
+                    onClick={() => openBook(book.id)}
+                  >
+                    <div className={`book-cover cover-${index % 4}`} aria-hidden="true">
+                      <span>{book.title.slice(0, 1)}</span>
                     </div>
-                    <time dateTime={book.lastReadAt ?? book.importedAt}>{formatRecentTime(book)}</time>
-                  </div>
-                </button>
-                <button
-                  className="delete-button"
-                  type="button"
-                  onClick={() => void confirmDelete(book)}
-                  aria-label={`删除《${book.title}》`}
-                  title="从书架删除"
-                >
-                  ⋯
-                </button>
-              </article>
-            ))}
+                    <div className="book-details">
+                      <h3>{book.title}</h3>
+                      <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%` : '尚未开始'}</p>
+                      <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
+                        <span style={{ width: `${book.progress.percentage}%` }} />
+                      </div>
+                      <time dateTime={book.lastReadAt ?? book.importedAt}>{formatRecentTime(book)}</time>
+                    </div>
+                  </button>
+                  {record && <div className="book-organization">
+                    <strong>{statusLabels[record.status]}</strong>
+                    <span title={names}>{names || '无标签'}</span>
+                    <button type="button" className="toolbar-button" aria-label={'整理《' + book.title + '》'}
+                      aria-haspopup="dialog" onClick={() => setEditing(book.id)}>整理</button>
+                  </div>}
+                  <button
+                    className="delete-button"
+                    type="button"
+                    onClick={() => void confirmDelete(book)}
+                    aria-label={`删除《${book.title}》`}
+                    title="从书架删除"
+                  >
+                    ⋯
+                  </button>
+                </article>
+              )
+            })}
           </div>
+          {data && current && <OrganizeDialog key={current.id} book={current} data={data} onChange={setData} onClose={() => setEditing(null)} />}
         </section>
       )}
       <footer className="privacy-note">书籍与阅读记录只保存在这台设备上</footer>

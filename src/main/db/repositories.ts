@@ -17,6 +17,7 @@ import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../.
 import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, isSourceEncoding, sortBooksByRecent } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
 import type {
+  LibraryOrganizationRepositoryContract,
   LibraryRepositoryContract,
   RepositoryContext,
   SettingsRepositoryContract,
@@ -625,6 +626,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 }
 
 export interface SqliteRepositoryContext extends RepositoryContext {
+  readonly libraryOrganization: LibraryOrganizationRepositoryContract
   readonly tags: SqliteTagsRepository
   readonly encoding: SqliteEncodingRepository
   readonly books: SqliteBookRepository
@@ -640,10 +642,22 @@ export function createSqliteRepositoryContext(
   migrateDatabase(connection, DATABASE_MIGRATIONS)
   const books = new SqliteBookRepository(connection, now)
   const tags = new SqliteTagsRepository(connection, now)
+  const libraryOrganization: LibraryOrganizationRepositoryContract = {
+    shelfPage: request => books.shelfPage(request),
+    tagPage: request => tags.page(request),
+    organize: ({ bookId, status, tagIds }) => connection.transaction(db => ({
+      bookId,
+      status: books.setStatus(bookId, status),
+      tagIds: tags.setForBookInTransaction(db, bookId, tagIds),
+    })),
+    saveTag: ({ id, name }) => id === null ? tags.create(name) : tags.rename(id, name),
+    deleteTag: ({ id }) => ({ deleted: tags.delete(id) }),
+  }
   const readerSettings = new SqliteReaderSettingsRepository(connection, now)
   const library = new SqliteLibraryRepository(books)
   const chapters = new SqliteChaptersRepository(connection, now)
   const annotations = new SqliteAnnotationsRepository(connection, now)
   const encoding = new SqliteEncodingRepository(connection, chapters)
-  return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, library, settings: readerSettings, close: () => connection.close() })
+  return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, libraryOrganization, library,
+    settings: readerSettings, close: () => connection.close() })
 }

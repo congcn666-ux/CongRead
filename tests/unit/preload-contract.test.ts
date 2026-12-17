@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
+    expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
@@ -69,6 +69,39 @@ describe('Preload 白名单契约', () => {
     for (const forbidden of ['fs', 'readFile', 'writeFile', 'openPath', 'require', 'invoke', 'send']) {
       expect(api).not.toHaveProperty(forbidden)
     }
+  })
+
+  it('书架与标签管理只使用固定通道并校验双向数据', async () => {
+    const api = exposedApi().library
+    const channels = V1_IPC_CHANNELS.library
+    const paging = { cursor: null, pageSize: 20 }
+    const tag = { id: 'tag-1', name: '历史' }
+    const organization = { bookId: 'book-1', status: 'finished' as const, tagIds: ['tag-1'] }
+    const saving = { id: null, name: ' 历史 ' }
+    const deletion = { id: tag.id }
+    const ok = (value: unknown) => ({ ok: true, value })
+    const shelfPage = ok({ items: [], nextCursor: null })
+    const tagPage = ok({ items: [tag], nextCursor: null })
+    electronMock.invoke.mockResolvedValueOnce(shelfPage).mockResolvedValueOnce(tagPage)
+      .mockResolvedValueOnce(ok(organization)).mockResolvedValueOnce(ok(tag)).mockResolvedValueOnce(ok({ deleted: true }))
+    await expect(api.shelfPage(paging)).resolves.toEqual(shelfPage)
+    await expect(api.tagPage(paging)).resolves.toEqual(tagPage)
+    await expect(api.organize(organization)).resolves.toEqual(ok(organization))
+    await expect(api.saveTag(saving)).resolves.toEqual(ok(tag))
+    await expect(api.deleteTag(deletion)).resolves.toEqual(ok({ deleted: true }))
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [channels.shelfPage, paging], [channels.tagPage, paging], [channels.organize, organization],
+      [channels.saveTag, saving], [channels.deleteTag, deletion],
+    ])
+
+    electronMock.invoke.mockClear()
+    await expect(api.shelfPage({ ...paging, pageSize: 0 })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.organize({ ...organization, tagIds: [''] })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.saveTag({ ...saving, name: '字'.repeat(101) })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce(ok({ ...organization, bookId: 'other' }))
+    await expect(api.organize(organization)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
   })
 
   it('切换和退出全屏只发送固定通道，不转发窗口参数', () => {
