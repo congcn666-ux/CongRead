@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { opendir } from 'node:fs/promises'
+import { access, constants, opendir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { ImportError, type ImportErrorCode } from './errors'
-import { inspectImportPath, normalizeImportPath, sourceError } from './source'
+import { importFormat, inspectImportPath, normalizeImportPath, sourceError } from './source'
+import type { BookFormat } from '../../../shared/domain'
 
 export interface ImportCandidate {
   filePath: string
@@ -12,6 +13,7 @@ export interface ImportCandidate {
 }
 
 const execute = promisify(execFile)
+const byPath = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
 async function hiddenDirectory(directory: string, signal: AbortSignal) {
   if (path.basename(directory).startsWith('.')) return true
@@ -26,6 +28,28 @@ async function hiddenDirectory(directory: string, signal: AbortSignal) {
 
 function check(signal: AbortSignal) {
   if (signal.aborted) throw new ImportError('CANCELLED')
+}
+
+export async function collectFolder(root: string, formats: readonly BookFormat[], signal: AbortSignal) {
+  const candidates: ImportCandidate[] = []
+  for await (const item of scanFolder(root, signal)) {
+    if (item.errorCode) {
+      candidates.push(item)
+      continue
+    }
+    const format = importFormat(item.filePath)
+    if (!format || !formats.includes(format)) continue
+    try {
+      const { canonical } = await inspectImportPath(normalizeImportPath(item.filePath), 'file')
+      await access(canonical, constants.R_OK)
+      candidates.push({ ...item, filePath: canonical })
+    } catch (error) {
+      candidates.push({ ...item, errorCode: sourceError(error).code })
+    }
+  }
+  check(signal)
+  return candidates.sort((a, b) => byPath.compare(a.filePath, b.filePath) ||
+    (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0))
 }
 
 /** Do not follow links, including junctions back to an ancestor. At most one directory stays open. */

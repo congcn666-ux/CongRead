@@ -25,6 +25,10 @@ const EXTENSIONS: Readonly<Record<string, BookFormat | undefined>> = Object.free
 const MAX_PATH_LENGTH = 32767
 const MAX_PATH_DEPTH = 128
 
+export function importFormat(filePath: string): BookFormat | undefined {
+  return EXTENSIONS[path.extname(filePath).toLowerCase()]
+}
+
 export function normalizeImportPath(value: string): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_PATH_LENGTH ||
     value.includes('\0') || !path.isAbsolute(value)) throw new ImportError('INVALID_REQUEST')
@@ -106,7 +110,7 @@ async function openSource(filePath: string, options: ImportSourceOptions, maximu
     const resolved = normalizeImportPath(filePath)
     const formats = options.formats ?? ['txt']
     if (!Array.isArray(formats) || formats.length === 0 || !formats.every(isBookFormat)) throw new ImportError('INVALID_REQUEST')
-    const format = storedFormat ?? EXTENSIONS[path.extname(resolved).toLowerCase()]
+    const format = storedFormat ?? importFormat(resolved)
     if (!format || !formats.includes(format)) throw new ImportError('UNSUPPORTED_FORMAT')
     const allowedRoot = options.allowedRoot === undefined ? undefined : normalizeImportPath(options.allowedRoot)
     if (allowedRoot !== undefined) {

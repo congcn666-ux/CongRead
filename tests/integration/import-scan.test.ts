@@ -3,8 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
-import { scanFolder, type ImportCandidate } from '../../src/main/services/import/scan'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { access } from 'node:fs/promises'
+import { collectFolder, scanFolder, type ImportCandidate } from '../../src/main/services/import/scan'
+
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, access: vi.fn(actual.access) }
+})
 
 let root: string
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'congread-scan-')) })
@@ -51,6 +57,33 @@ it('回环和外部联接都不进入，链接作为根也被拒绝', async () =
   expect(found.map(item => path.basename(item.filePath)).sort()).toEqual(['loop', 'other'])
   expect(found.every(item => item.errorCode === 'PATH_NOT_ALLOWED')).toBe(true)
   expect(await scan(path.join(selected, 'loop'))).toMatchObject([{ errorCode: 'PATH_NOT_ALLOWED' }])
+})
+
+it('按已注册格式过滤，数字自然排序，同名排序键按原路径稳定分辨', async () => {
+  const names = ['卷10.TXT', '卷2.txt', '卷01.txt', '卷1.txt', '封面.png', '扫描.PDF', '笔记.epub', '卷.txt.exe']
+  for (const name of names) await writeFile(path.join(root, name), '测试')
+  const collect = async () => (await collectFolder(root, ['txt'], new AbortController().signal))
+    .map(item => path.basename(item.filePath))
+  expect(await collect()).toEqual(['卷01.txt', '卷1.txt', '卷2.txt', '卷10.TXT'])
+  expect(await collect()).toEqual(await collect())
+  const pdf = await collectFolder(root, ['pdf'], new AbortController().signal)
+  expect(pdf.map(item => path.basename(item.filePath))).toEqual(['扫描.PDF'])
+})
+
+it('单个文件拒读和目录消失只记录相应错误码，仍可保留有效文件', async () => {
+  for (const name of ['1.txt', '2.txt', '3.txt']) await writeFile(path.join(root, name), '正文')
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  vi.mocked(access).mockImplementation(async (file, mode) => {
+    if (file === path.join(root, '2.txt')) throw Object.assign(new Error('private'), { code: 'EACCES' })
+    await actual.access(file, mode)
+  })
+  try {
+    const items = await collectFolder(root, ['txt'], new AbortController().signal)
+    expect(items.map(item => item.errorCode)).toEqual([undefined, 'FILE_NOT_READABLE', undefined])
+    expect(items[1].filePath).toBe(path.join(root, '2.txt'))
+    expect(await collectFolder(path.join(root, 'gone'), ['txt'], new AbortController().signal))
+      .toMatchObject([{ errorCode: 'FILE_NOT_FOUND' }])
+  } finally { vi.mocked(access).mockRestore() }
 })
 
 it('开始前和读取中可取消，取消关闭目录后可以立即清理', async () => {
