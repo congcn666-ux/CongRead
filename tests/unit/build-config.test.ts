@@ -16,6 +16,12 @@ function entryFileName(config: typeof mainConfig): unknown {
 }
 
 describe('Electron 构建入口', () => {
+  it('应用版本和锁文件根包版本一致', () => {
+    const manifest = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8'))
+    const lock = JSON.parse(readFileSync(path.resolve('package-lock.json'), 'utf8'))
+    expect(lock.version).toBe(manifest.version)
+    expect(lock.packages[''].version).toBe(manifest.version)
+  })
   it('完整回归限制测试进程并发，避免大索引夹具互相挤占资源', () => {
     expect(testConfig.test?.maxWorkers).toBe(4)
   })

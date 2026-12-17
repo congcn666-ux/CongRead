@@ -5,17 +5,22 @@ import path from 'node:path'
 import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const projectRoot = path.resolve(__dirname, '../..')
-const executablePath = require('electron') as unknown as string
+const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
+const executablePath = packaged ? path.join(projectRoot, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
 const fixtureRoot = path.join(projectRoot, 'tests', 'fixtures', 'legacy-0.1.0')
 const bookId = '11111111-1111-4111-8111-111111111111'
 
 async function launchApp(userDataPath: string): Promise<{ electronApp: ElectronApplication; page: Page }> {
   const electronApp = await electron.launch({
     executablePath,
-    args: [projectRoot],
+    args: packaged ? [] : [projectRoot],
     env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: userDataPath },
   })
   const page = await electronApp.firstWindow()
+  const version = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8')).version
+  expect(await electronApp.evaluate(({ app }) => ({
+    packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar'), version: app.getVersion(),
+  }))).toEqual({ packaged, asar: packaged, version })
   await page.waitForLoadState('domcontentloaded')
   return { electronApp, page }
 }
