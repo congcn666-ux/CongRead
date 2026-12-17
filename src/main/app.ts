@@ -164,6 +164,7 @@ app.whenReady().then(async () => {
   try {
     const { library } = repositories
     await recoverImports(app.getPath('userData'), library)
+    if (storage.backend === 'sqlite') storage.repositories.importJobs.recover()
     if (storage.backend === 'sqlite') await recoverEncodingSwitches(app.getPath('userData'), storage.repositories)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters,

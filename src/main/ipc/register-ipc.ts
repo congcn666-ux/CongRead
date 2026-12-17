@@ -89,7 +89,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
         filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
       })
       if (result.canceled || !result.filePaths[0]) return null
-      return importSelection(books, result.filePaths)
+      return importSelection(books, result.filePaths, repositories?.importJobs)
     }, '导入失败，请稍后重试。')
   })
 

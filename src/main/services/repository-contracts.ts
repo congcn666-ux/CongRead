@@ -5,6 +5,7 @@ import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
 import type { SqliteAnnotationsRepository } from '../db/annotations-repository'
 import type { SqliteReadingSessions } from '../db/reading-sessions'
+import type { SqliteImportJobs } from '../db/import-jobs'
 
 export interface LibraryRepositoryContract {
   readonly importBackend: 'legacy-json' | 'sqlite'
@@ -46,6 +47,7 @@ export interface LibraryOrganizationRepositoryContract {
 }
 
 export interface RepositoryContext {
+  readonly importJobs?: SqliteImportJobs
   readonly readingSessions?: Pick<SqliteReadingSessions, 'save' | 'summary' | 'clear'>
   readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark' | 'listMarks' | 'update' | 'deleteMark'>
     & Partial<Pick<SqliteAnnotationsRepository, 'exportBook'>>

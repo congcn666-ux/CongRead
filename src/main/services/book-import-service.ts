@@ -10,7 +10,7 @@ import { ImportError } from './import/errors'
 import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
-import { ImportWorkspace } from './import/workspace'
+import { IMPORT_DIRECTORY_ID, ImportWorkspace } from './import/workspace'
 import { openEncodingSource } from '../formats/txt/encoding-source'
 import { checkTxtAbort, readCanonicalTxt, Utf8DecodeMismatch } from '../formats/txt/stream'
 import type { BookImportRepositoryContract } from './repository-contracts'
@@ -19,6 +19,8 @@ import type { PostImportQueue } from './import/post-processing-queue'
 export { decodeText, type DecodedText } from '../formats/txt/decode'
 
 export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoot'> {
+  /** Main-generated batch item identity for recovery after a crash. */
+  readonly itemId?: string
   readonly signal?: AbortSignal
   readonly reportProgress?: (progress: { phase: 'digest' | 'parse'; completedBytes: number; totalBytes: number }) => void
   /** A task coordinator must atomically enter its non-cancellable commit phase here. */
@@ -39,7 +41,8 @@ export class BookImportService {
   }
 
   async import(filePath: string, options: BookImportOptions = {}): Promise<Book> {
-    const id = randomUUID()
+    const id = options.itemId ?? randomUUID()
+    if (!IMPORT_DIRECTORY_ID.test(id)) throw new AppError('INVALID_REQUEST', '导入项标识无效。')
     let workspace: ImportWorkspace | undefined, pendingBook: Book | undefined, recordAttempted = false
     let source: OpenedImportSource | undefined
     try {
