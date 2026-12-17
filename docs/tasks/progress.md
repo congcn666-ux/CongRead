@@ -21,7 +21,7 @@
 ## 0.3.0：个人书库与笔记
 
 - [x] [F09 划线与笔记](./f09-annotations.md)（完成：`a00f8a0`）
-- [ ] [F10 笔记与摘录导出](./f10-export.md)
+- [x] [F10 笔记与摘录导出](./f10-export.md)（完成：`3f61f5a`）
 - [ ] [F11 书架分类与标签](./f11-library-organization.md)
 - [ ] [F12 阅读统计](./f12-reading-stats.md)
 - [ ] [F13 批量导入与文件夹扫描](./f13-batch-import.md)
