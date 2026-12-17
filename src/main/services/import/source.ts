@@ -58,7 +58,7 @@ function fileSize(stats: Stats, maximumBytes: number): void {
   if (stats.size === 0) throw new ImportError('EMPTY_FILE')
 }
 
-function sourceError(error: unknown): ImportError {
+export function sourceError(error: unknown): ImportError {
   try {
     if (error instanceof ImportError) return error
     const code = error && typeof error === 'object' && 'code' in error ? error.code : null
