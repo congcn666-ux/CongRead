@@ -1,3 +1,5 @@
+import type { Book } from '../../../shared/models'
+import { EncodingPicker } from './EncodingPicker'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { READER_TEXT_ALIGNMENTS, READER_TYPOGRAPHY_LIMITS, type ReaderTypography } from '../../../shared/reader-typography'
 import { defaultTypographyDraft, type resolveTypographyDraft, type TypographyDraft } from './typography-draft'
@@ -10,6 +12,7 @@ const numericFields = [
 ] as const
 
 interface TypographyPanelProps {
+  book: Book
   saved: ReaderTypography
   draft: TypographyDraft
   resolved: ReturnType<typeof resolveTypographyDraft>
@@ -19,7 +22,7 @@ interface TypographyPanelProps {
   onClose(): void
 }
 
-export function TypographyPanel({ saved, draft, resolved, onChange, onPreview, onSave, onClose }: TypographyPanelProps) {
+export function TypographyPanel({ book, saved, draft, resolved, onChange, onPreview, onSave, onClose }: TypographyPanelProps) {
   const fontInput = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
@@ -57,6 +60,7 @@ export function TypographyPanel({ saved, draft, resolved, onChange, onPreview, o
     }}>
     <div className="book-search-heading">
       <h2 id="typography-heading">正文排版</h2>
+      <EncodingPicker key={book.id} book={book} disabled={saving} />
       <button className="toolbar-button" type="button" aria-label="关闭排版设置" onClick={onClose}>×</button>
     </div>
     <form ref={form} className="typography-form" noValidate aria-busy={saving}

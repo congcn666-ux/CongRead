@@ -29,6 +29,29 @@ beforeEach(() => {
   } as unknown as CongReadApi
 })
 
+it.each([
+  ['missing', '缺少原始文件'], ['invalid', '无法读取原始副本'], ['mismatch', '与书库正文不匹配'],
+] as const)('编码来源 %s 时说明原因，迟到的预览不覆盖结果或更改排版', async (state, hint) => {
+  const { user, panel } = await openTypography()
+  const dialog = document.querySelector<HTMLDialogElement>('.encoding-dialog')!
+  dialog.showModal = () => { dialog.open = true }
+  type Response = Awaited<ReturnType<CongReadApi['previewEncoding']>>
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { finish = resolve })
+  window.congRead.previewEncoding = vi.fn().mockReturnValueOnce(pending)
+    .mockResolvedValue({ ok: true, value: { state } })
+  const font = panel.getByRole('textbox', { name: '字体' })
+  await user.type(font, '宋体')
+  await user.click(panel.getByRole('button', { name: '编码 · UTF-8' }))
+  await user.selectOptions(within(dialog).getByLabelText('候选编码'), 'big5')
+  expect(await within(dialog).findByRole('status')).toHaveTextContent(hint)
+  finish({ ok: true, value: { state: 'available', encoding: 'utf-8', text, truncated: false } })
+  await pending
+  expect(within(dialog).getByRole('status')).toHaveTextContent(hint)
+  expect(font).toHaveValue('宋体')
+  expect(updateSettings).not.toHaveBeenCalled()
+})
+
 async function openTypography() {
   const user = userEvent.setup()
   render(<ReaderPage onOpenTheme={() => undefined} />)

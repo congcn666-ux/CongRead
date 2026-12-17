@@ -107,7 +107,7 @@ dialog {
 
 dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, transparent); }
 
-.theme-dialog, .shortcut-dialog {
+.theme-dialog, .shortcut-dialog, .encoding-dialog {
   width: min(360px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: 20px;
@@ -471,6 +471,21 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .book-search-snippets mark { color: var(--color-match-text); background: var(--color-match-surface); }
 .typography-panel { overflow: hidden; }
 .typography-panel > .book-search-heading { flex: none; }
+.book-search-heading .encoding-trigger { width: auto; margin-left: auto; font-size: 13px; }
+.encoding-dialog { width: min(480px, calc(100% - 32px)); }
+.encoding-dialog p { color: var(--color-muted); font-size: 14px; }
+.encoding-actions { display: flex; justify-content: end; margin-top: 16px; }
+.encoding-actions button { width: auto; font-size: 14px; }
+.encoding-text {
+  max-height: 35vh;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  background: var(--color-canvas);
+  border-radius: 8px;
+}
 .typography-form { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; margin: 8px 4px 4px; }
 .typography-form fieldset {
   display: grid;
