@@ -25,7 +25,7 @@
 - [x] [F11 书架分类与标签](./f11-library-organization.md)（完成：`93b2cde`）
 - [x] [F12 阅读统计](./f12-reading-stats.md)（完成：`7704f36`）
 - [x] [F13 批量导入与文件夹扫描](./f13-batch-import.md)（完成：`792f9bc`）
-- [ ] [F14 拖拽导入](./f14-drag-drop.md)
+- [x] [F14 拖拽导入](./f14-drag-drop.md)（完成：`1e5b5b5`）
 - [ ] [F15 书籍信息与封面管理](./f15-metadata-covers.md)
 - [ ] [F16 回收站与撤销删除](./f16-trash.md)
 - [ ] [F17 全书库统一搜索](./f17-library-search.md)
