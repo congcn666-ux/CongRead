@@ -9,6 +9,7 @@ import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
 import { ImportWorkspace } from './import/workspace'
+import { ensureEncodingSource } from '../formats/txt/encoding-source'
 import { checkTxtAbort } from '../formats/txt/stream'
 import type { BookImportRepositoryContract } from './repository-contracts'
 import type { PostImportQueue } from './import/post-processing-queue'
@@ -99,6 +100,10 @@ export class BookImportService {
     } finally {
       await source?.close().catch(() => undefined)
     }
+  }
+
+  async encodingSource(bookId: string) {
+    return ensureEncodingSource(this.userDataPath, await this.library.get(bookId))
   }
 
   async read(bookId: string): Promise<BookContent> {

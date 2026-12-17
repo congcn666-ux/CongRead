@@ -68,6 +68,18 @@ describe('书籍导入集成', () => {
     expect((await service.read(book.id)).text).toBe('不依赖原文件')
   })
 
+  it('旧书原路径误指向内部正文时不能将规范化内容补作来源', async () => {
+    await writeFile(sourcePath, '\uFEFF第一章\r\n正文')
+    const book = await service.import(sourcePath)
+    const directory = path.join(userDataPath, 'books', book.id)
+    await rm(path.join(directory, 'source.bin'))
+    book.originalPath = path.join(directory, 'content.txt')
+    await writeFile(path.join(userDataPath, 'library.json'), JSON.stringify({ schemaVersion: 1, books: [book] }))
+    expect(await service.encodingSource(book.id)).toBe('invalid')
+    expect(await readdir(directory)).not.toContain('source.bin')
+    expect((await service.read(book.id)).text).toBe('第一章\n正文')
+  })
+
   it('导入失败沿用 MVP 错误码且不残留临时书籍', async () => {
     await expect(service.import(path.join(root, 'missing.txt'))).rejects.toMatchObject({ code: 'FILE_NOT_FOUND' })
     const unsupported = path.join(root, 'book.epub'); await writeFile(unsupported, '文字')

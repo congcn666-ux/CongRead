@@ -12,6 +12,7 @@ import {
   type LegacyMigrationStage,
 } from '../../src/main/db/legacy-migration'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
+import { BookImportService } from '../../src/main/services/book-import-service'
 import { SettingsRepository } from '../../src/main/services/settings-repository'
 import type { Book } from '../../src/shared/models'
 import { DEFAULT_READER_SETTINGS, calculatePercentage } from '../../src/shared/models'
@@ -90,6 +91,35 @@ async function expectAbsent(filename: string): Promise<void> {
 }
 
 describe('DB-07 旧数据到 SQLite 原子迁移', () => {
+  it('迁移不碰原文件，首次请求编码能力才补存 BOM 和换行，重开不依赖原路径', async () => {
+    const { book, content } = await writeLegacy()
+    book.originalPath = path.join(root, book.originalFileName)
+    const raw = Buffer.from('\uFEFF' + content.replaceAll('\n', '\r\n'))
+    const json = JSON.stringify({ schemaVersion: 1, books: [book] })
+    await writeFile(book.originalPath, raw)
+    await writeFile(path.join(root, 'library.json'), json)
+    const result = await migrateLegacyStorage(root, options())
+    if (result.status !== 'migrated') throw new Error('expected migrated')
+    const copy = path.join(root, 'books', book.id, 'source.bin')
+    await expectAbsent(copy)
+    for (const first of [true, false]) {
+      const connection = new DatabaseConnection(result.databasePath).open()
+      try {
+        const { library } = createSqliteRepositoryContext(connection)
+        const service = new BookImportService(root, library)
+        expect(await service.read(book.id)).toEqual({ book, text: content })
+        if (first) await expectAbsent(copy)
+        expect(await service.encodingSource(book.id)).toBe('available')
+        expect(await readFile(copy)).toEqual(raw)
+      } finally { connection.close() }
+      if (first) {
+        expect(await readFile(book.originalPath)).toEqual(raw)
+        await rm(book.originalPath)
+      }
+    }
+    expect(await readFile(path.join(root, 'library.json'), 'utf8')).toBe(json)
+  })
+
   it('迁移原始 JSON、正文清单、书籍、进度和字号，旧数据不变且正式库可用 WAL 重开', async () => {
     const { book, content } = await writeLegacy()
     const legacyPaths = [

@@ -95,13 +95,18 @@ export async function openCanonicalTextSource(filePath: string, allowedRoot: str
   return openSource(filePath, { allowedRoot, formats: ['txt'] }, MAX_CANONICAL_TEXT_BYTES)
 }
 
-async function openSource(filePath: string, options: ImportSourceOptions, maximumBytes: number): Promise<OpenedImportSource> {
+/** Only the fixed internal copy is a TXT despite its .bin extension. */
+export function openStoredTxtSource(directory: string): Promise<OpenedImportSource> {
+  return openSource(path.join(directory, 'source.bin'), { allowedRoot: directory }, MAX_BOOK_BYTES, 'txt')
+}
+
+async function openSource(filePath: string, options: ImportSourceOptions, maximumBytes: number, storedFormat?: 'txt'): Promise<OpenedImportSource> {
   let handle: FileHandle | undefined
   try {
     const resolved = normalizeImportPath(filePath)
     const formats = options.formats ?? ['txt']
     if (!Array.isArray(formats) || formats.length === 0 || !formats.every(isBookFormat)) throw new ImportError('INVALID_REQUEST')
-    const format = EXTENSIONS[path.extname(resolved).toLowerCase()]
+    const format = storedFormat ?? EXTENSIONS[path.extname(resolved).toLowerCase()]
     if (!format || !formats.includes(format)) throw new ImportError('UNSUPPORTED_FORMAT')
     const allowedRoot = options.allowedRoot === undefined ? undefined : normalizeImportPath(options.allowedRoot)
     if (allowedRoot !== undefined) {
@@ -111,6 +116,7 @@ async function openSource(filePath: string, options: ImportSourceOptions, maximu
     const { stats, canonical } = await inspectImportPath(resolved, 'file')
     fileSize(stats, maximumBytes)
     const before = await lstat(canonical, { bigint: true })
+    if (storedFormat && before.nlink !== 1n) throw new ImportError('PATH_NOT_ALLOWED')
     const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
     handle = await open(canonical, flags)
     const opened = await handle.stat({ bigint: true }), ownedHandle = handle
