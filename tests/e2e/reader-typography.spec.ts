@@ -104,13 +104,17 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
       { bookId: books.value[0].id, anchorOffset })).toMatchObject({ ok: true })
     await open.press('Enter')
     const row = page.locator('.text-block').filter({ hasText: marker })
-    const anchored = () => expect.poll(() => row.evaluateAll(([p], word) => {
+    // Locate and measure in one renderer turn. Reflow can replace a virtual row
+    // between Playwright resolving its locator and evaluating the callback.
+    const reader = page.getByTestId('reader-scroll')
+    const anchored = () => expect.poll(() => reader.evaluate((scroll, word) => {
+      const p = Array.from(scroll.querySelectorAll('.text-block')).find(el => el.textContent?.includes(word))
       if (!p) return Infinity
       const range = document.createRange()
       const index = p.textContent!.indexOf(word)
       range.setStart(p.firstChild!, index)
       range.setEnd(p.firstChild!, index + 1)
-      return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
+      return Math.abs(range.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
     }, marker)).toBeLessThan(3)
     await anchored()
     await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
