@@ -19,6 +19,7 @@ import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
+import { readingActivityHandler } from './reading-activity'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -60,6 +61,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
   const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
+  const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
@@ -157,6 +159,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.library.organize, organization.organize)
   register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)
   register(V1_IPC_CHANNELS.library.deleteTag, organization.deleteTag)
+  register(V1_IPC_CHANNELS.stats.activity, stats.activity)
 
   } catch (error) {
     disposed = true
@@ -168,6 +171,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const dispose = () => {
     if (disposed) return
     disposed = true
+    stats.dispose()
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
     const pending = encodingSwitch.close()
     if (pending) return pending.then(() => repositories?.close())

@@ -4,7 +4,7 @@ import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, MAX_BOOK_TAGS, no
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
-import { MAX_BOOK_BYTES } from '../models'
+import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
 import type {
@@ -27,6 +27,7 @@ import type {
   SaveTagRequest,
   ReaderOpenRequest,
   ReaderUpdateProgressRequest,
+  ReadingActivityRequest,
   UpdatesCheckRequest,
   TaskCancelRequest,
   TaskSnapshotsEvent,
@@ -65,6 +66,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.deleteTag
   | typeof V1_IPC_CHANNELS.reader.open
   | typeof V1_IPC_CHANNELS.reader.updateProgress
+  | typeof V1_IPC_CHANNELS.stats.activity
   | typeof V1_IPC_CHANNELS.annotations.list
   | typeof V1_IPC_CHANNELS.annotations.create
   | typeof V1_IPC_CHANNELS.annotations.deleteBookmark
@@ -437,6 +439,14 @@ function isDeleteResponse(value: unknown): boolean {
   return isRecord(value) && hasExactKeys(value, ['deleted']) && typeof value.deleted === 'boolean'
 }
 
+export function isReadingActivityRequest(value: unknown): value is ReadingActivityRequest {
+  if (!isRecord(value) || !hasExactKeys(value, ['bookId', 'signal', 'offset'])) return false
+  const { bookId, signal, offset } = value
+  return isIdentifier(bookId) &&
+    (signal === 'start' || signal === 'interact' || signal === 'position' || signal === 'hide' || signal === 'show' || signal === 'end') &&
+    typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= MAX_CANONICAL_TEXT_UNITS
+}
+
 export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boolean {
   if (!isRecord(value)) return false
   switch (channel) {
@@ -462,6 +472,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.reader.updateProgress:
       return hasExactKeys(value, ['bookId', 'locator']) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isLocator(value.locator)
+    case V1_IPC_CHANNELS.stats.activity:
+      return isReadingActivityRequest(value)
     case V1_IPC_CHANNELS.annotations.list:
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
@@ -546,6 +558,8 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.reader.updateProgress:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['locator', 'updatedAt']) &&
         isLocator(candidate.locator) && isBoundedString(candidate.updatedAt))
+    case V1_IPC_CHANNELS.stats.activity:
+      return isResult(value, (candidate) => typeof candidate === 'boolean')
     case V1_IPC_CHANNELS.annotations.list:
       return isResult(value, (candidate) => isPageResponse(candidate, isTxtBookmarkRecord) && (request === undefined ||
         annotationsPageMatches(candidate, request)))

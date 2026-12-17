@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, normalizeTagName, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
 import { SqliteTagsRepository } from './tags-repository'
+import { SqliteReadingSessions } from './reading-sessions'
 import type { ShelfBook } from '../../shared/domain'
 import type { PageRequest, PageResponse } from '../../shared/ipc'
 import { MAX_PAGE_SIZE } from '../../shared/validation'
@@ -626,6 +627,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 }
 
 export interface SqliteRepositoryContext extends RepositoryContext {
+  readonly readingSessions: SqliteReadingSessions
   readonly libraryOrganization: LibraryOrganizationRepositoryContract
   readonly tags: SqliteTagsRepository
   readonly encoding: SqliteEncodingRepository
@@ -675,5 +677,6 @@ export function createSqliteRepositoryContext(
   const annotations = new SqliteAnnotationsRepository(connection, now)
   const encoding = new SqliteEncodingRepository(connection, chapters)
   return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, libraryOrganization, library,
+    readingSessions: new SqliteReadingSessions(connection),
     settings: readerSettings, close: () => connection.close() })
 }

@@ -16,6 +16,7 @@ import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
+import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
 import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
@@ -161,6 +162,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     },
   })
   const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
+  const { recordInteraction, recordPosition, resetReadingPosition, endReadingActivity } =
+    useReadingActivity(visibleContent?.book.id ?? null, pendingAnchorRef)
   const virtualItems = visibleContent ? virtualizer.getVirtualItems() : []
   const marks = useReaderMarks(scrollElementRef, visibleContent, blocks, virtualItems)
   const { stop: stopSearchHighlights, publish: publishSearchHighlights, schedule: scheduleSearchHighlights } =
@@ -349,7 +352,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     }
   }, [saveProgress])
 
-  useEffect(() => setCloseFlush(saveProgress), [saveProgress])
+  useEffect(() => setCloseFlush(async () => {
+    await Promise.all([saveProgress(), endReadingActivity()])
+  }), [saveProgress, endReadingActivity])
 
   // A large scrollbar jump can arrive before the target row is mounted.
   useLayoutEffect(() => {
@@ -361,7 +366,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     pendingLineRef.current = null
     pendingAnchorRef.current = blocks[index].startOffset + offset
     publishChapterPosition()
-  }, [virtualItems, blocks, publishChapterPosition])
+    recordPosition()
+  }, [virtualItems, blocks, publishChapterPosition, recordPosition])
 
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
@@ -397,6 +403,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       scheduleSave()
     }
     publishChapterPosition()
+    recordPosition()
   }
 
   const manualInput = () => {
@@ -432,6 +439,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     }
     if (event.target !== scroll && event.target !== document.body) return
     event.preventDefault()
+    recordInteraction(event)
     manualInput()
     moveReadingView(command.id, { mode: 'scroll', element: scroll, lineHeight: typography.fontSize * typography.lineHeight })
   }
@@ -526,7 +534,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   }
 
   const moveToOffset = (offset: number, textLength: number) => {
+    const previousOffset = pendingAnchorRef.current
     pendingAnchorRef.current = offset
+    resetReadingPosition(previousOffset)
     setReadingPercentage(Math.round(offset / Math.max(1, textLength) * 1000) / 10)
     ++scrollRevisionRef.current
     publishChapterPosition()
@@ -705,8 +715,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
-        aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
-        onKeyDown={(event) => { if (event.key === 'Home' || event.key === 'End') manualInput() }}>
+        aria-label="阅读正文"
+        onWheel={(event) => { recordInteraction(event); manualInput() }}
+        onPointerDown={(event) => { if (event.pointerType !== 'touch') recordInteraction(event); manualInput() }}
+        onTouchStart={(event) => { recordInteraction(event); manualInput() }}
+        onTouchMove={recordInteraction}
+        onKeyDown={(event) => {
+          if (event.key !== 'Home' && event.key !== 'End') return
+          recordInteraction(event)
+          manualInput()
+        }}>
         <article
           className="reader-content"
           data-book-id={content.book.id}

@@ -49,4 +49,7 @@ export const V1_IPC_CHANNELS = {
     hiddenPage: 'chapters:v1:hidden-page',
     restore: 'chapters:v1:restore',
   },
+  stats: {
+    activity: 'stats:v1:activity',
+  },
 } as const

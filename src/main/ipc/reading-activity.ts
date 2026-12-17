@@ -1,0 +1,62 @@
+import { BrowserWindow, powerMonitor, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import type { ReadingActivityResponse } from '../../shared/ipc'
+import { isReadingActivityRequest } from '../../shared/validation'
+import type { RepositoryContext } from '../services/repository-contracts'
+import { ReadingSession } from '../services/reading-stats/session'
+import { assertTrustedSender } from './trusted-sender'
+
+export function readingActivityHandler(repositories?: RepositoryContext) {
+  const store = repositories?.readingSessions
+  const readers = new Map<WebContents, {
+    bookId: string
+    length: number
+    session: ReadingSession
+    close: (offset?: number) => void
+  }>()
+
+  function activity(event: IpcMainInvokeEvent, request: unknown): ReadingActivityResponse {
+    try { assertTrustedSender(event) } catch {
+      return { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此阅读统计请求。' } }
+    }
+    if (!isReadingActivityRequest(request)) {
+      return { ok: false, error: { code: 'INVALID_REQUEST', message: '阅读活动无效。' } }
+    }
+    const { sender } = event
+    const { signal, bookId, offset } = request
+    const reader = readers.get(sender)
+    if (signal !== 'start') {
+      if (!reader || reader.bookId !== bookId || offset > reader.length) return { ok: true, value: false }
+      if (signal === 'end') reader.close(offset)
+      else reader.session.signal(signal, offset)
+      return { ok: true, value: true }
+    }
+
+    const window = BrowserWindow.fromWebContents(sender)
+    if (!window || !store || !repositories) return { ok: true, value: false }
+    let book
+    try { book = repositories.library.getIndexFactSnapshot(bookId) }
+    catch { return { ok: false, error: { code: 'NOT_FOUND', message: '暂时无法读取这本书。' } } }
+    if (book.deletedAt || offset > book.contentLength) return { ok: true, value: false }
+    reader?.close()
+    const session = new ReadingSession(bookId, window.isVisible(), window.isFocused(), point => store.save(point))
+    const focus = () => session.signal('focus')
+    const blur = () => session.signal('blur')
+    const suspend = () => session.signal('suspend')
+    const resume = () => session.signal('resume')
+    const unload = () => close()
+    const close = (offset?: number) => {
+      session.signal('end', offset)
+      readers.delete(sender)
+      window.off('focus', focus).off('blur', blur)
+      powerMonitor.off('suspend', suspend).off('resume', resume)
+      sender.off('destroyed', unload).off('render-process-gone', unload).off('did-start-loading', unload)
+    }
+    window.on('focus', focus).on('blur', blur)
+    powerMonitor.on('suspend', suspend).on('resume', resume)
+    sender.on('destroyed', unload).on('render-process-gone', unload).on('did-start-loading', unload)
+    readers.set(sender, { session, bookId, length: book.contentLength, close })
+    return { ok: true, value: true }
+  }
+
+  return { activity, dispose: () => { for (const reader of readers.values()) reader.close() } }
+}

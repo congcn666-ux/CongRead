@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const projectRoot = path.resolve(__dirname, '../..')
@@ -78,6 +79,14 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
 
   const reader = page.getByTestId('reader-scroll')
+  await expect(reader).toBeVisible()
+  expect(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(false)
+  await expect.poll(() => page.evaluate(async () => {
+    const books = await window.congRead.listBooks()
+    if (!books.ok) return false
+    const result = await window.congRead.stats.activity({ bookId: books.value[0]!.id, signal: 'interact', offset: 0 })
+    return result.ok && result.value
+  })).toBe(true)
   const readingProgress = page.getByRole('progressbar', { name: '阅读进度' })
   await reader.evaluate((element) => {
     element.scrollTop = 900
@@ -99,6 +108,11 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await expect(page.getByRole('button', { name: '打开《长夜样书》' })
     .getByText('已读 100.0%', { exact: true })).toBeVisible()
   await electronApp.close()
+
+  const db = new DatabaseSync(path.join(userDataPath, 'congread.sqlite'), { readOnly: true })
+  try {
+    expect(db.prepare('SELECT count(*) AS n FROM reading_sessions').get()).toMatchObject({ n: 0 })
+  } finally { db.close() }
 
   ;({ electronApp, page } = await launchApp(userDataPath))
   await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()

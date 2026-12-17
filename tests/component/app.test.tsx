@@ -24,6 +24,7 @@ const book: Book = {
 function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
   const unavailable = { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '未接入测试。' } }
   return {
+    stats: { activity: vi.fn().mockResolvedValue({ ok: true, value: true }) },
     library: {
       shelfPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
       tagPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),

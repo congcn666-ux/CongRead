@@ -83,6 +83,16 @@ export type ReaderUpdateProgressResponse = IpcResult<{
   updatedAt: string
 }>
 
+export type ReadingActivitySignal = 'start' | 'interact' | 'position' | 'hide' | 'show' | 'end'
+
+export interface ReadingActivityRequest {
+  bookId: string
+  signal: ReadingActivitySignal
+  offset: number
+}
+
+export type ReadingActivityResponse = IpcResult<boolean>
+
 export type AnnotationMarkKind = 'highlight' | 'underline' | 'note'
 export type AnnotationKind = 'bookmark' | AnnotationMarkKind
 

@@ -1,0 +1,137 @@
+// @vitest-environment node
+import { EventEmitter } from 'node:events'
+import path from 'node:path'
+import type { IpcMainInvokeEvent } from 'electron'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../src/main/db/connection'
+import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
+import { readingActivityHandler } from '../../src/main/ipc/reading-activity'
+import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
+import type { ReadingActivitySignal } from '../../src/shared/ipc'
+
+const window = Object.assign(new EventEmitter(), { isVisible: () => true, isFocused: () => true })
+const power = new EventEmitter()
+vi.mock('electron', () => ({
+  BrowserWindow: { fromWebContents: () => window },
+  get powerMonitor() { return power },
+}))
+
+const bookId = '11111111-1111-4111-8111-111111111111'
+const base = '2026-01-01T00:00:00.000Z'
+const cleanups: (() => void)[] = []
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(base)) })
+afterEach(() => {
+  for (const close of cleanups.splice(0).reverse()) close()
+  vi.useRealTimers()
+  expect(window.listenerCount('blur')).toBe(0)
+  expect(power.listenerCount('suspend')).toBe(0)
+})
+
+async function setup() {
+  const fixture = createTestDatabase()
+  cleanups.push(fixture.dispose)
+  const { connection } = fixture
+  const repositories = createSqliteRepositoryContext(connection)
+  await repositories.library.add({
+    id: bookId, title: '游记', contentHash: 'a'.repeat(64), contentLength: 1000,
+    originalFileName: '游记.txt', originalPath: path.join(fixture.directory, '游记.txt'),
+    sourceEncoding: 'utf-8', importedAt: base, lastReadAt: null,
+    progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+  })
+  const frame = { url: 'http://localhost:15231/reader' }
+  const sender = Object.assign(new EventEmitter(), { mainFrame: frame })
+  const event = { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent
+  const revoke = trustIpcWebContents(event.sender, {
+    mainBundleDirectory: path.resolve('.vite/build'), rendererName: 'main_window', devServerUrl: frame.url,
+  })
+  const handler = readingActivityHandler(repositories)
+  cleanups.push(revoke, handler.dispose)
+  const send = (signal: ReadingActivitySignal, offset = 0) => handler.activity(event, { signal, bookId, offset })
+  const rows = () => connection.database.prepare('SELECT * FROM reading_sessions ORDER BY started_at').all()
+  return { send, rows, connection, sender, revoke, repositories }
+}
+
+it('滚动只更新内存，同段折返不重复累计，失焦后即时结算', async () => {
+  const { send, rows, repositories } = await setup()
+  send('start', 20)
+  send('interact', 20)
+  for (let i = 1; i <= 100; i++) {
+    vi.advanceTimersByTime(100)
+    send('position', i + 20)
+  }
+  expect(rows()).toEqual([])
+  send('position', 60)
+  vi.advanceTimersByTime(5000)
+  expect(rows()).toMatchObject([{ book_id: bookId, started_at: base, last_activity_at: base, active_seconds: 15, estimated_characters: 100 }])
+  vi.advanceTimersByTime(3200)
+  send('position', 150)
+  window.emit('blur')
+  expect(rows()).toMatchObject([{ active_seconds: 18, estimated_characters: 130, ended_at: '2026-01-01T00:00:18.200Z' }])
+  send('interact', 500)
+  vi.advanceTimersByTime(30000)
+  window.emit('focus')
+  vi.advanceTimersByTime(30000)
+  send('interact', 600)
+  vi.advanceTimersByTime(2000)
+  send('end', 640)
+  expect(rows()).toMatchObject([{ active_seconds: 18 }, { active_seconds: 2, estimated_characters: 40 }])
+  expect((await repositories.library.get(bookId)).progress.anchorOffset).toBe(0)
+})
+
+it('休眠和渲染进程退出结束区间，重启数据库只读取已保存的有效时间', async () => {
+  const { send, sender, connection, rows } = await setup()
+  send('start')
+  send('interact')
+  vi.advanceTimersByTime(4000)
+  power.emit('suspend')
+  vi.advanceTimersByTime(3600000)
+  power.emit('resume')
+  send('interact', 50)
+  vi.advanceTimersByTime(17000)
+  sender.emit('render-process-gone')
+  connection.close()
+  connection.open()
+  expect(rows()).toMatchObject([{ active_seconds: 4 }, { active_seconds: 17 }])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('主进程异常退出只保留已写入的心跳，写入错误恢复后继续使用同一行', async () => {
+  const { send, connection, rows } = await setup()
+  send('start')
+  send('interact')
+  connection.database.exec("CREATE TRIGGER fail BEFORE INSERT ON reading_sessions BEGIN SELECT RAISE(ABORT,'test'); END")
+  vi.advanceTimersByTime(15000)
+  expect(rows()).toEqual([])
+  connection.database.exec('DROP TRIGGER fail')
+  vi.advanceTimersByTime(29999)
+  vi.clearAllTimers()
+  connection.close()
+  connection.open()
+  expect(rows()).toMatchObject([{ active_seconds: 30, ended_at: '2026-01-01T00:00:30.000Z' }])
+})
+
+it('目录跳转前结算，跳过的正文不算字数', async () => {
+  const { send, rows } = await setup()
+  send('start')
+  send('interact', 50)
+  vi.advanceTimersByTime(4000)
+  send('hide', 70)
+  send('show', 800)
+  vi.advanceTimersByTime(5000)
+  send('interact', 800)
+  vi.advanceTimersByTime(1500)
+  send('end', 852)
+  expect(rows()).toMatchObject([{ active_seconds: 4, estimated_characters: 20 }, { active_seconds: 1, estimated_characters: 52 }])
+})
+
+it('拒绝超出书长或来自未授权页面的活动，位置变化无法独立启动会话', async () => {
+  const { send, rows, revoke } = await setup()
+  expect(send('start', 1001)).toEqual({ ok: true, value: false })
+  send('start')
+  expect(send('interact', 1001)).toEqual({ ok: true, value: false })
+  send('position', 100)
+  revoke()
+  expect(send('interact')).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+  vi.advanceTimersByTime(20000)
+  expect(rows()).toEqual([])
+})

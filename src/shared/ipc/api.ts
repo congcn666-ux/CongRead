@@ -30,6 +30,8 @@ import type {
   ReaderOpenResponse,
   ReaderUpdateProgressRequest,
   ReaderUpdateProgressResponse,
+  ReadingActivityRequest,
+  ReadingActivityResponse,
   UpdatesCheckRequest,
   UpdatesCheckResponse,
   TaskCancelRequest,
@@ -62,6 +64,9 @@ export interface CongReadV1Api {
   readonly reader: {
     open(request: ReaderOpenRequest): Promise<ReaderOpenResponse>
     updateProgress(request: ReaderUpdateProgressRequest): Promise<ReaderUpdateProgressResponse>
+  }
+  readonly stats: {
+    activity(request: ReadingActivityRequest): Promise<ReadingActivityResponse>
   }
   readonly annotations: {
     list(request: AnnotationsListRequest): Promise<AnnotationsListResponse>

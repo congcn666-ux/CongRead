@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LOCATOR_SCHEMA_VERSION } from '../../src/shared/locator'
 import { createTaskSnapshot } from '../../src/main/services/tasks/state-machine'
 import { MAX_BOOK_TAGS, MAX_TAG_NAME_LENGTH } from '../../src/shared/domain'
+import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import {
   MAX_IMAGE_BYTE_LENGTH,
@@ -33,6 +34,28 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('阅读活动仅接受书籍标识、已知信号和有界正文位置，响应只含布尔结果', () => {
+    const { activity } = V1_IPC_CHANNELS.stats
+    const request = { bookId: book.id, signal: 'start', offset: 0 }
+    for (const signal of ['start', 'interact', 'position', 'hide', 'show', 'end']) {
+      expect(validateV1IpcRequest(activity, { ...request, signal })).toBe(true)
+    }
+    expect(validateV1IpcRequest(activity, { ...request, offset: MAX_CANONICAL_TEXT_UNITS })).toBe(true)
+    for (const invalid of [
+      null, {}, { bookId: book.id, signal: 'start' }, { ...request, bookId: ' ' }, { ...request, bookId: 'bad\0id' },
+      { ...request, bookId: 'a'.repeat(257) }, { ...request, signal: 'tick' }, { ...request, signal: 'focus' },
+      { ...request, offset: -1 }, { ...request, offset: 0.5 }, { ...request, offset: '0' },
+      { ...request, offset: NaN }, { ...request, offset: Infinity }, { ...request, offset: MAX_CANONICAL_TEXT_UNITS + 1 },
+      { ...request, startedAt: 42 }, { ...request, text: '正文' }, { ...request, filePath: 'C:\\private.txt' },
+    ]) expect(validateV1IpcRequest(activity, invalid)).toBe(false)
+
+    expect(validateV1IpcResponse(activity, { ok: true, value: true })).toBe(true)
+    expect(validateV1IpcResponse(activity, { ok: true, value: false })).toBe(true)
+    expect(validateV1IpcResponse(activity, { ok: false, error: { code: 'NOT_FOUND', message: '找不到书籍' } })).toBe(true)
+    expect(validateV1IpcResponse(activity, { ok: true, value: { accepted: true } })).toBe(false)
+    expect(validateV1IpcResponse(activity, { ok: true, value: true, bookId: book.id })).toBe(false)
+  })
+
   it('校验书架和标签分页边界、游标和精确项目结构', () => {
     const { shelfPage, tagPage } = V1_IPC_CHANNELS.library
     const request = { cursor: null, pageSize: 1 }

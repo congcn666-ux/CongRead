@@ -49,10 +49,11 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
-      'tasks', 'search', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
+      'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
+    expect(Object.keys(api.stats)).toEqual(['activity'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
@@ -60,7 +61,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api.search).sort()).toEqual(['cancel', 'query', 'queryCancellable', 'status'])
     expect(Object.keys(api.chapters).sort()).toEqual(['hiddenPage', 'hiddenStatus', 'hide', 'locate', 'page', 'restore', 'status'])
     expect([
-      api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks, api.search, api.chapters,
+      api.library, api.reader, api.annotations, api.backup, api.updates, api.tasks, api.search, api.chapters, api.stats,
     ].every(Object.isFrozen)).toBe(true)
   })
 
@@ -69,6 +70,22 @@ describe('Preload 白名单契约', () => {
     for (const forbidden of ['fs', 'readFile', 'writeFile', 'openPath', 'require', 'invoke', 'send']) {
       expect(api).not.toHaveProperty(forbidden)
     }
+  })
+
+  it('阅读活动传到固定通道并拒绝额外请求字段和无效响应', async () => {
+    const { stats } = exposedApi()
+    const request = { bookId: 'book-1', signal: 'position' as const, offset: 42 }
+    const extra = { ...request, startedAt: 42 }
+    await expect(stats.activity(extra)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce({ ok: true, value: true })
+      .mockResolvedValueOnce({ ok: true, value: { accepted: true } })
+    await expect(stats.activity(request)).resolves.toEqual({ ok: true, value: true })
+    await expect(stats.activity(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [V1_IPC_CHANNELS.stats.activity, request], [V1_IPC_CHANNELS.stats.activity, request],
+    ])
   })
 
   it('书架与标签管理只使用固定通道并校验双向数据', async () => {

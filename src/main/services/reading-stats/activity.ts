@@ -1,6 +1,6 @@
 export const READING_IDLE_MS = 90_000
 
-export type ReadingSignal = 'interact' | 'tick' | 'focus' | 'blur' | 'show' | 'hide' | 'suspend' | 'resume' | 'end'
+export type ReadingSignal = 'interact' | 'position' | 'tick' | 'focus' | 'blur' | 'show' | 'hide' | 'suspend' | 'resume' | 'end'
 export interface ActiveInterval { start: number; end: number }
 
 /** One reader lifetime. Settle the previous interval before changing any activity gate. */
@@ -14,6 +14,7 @@ export class ReadingActivity {
 
   private get available() { return this.visible && this.focused && this.awake && !this.ended }
   get active() { return this.lastInteraction !== undefined }
+  get interactionTime() { return this.lastInteraction }
 
   advance(signal: ReadingSignal, now: number): ActiveInterval | undefined {
     if (this.ended) return
