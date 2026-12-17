@@ -20,6 +20,7 @@ const config: ForgeConfig = {
         { entry: 'src/main/services/search/worker-entry.ts', config: 'vite.search-worker.config.ts', target: 'main' },
         { entry: 'src/main/services/search/query-worker-entry.ts', config: 'vite.query-worker.config.ts', target: 'main' },
         { entry: 'src/main/services/chapters/worker-entry.ts', config: 'vite.chapter-worker.config.ts', target: 'main' },
+        { entry: 'src/main/services/encoding-worker-entry.ts', config: 'vite.encoding-worker.config.ts', target: 'main' },
         { entry: 'src/preload/index.ts', config: 'vite.preload.config.ts', target: 'preload' },
       ],
       renderer: [

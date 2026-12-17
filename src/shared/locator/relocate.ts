@@ -6,45 +6,39 @@ export type TextRelocationResult =
   | { status: 'ambiguous'; offsets: number[]; confidence: number }
   | { status: 'missing'; confidence: 0 }
 
-interface ScoredOffset {
-  offset: number
-  confidence: number
-}
-
 function scoreOffset(text: string, quote: TextQuote, offset: number): number {
   let confidence = 0.5
-  if (quote.prefix && text.slice(0, offset).endsWith(quote.prefix)) confidence += 0.25
+  if (quote.prefix && text.endsWith(quote.prefix, offset)) confidence += 0.25
   const suffixOffset = offset + quote.exact.length
-  if (quote.suffix && text.slice(suffixOffset).startsWith(quote.suffix)) confidence += 0.25
+  if (quote.suffix && text.startsWith(quote.suffix, suffixOffset)) confidence += 0.25
   return confidence
 }
 
-export function relocateTextQuote(text: string, quote: TextQuote): TextRelocationResult {
+/** The limit only caps reported ties. Two offsets suffice to detect ambiguity. */
+export function relocateTextQuote(text: string, quote: TextQuote, maxOffsets = Infinity): TextRelocationResult {
   if (!isTextQuote(quote)) throw new LocatorValidationError('Invalid text quote')
+  if (maxOffsets !== Infinity && (!Number.isSafeInteger(maxOffsets) || maxOffsets < 2)) {
+    throw new LocatorValidationError('Invalid offset limit')
+  }
 
+  const maximum = 0.5 + (quote.prefix ? 0.25 : 0) + (quote.suffix ? 0.25 : 0)
   const offsets: number[] = []
+  let confidence = 0
   let searchFrom = 0
   while (searchFrom <= text.length - quote.exact.length) {
     const offset = text.indexOf(quote.exact, searchFrom)
     if (offset === -1) break
-    offsets.push(offset)
+    const score = scoreOffset(text, quote, offset)
+    if (score > confidence) {
+      confidence = score
+      offsets.length = 0
+    }
+    if (score === confidence && offsets.length < maxOffsets) offsets.push(offset)
+    if (offsets.length === maxOffsets && confidence === maximum) break
     searchFrom = offset + 1
   }
 
   if (offsets.length === 0) return { status: 'missing', confidence: 0 }
-
-  const scored: ScoredOffset[] = offsets.map((offset) => ({
-    offset,
-    confidence: scoreOffset(text, quote, offset),
-  }))
-  const bestConfidence = Math.max(...scored.map((candidate) => candidate.confidence))
-  const best = scored.filter((candidate) => candidate.confidence === bestConfidence)
-  if (best.length === 1) {
-    return { status: 'found', offset: best[0].offset, confidence: bestConfidence }
-  }
-  return {
-    status: 'ambiguous',
-    offsets: best.map((candidate) => candidate.offset),
-    confidence: bestConfidence,
-  }
+  if (offsets.length === 1) return { status: 'found', offset: offsets[0], confidence }
+  return { status: 'ambiguous', offsets, confidence }
 }

@@ -14,15 +14,18 @@ import { POST_IMPORT_FILE } from '../../src/main/services/import/post-processing
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { captureChapterSearchSources } from '../../src/main/services/search/chapter-sources'
 import { assertSearchCacheIntegrity } from '../../src/main/services/search/integrity'
+import { createTxtLocator } from '../../src/shared/locator'
+import { calculatePercentage } from '../../src/shared/models'
 
 const workers = path.resolve('.vite/encoding-switch-workers')
 const text = '第一章 繁體中文\n\n閱讀測試\n\n第二章 閱讀測試\n\n繁體中文'
 const raw = iconv.encode(text.replaceAll('\n', '\r\n'), 'big5')
 let root: string, connection: DatabaseConnection
 beforeAll(async () => {
-  for (const [folder, name] of [['chapters', 'chapter'], ['search', 'search']]) {
+  for (const [entry, name] of [['chapters/worker-entry.ts', 'chapter'], ['search/worker-entry.ts', 'search'],
+    ['encoding-worker-entry.ts', 'encoding']]) {
     await build({ configFile: false, logLevel: 'silent', build: {
-      ssr: path.resolve('src/main/services', folder, 'worker-entry.ts'), outDir: workers, emptyOutDir: false,
+      ssr: path.resolve('src/main/services', entry), outDir: workers, emptyOutDir: false,
       rollupOptions: { output: { format: 'cjs', entryFileNames: name + '-worker.js' } },
     } })
   }
@@ -41,7 +44,11 @@ async function fixture() {
   const book = await books.import(source)
   const directory = path.join(root, 'books', book.id)
   await rm(path.join(directory, POST_IMPORT_FILE))
-  const run = (encoding: 'big5' | 'gb18030') => switchEncoding(root, db, workers, book.id, encoding, new AbortController().signal)
+  const run = async (encoding: 'big5' | 'gb18030') => {
+    const result = await switchEncoding(root, db, workers, book.id, encoding, new AbortController().signal)
+    if (result.state !== 'applied') throw new Error('无定位的图书不应要求迁移确认')
+    return result.book
+  }
   return { db, books, book, directory, source, run }
 }
 
@@ -98,6 +105,77 @@ it('读取跨越切换时不返回旧元数据配新正文', async () => {
   const { db, books, book } = await fixture()
   vi.spyOn(db.library, 'get').mockResolvedValueOnce(book).mockResolvedValueOnce({ ...book, sourceEncoding: 'big5' })
   await expect(books.read(book.id)).rejects.toMatchObject({ code: 'CANCELLED' })
+})
+
+async function locatedBook(before: string) {
+  const db = createSqliteRepositoryContext(connection)
+  const books = new BookImportService(root, db.library)
+  const source = path.join(root, 'mixed.txt')
+  await writeFile(source, before)
+  const { id } = await books.import(source)
+  await rm(path.join(root, 'books', id, POST_IMPORT_FILE))
+  const locator = (offset: number) => JSON.stringify(createTxtLocator(offset, before.length))
+  function mark(key: string, start: number, kind = 'bookmark', end?: number) {
+    const now = new Date().toISOString()
+    connection.database.prepare(`INSERT INTO annotations(id,book_id,kind,locator_schema_version,locator_format,
+      start_locator_json,end_locator_json,quote,note,created_at,updated_at) VALUES(?,?,?,1,'txt',?,?,?,?,?,?)`)
+      .run(key, id, kind, locator(start), end === undefined ? null : locator(end), before.slice(start, end),
+        kind === 'note' ? '我的笔记' : null, now, now)
+  }
+  const rows = () => connection.database.prepare(`SELECT id, orphaned, quote, note,
+    json_extract(start_locator_json, '$.offset') AS start, json_extract(end_locator_json, '$.offset') AS end
+    FROM annotations WHERE book_id = ? ORDER BY id`).all(id)
+  const run = (revision?: string) => switchEncoding(root, db, workers, id, 'gb18030', new AbortController().signal, revision)
+  return { db, books, id, mark, rows, run }
+}
+
+it('变长编码迁移进度、相邻书签、范围及笔记，提交故障后保留原定位', async () => {
+  const before = '你好\n0123456789abcdef unique reading position 1234567890abcdef\n世界'
+  const { db, id, mark, rows, run } = await locatedBook(before)
+  const start = before.indexOf('unique')
+  await db.library.updateProgress(id, start)
+  mark('a', start)
+  mark('b', start + 1)
+  mark('c', start, 'note', start + 6)
+  mark('d', start, 'highlight', start + 6)
+  mark('e', start, 'underline', start + 6)
+  const original = rows()
+  connection.database.exec(`CREATE TRIGGER reject_commit AFTER UPDATE OF source_encoding ON books
+    BEGIN UPDATE books SET cover_asset_id = 'absent' WHERE id = NEW.id; END`)
+  await expect(run()).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+  expect(rows()).toEqual(original)
+  expect((await db.library.get(id)).progress.anchorOffset).toBe(start)
+  connection.database.exec('DROP TRIGGER reject_commit')
+  const result = await run()
+  expect(result).toMatchObject({ state: 'applied', impact: { found: 6, missing: 0, ambiguous: 0, progress: 'relocated' },
+    book: { progress: { anchorOffset: start + 1, percentage: calculatePercentage(start + 1, before.length + 2) } } })
+  const after = iconv.decode(Buffer.from(before), 'gb18030')
+  expect(rows()).toEqual([
+    { id: 'a', orphaned: 0, start: start + 1, end: null, quote: after.slice(start + 1), note: null },
+    { id: 'b', orphaned: 0, start: start + 2, end: null, quote: after.slice(start + 2), note: null },
+    ...['c', 'd', 'e'].map(key => ({ id: key, orphaned: 0, start: start + 1, end: start + 7,
+      quote: 'unique', note: key === 'c' ? '我的笔记' : null })),
+  ])
+})
+
+it('原文缺失或重复时先停止，旧确认不能覆盖新批注，明确确认后保留孤立记录', async () => {
+  const segment = '1234567890abcdef repeat passage abcdef1234567890\n'
+  const before = '你好\n' + segment.repeat(2) + '世界'
+  const { db, books, id, mark, rows, run } = await locatedBook(before)
+  await db.library.updateProgress(id, 1)
+  mark('a', before.indexOf('repeat'))
+  const first = await run()
+  if (first.state !== 'confirmation') throw new Error('需要确认')
+  expect(first.impact).toMatchObject({ missing: 1, ambiguous: 1, progress: 'reset' })
+  expect((await books.read(id)).text).toBe(before)
+  mark('b', 0, 'note', 2)
+  const second = await run(first.revision)
+  if (second.state !== 'confirmation') throw new Error('需要重新确认')
+  expect(second.revision).not.toBe(first.revision)
+  expect(second.impact.missing).toBe(2)
+  expect(rows().every(row => row.orphaned === 0)).toBe(true)
+  expect(await run(second.revision)).toMatchObject({ state: 'applied', book: { progress: { anchorOffset: 0 } } })
+  expect(rows()).toMatchObject([{ id: 'a', orphaned: 1 }, { id: 'b', orphaned: 1, note: '我的笔记', quote: '你好' }])
 })
 
 it('候选与已有图书重复时保留原书，取消后可再次请求', async () => {

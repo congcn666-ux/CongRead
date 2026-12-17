@@ -8,6 +8,12 @@ import type { ChapterCanonicalCapability } from './chapters/canonical-capability
 const readBytes = promisify(read)
 const EXCERPT_LENGTH = 120
 
+export function bookmarkExcerpt(text: string, offset: number, atEnd = offset === text.length): string {
+  let start = atEnd ? Math.max(0, offset - EXCERPT_LENGTH) : offset
+  if (start > 0 && /[\uDC00-\uDFFF]/u.test(text.charAt(start))) start--
+  return text.slice(start, start + EXCERPT_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
 /** An AppError survives the connection's transaction/rollback error mapping. */
 export class BookmarkConflict extends AppError {
   constructor() { super('STORAGE_FAILED', '书签位置或正文版本已变更。') }
@@ -46,7 +52,5 @@ export async function readBookmarkExcerpt(file: ChapterCanonicalCapability, cont
     (quote.suffix && !window.startsWith(quote.suffix, anchor + quote.exact.length)))) throw new BookmarkConflict()
 
   // UTF-16 anchors can land inside an emoji. Keep the exact locator but display whole characters.
-  let from = start - first
-  if (from > 0 && /[\uDC00-\uDFFF]/u.test(window.charAt(from))) from--
-  return window.slice(from, from + EXCERPT_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
+  return bookmarkExcerpt(window, anchor, offset === contentLength)
 }

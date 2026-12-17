@@ -3,6 +3,7 @@ import mainConfig from '../../vite.main.config'
 import preloadConfig from '../../vite.preload.config'
 import workerConfig from '../../vite.search-worker.config'
 import queryWorkerConfig from '../../vite.query-worker.config'
+import encodingWorkerConfig from '../../vite.encoding-worker.config'
 import rendererConfig from '../../vite.renderer.config'
 import testConfig from '../../vitest.config'
 import { readFileSync } from 'node:fs'
@@ -46,5 +47,13 @@ describe('Electron 构建入口', () => {
     const standalone = readFileSync(path.resolve('scripts/build.mjs'), 'utf8')
     expect(standalone).toContain("ssr: path.join(projectRoot, 'src/main/services/search/query-worker-entry.ts')")
     expect(standalone).toContain("entryFileNames: 'query-worker.js'")
+  })
+  it('Forge 和独立构建均生成编码定位线程入口', () => {
+    expect(entryFileName(encodingWorkerConfig)).toBe('encoding-worker.js')
+    const forge = readFileSync(path.resolve('forge.config.ts'), 'utf8')
+    expect(forge).toContain("entry: 'src/main/services/encoding-worker-entry.ts', config: 'vite.encoding-worker.config.ts'")
+    const standalone = readFileSync(path.resolve('scripts/build.mjs'), 'utf8')
+    expect(standalone).toContain("ssr: path.join(projectRoot, 'src/main/services/encoding-worker-entry.ts')")
+    expect(standalone).toContain("entryFileNames: 'encoding-worker.js'")
   })
 })

@@ -30,7 +30,7 @@ function requireTxt(book: BookContentFacts): void {
   if (book.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 书签。')
 }
 
-function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: number) {
+export function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: number) {
   if (book.state !== 'ready') return null
   const offset = Math.min(anchor, book.contentLength - 1)
   const row = db.prepare(`SELECT sort_order FROM chapters WHERE book_id = ? AND hidden = 0

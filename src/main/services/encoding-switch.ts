@@ -1,7 +1,9 @@
 import { constants, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
-import type { Book, SourceEncoding } from '../../shared/models'
+import type { SourceEncoding } from '../../shared/models'
+import type { EncodingSwitchResult } from '../../shared/encoding'
+import { planEncodingMigration } from './encoding-migration'
 import type { SqliteRepositoryContext } from '../db/repositories'
 import { withEncodingStage } from '../formats/txt/encoding-stage'
 import { openBookCanonical, openChapterStage } from './chapters/canonical-capability'
@@ -108,7 +110,7 @@ class EncodingBackup {
 }
 
 export async function switchEncoding(userData: string, repositories: SqliteRepositoryContext, workers: string,
-  id: string, encoding: SourceEncoding, signal: AbortSignal): Promise<Book> {
+  id: string, encoding: SourceEncoding, signal: AbortSignal, confirmedRevision?: string): Promise<EncodingSwitchResult> {
   const key = path.join(userData, 'books', id)
   if (active.has(key)) throw new AppError('CANCELLED', '这本书正在切换编码。')
   active.add(key)
@@ -118,9 +120,14 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
     const expectedGeneration = repositories.chapters.getSnapshot(id).analysis?.generation ?? null
     const original = openBookCanonical(userData, id)
     try {
-      return await withEncodingStage(userData, current, encoding, signal, async ({ file, book }) => {
+      return await withEncodingStage<EncodingSwitchResult>(userData, current, encoding, signal, async ({ file, book }) => {
         const staged = openChapterStage(file, id)
         try {
+          const migration = await planEncodingMigration(userData, workers, current, book, file, repositories.encoding.anchors(id), signal)
+          const { impact, revision } = migration
+          if ((impact.lowConfidence || impact.ambiguous || impact.missing || confirmedRevision) && confirmedRevision !== revision) {
+            return { state: 'confirmation', impact, revision }
+          }
           const prepared = await prepareRebuiltChapters(path.join(workers, 'chapter-worker.js'), file, book, signal)
           const hidden = repositories.encoding.hidden(book)
           original.assertCurrent()
@@ -130,7 +137,7 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
             await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
               filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets, signal,
             }, publishIndex => backup.commit(() => {
-              repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, () => {
+              repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, () => {
                 if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
                 original.assertCurrent()
                 staged.assertCurrent()
@@ -142,7 +149,7 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
             }))
           } catch (error) { await backup.recover(error) }
           await backup.cleanup()
-          return book
+          return { state: 'applied', impact, book: await repositories.library.get(id) }
         } finally { staged.close() }
       })
     } finally { original.close() }
