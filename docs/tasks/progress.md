@@ -16,7 +16,7 @@
 - [x] [F05 更多排版设置](./f05-typography.md)（完成：`3988ee3`）
 - [x] [F06 键盘快捷键与阅读控制](./f06-shortcuts.md)（完成：`4a24c1f`）
 - [x] [F07 沉浸式阅读与全屏模式](./f07-immersive-fullscreen.md)（完成：`99deecf`）
-- [ ] [F08 乱码修复与编码切换](./f08-encoding.md)
+- [x] [F08 乱码修复与编码切换](./f08-encoding.md)（完成：`3f1ca57`）
 
 ## 0.3.0：个人书库与笔记
 
