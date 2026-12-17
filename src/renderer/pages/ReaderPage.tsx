@@ -1,5 +1,6 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
+import { AnnotationPanel } from '../features/annotations/AnnotationPanel'
 import { useReaderMarks } from '../features/annotations/useReaderMarks'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
@@ -100,7 +101,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       restoreToolbarFocus.current = false
     }
   }, [immersive])
-  const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'typography' | null>(null)
+  const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'annotations' | 'typography' | null>(null)
+  const annotationTrigger = useRef<HTMLButtonElement>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
   const [typographyDraft, setTypographyDraft] = useState<TypographyDraft>({})
   const [typographyPreview, setTypographyPreview] = useState(true)
@@ -464,6 +466,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     closePanel(searchTriggerRef.current)
   }
   const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
+  const closeAnnotations = () => closePanel(annotationTrigger.current)
   const closeTypography = () => closePanel(typographyTriggerRef.current)
 
   const changeEncoding = async (encoding: SourceEncoding, signal: AbortSignal, revision?: string): Promise<Result<EncodingSwitchResult>> => {
@@ -511,9 +514,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     setPanel(next)
   }
 
-  const togglePanel = (next: 'chapters' | 'search' | 'bookmarks') => {
+  const togglePanel = (next: 'chapters' | 'search' | 'bookmarks' | 'annotations') => {
     if (panel !== next) return openPanel(next)
-    const close = { chapters: closeChapters, search: closeSearch, bookmarks: closeBookmarks }
+    const close = { chapters: closeChapters, search: closeSearch, bookmarks: closeBookmarks, annotations: closeAnnotations }
     close[next]()
   }
 
@@ -623,6 +626,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           aria-controls="book-search" onClick={() => togglePanel('search')}>搜索</button>
         <button ref={bookmarkTriggerRef} className="toolbar-button bookmark-trigger" type="button" aria-expanded={bookmarksOpen}
           aria-controls="book-bookmarks" onClick={() => togglePanel('bookmarks')}>书签</button>
+        <button ref={annotationTrigger} className="toolbar-button annotation-trigger" aria-expanded={panel === 'annotations'}
+          aria-controls="book-annotations" onClick={() => togglePanel('annotations')}>批注</button>
         <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource}
           onAdded={() => setBookmarkRefresh((version) => version + 1)} />
         </div>
@@ -689,6 +694,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       {bookmarksOpen && <BookmarkPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
+      {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
+        page={marks.current} reload={marks.reload} offsetFor={bookmarkOffset} onClose={closeAnnotations}
+        onNavigate={offset => {
+          closeAnnotations()
+          scrollElementRef.current?.focus({ preventScroll: true })
+          void moveToOffset(offset, content.text.length)
+        }} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}

@@ -484,6 +484,16 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .bookmark-remove { padding: 8px; }
 .bookmark-item > .book-search-status { grid-column: 1 / -1; grid-row: 2; }
 .bookmark-panel > .book-search-retry { align-self: start; margin: 6px 4px; }
+.annotation-trigger { padding: 8px 5px; }
+.annotation-trigger[aria-expanded=true] { background: var(--color-active); }
+.annotation-panel li { padding: 12px 4px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.6; }
+.annotation-panel li strong { color: var(--color-accent); }
+.annotation-panel li :is(p, blockquote) { white-space: pre-wrap; margin: 8px 0; }
+.annotation-panel li blockquote { padding-left: 10px; border-left: 2px solid var(--color-border); color: var(--color-muted); }
+.annotation-panel li div { display: flex; gap: 6px; }
+.annotation-panel li button { padding: 6px; font-size: 13px; }
+.annotation-panel li button:disabled { opacity: .55; cursor: default; }
+.annotation-note select { padding: 6px; margin-bottom: 12px; color: inherit; background: var(--color-surface); }
 .book-search-hit { display: block; width: 100%; min-height: 36px; padding: 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; cursor: pointer; }
 .book-search-hit:hover, .book-search-hit:focus-visible { background: var(--color-hover); }
 .book-search-hit[aria-current="location"] { background: var(--color-active); box-shadow: inset 3px 0 var(--color-accent); }
@@ -669,7 +679,9 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   .library-page { padding-inline: 30px; }
   .library-header { align-items: center; }
   .reader-toolbar { column-gap: 8px; padding-inline: 12px; }
-  .reader-navigation, .reader-tools { gap: 3px; }
+  .reader-navigation, .reader-tools { gap: 2px; font-size: 14px; }
+  .reader-navigation .back-button { padding-inline: 5px; }
+  .font-controls button { width: 30px; }
   .theme-trigger, .typography-trigger, .immersive-trigger { padding-inline: 5px; }
   .bookmark-control { flex-direction: column; gap: 0; }
   .bookmark-status { min-width: 0; line-height: 16px; }
