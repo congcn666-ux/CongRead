@@ -19,6 +19,7 @@ import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
 import { readingActivityHandler } from './reading-activity'
+import { metadataHandler } from './metadata-handler'
 import { batchHandlers } from './batch-handlers'
 
 function assertBookId(value: unknown): asserts value is string {
@@ -142,6 +143,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted)
+  register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
   register(V1_IPC_CHANNELS.library.organize, organization.organize)

@@ -7,6 +7,7 @@ export const V1_IPC_CHANNELS = {
     organize: 'library:v1:organize',
     saveTag: 'library:v1:save-tag',
     deleteTag: 'library:v1:delete-tag',
+    metadata: 'library:v1:metadata',
   },
   reader: {
     open: 'reader:v1:open',

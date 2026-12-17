@@ -13,6 +13,8 @@ import type {
   BackupCreateResponse,
   BackupRestoreRequest,
   BackupRestoreResponse,
+  BookMetadataRequest,
+  BookMetadataResponse,
   LibraryImportRequest,
   LibraryImportResponse,
   LibraryListRequest,
@@ -64,6 +66,7 @@ export interface CongReadV1Api {
     organize(request: OrganizeRequest): Promise<OrganizeResponse>
     saveTag(request: SaveTagRequest): Promise<SaveTagResponse>
     deleteTag(request: DeleteTagRequest): Promise<DeleteTagResponse>
+    metadata(request: BookMetadataRequest): Promise<BookMetadataResponse>
   }
   readonly reader: {
     open(request: ReaderOpenRequest): Promise<ReaderOpenResponse>

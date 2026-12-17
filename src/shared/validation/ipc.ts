@@ -1,6 +1,6 @@
 import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreRequest, hiddenStatusMatches, hiddenPageMatches, chapterMutationMatches } from '../chapters/validation'
 import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, MAX_BOOK_TAGS, normalizeTagName,
-  type ShelfBook, type Tag } from '../domain'
+  type BookMetadata, type ShelfBook, type Tag } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
@@ -17,6 +17,7 @@ import type {
   BookmarkDeleteRequest,
   BackupCreateRequest,
   BackupRestoreRequest,
+  BookMetadataRequest,
   ImageMetadata,
   LibraryBookSummary,
   LibraryImportRequest,
@@ -58,6 +59,8 @@ const MAX_ERROR_MESSAGE_LENGTH = 1_000
 const MAX_IDENTIFIER_LENGTH = 256
 const MAX_ENCODING_LENGTH = 64
 const MAX_TIMESTAMP_LENGTH = 64
+const MAX_BOOK_DESCRIPTION_LENGTH = 100_000
+const BOOK_METADATA_CONTROL = /[\p{Cc}\p{Cs}\u2028\u2029]/u
 
 export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.list
@@ -67,6 +70,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.organize
   | typeof V1_IPC_CHANNELS.library.saveTag
   | typeof V1_IPC_CHANNELS.library.deleteTag
+  | typeof V1_IPC_CHANNELS.library.metadata
   | typeof V1_IPC_CHANNELS.reader.open
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.stats.activity
@@ -209,6 +213,36 @@ function isOrganizeRequest(value: unknown): value is OrganizeRequest {
 function isSaveTagRequest(value: unknown): value is SaveTagRequest {
   return isRecord(value) && hasExactKeys(value, ['id', 'name']) &&
     (value.id === null || isIdentifier(value.id)) && normalizeTagName(value.name) !== null
+}
+
+function isBookMetadata(value: unknown): value is BookMetadata {
+  return isRecord(value) && hasExactKeys(value, ['title', 'author', 'description']) &&
+    isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) && isNullableBoundedString(value.author) &&
+    isNullableBoundedString(value.description, MAX_BOOK_DESCRIPTION_LENGTH)
+}
+
+export function isBookMetadataRequest(value: unknown): value is BookMetadataRequest {
+  if (!isRecord(value) || !isTaskId(value.bookId)) return false
+  if (value.action === 'read' || value.action === 'restore') return hasExactKeys(value, ['bookId', 'action'])
+  if (value.action !== 'save' || !hasExactKeys(value, ['bookId', 'action', 'metadata']) || !isBookMetadata(value.metadata)) return false
+  const { title, author, description } = value.metadata
+  return !BOOK_METADATA_CONTROL.test(title) && !BOOK_METADATA_CONTROL.test(author ?? '') &&
+    !BOOK_METADATA_CONTROL.test(description?.replace(/\r?\n/g, '') ?? '')
+}
+
+function bookMetadataMatches(value: unknown, request: BookMetadataRequest): boolean {
+  // Historical import snapshots can contain characters that new edits reject.
+  if (!isRecord(value) || !hasExactKeys(value, ['current', 'imported']) ||
+    !isBookMetadata(value.current) || !isBookMetadata(value.imported)) return false
+  const { current, imported } = value
+  switch (request.action) {
+    case 'read': return true
+    case 'restore':
+      return current.title === imported.title && current.author === imported.author && current.description === imported.description
+    case 'save':
+      return current.title === request.metadata.title.trim() && current.author === (request.metadata.author?.trim() || null) &&
+        current.description === (request.metadata.description?.replace(/\r\n/g, '\n').trim() || null)
+  }
 }
 
 export function isImageMetadata(value: unknown): value is ImageMetadata {
@@ -523,6 +557,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return isSaveTagRequest(value)
     case V1_IPC_CHANNELS.library.deleteTag:
       return hasExactKeys(value, ['id']) && isIdentifier(value.id)
+    case V1_IPC_CHANNELS.library.metadata:
+      return isBookMetadataRequest(value)
     case V1_IPC_CHANNELS.reader.open:
       return hasExactKeys(value, ['bookId']) && isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.reader.updateProgress:
@@ -611,6 +647,8 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         (request.id === null || candidate.id === request.id) && candidate.name === normalizeTagName(request.name))
     case V1_IPC_CHANNELS.library.deleteTag:
       return validateV1IpcRequest(channel, request) && isResult(value, isDeleteResponse)
+    case V1_IPC_CHANNELS.library.metadata:
+      return isBookMetadataRequest(request) && isResult(value, (candidate) => bookMetadataMatches(candidate, request))
     case V1_IPC_CHANNELS.reader.open:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['book', 'content', 'locator']) &&
         isBoundedBookRecord(candidate.book) && isBoundedString(candidate.content, MAX_READER_CONTENT_LENGTH) &&

@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
+    expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.stats).sort()).toEqual(['activity', 'clear', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
@@ -70,6 +70,32 @@ describe('Preload 白名单契约', () => {
     for (const forbidden of ['fs', 'readFile', 'writeFile', 'openPath', 'require', 'invoke', 'send']) {
       expect(api).not.toHaveProperty(forbidden)
     }
+  })
+
+  it('书籍元数据使用固定通道并校验操作和返回快照', async () => {
+    const api = exposedApi().library
+    const bookId = 'book-1'
+    const imported = { title: '导入书名', author: null, description: null }
+    const current = { title: '编辑书名', author: null, description: '首行\n次行' }
+    const read = { bookId, action: 'read' } as const
+    const save = { bookId, action: 'save', metadata: { title: ' 编辑书名 ', author: '', description: ' 首行\r\n次行 ' } } as const
+    const restore = { bookId, action: 'restore' } as const
+    const result = { ok: true, value: { current, imported } }
+    const restored = { ok: true, value: { current: imported, imported } }
+    electronMock.invoke.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(restored)
+    await expect(api.metadata(read)).resolves.toEqual(result)
+    await expect(api.metadata(save)).resolves.toEqual(result)
+    await expect(api.metadata(restore)).resolves.toEqual(restored)
+    const channel = V1_IPC_CHANNELS.library.metadata
+    expect(electronMock.invoke.mock.calls).toEqual([[channel, read], [channel, save], [channel, restore]])
+
+    electronMock.invoke.mockClear()
+    const withPath = { ...read, sourcePath: '/private/书.txt' }
+    await expect(api.metadata(withPath)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce(result)
+    await expect(api.metadata(restore)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
   })
 
   it('阅读活动传到固定通道并拒绝额外请求字段和无效响应', async () => {

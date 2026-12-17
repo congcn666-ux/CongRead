@@ -32,6 +32,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       organize: vi.fn().mockResolvedValue(unavailable),
       saveTag: vi.fn().mockResolvedValue(unavailable),
       deleteTag: vi.fn().mockResolvedValue(unavailable),
+      metadata: vi.fn().mockResolvedValue(unavailable),
       list: vi.fn().mockResolvedValue(unavailable),
       importFiles: vi.fn().mockResolvedValue(unavailable),
     },

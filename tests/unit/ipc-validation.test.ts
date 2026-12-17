@@ -36,6 +36,49 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('元数据编辑只接受可编辑字段，并按 UTF-16 长度与换行规则校验', () => {
+    const channel = V1_IPC_CHANNELS.library.metadata
+    const binding = { bookId: book.id }
+    const metadata = { title: ' 书名 ', author: '', description: '　第一行\r\n第二行\n第三行　' }
+    const save = { ...binding, action: 'save', metadata }
+    for (const request of [{ ...binding, action: 'read' }, { ...binding, action: 'restore' }, save,
+      { ...save, metadata: { ...metadata, author: null, description: null } },
+      { ...save, metadata: { title: '📘'.repeat(500), author: '字'.repeat(1_000), description: '字'.repeat(100_000) } }]) {
+      expect(validateV1IpcRequest(channel, request)).toBe(true)
+    }
+    for (const request of [{ ...save, bookId: '../book' }, { ...save, action: 'edit' }, { ...save, metadata: null },
+      { ...save, action: 'read' }, { ...save, action: 'restore' }, { ...save, imported: metadata },
+      { ...binding, action: 'save' }]) {
+      expect(validateV1IpcRequest(channel, request)).toBe(false)
+    }
+    for (const invalid of [{ title: '　 ' }, { title: '📘'.repeat(501) }, { title: '书\n名' }, { title: '书\uD800名' },
+      { author: '甲\t乙' }, { author: '甲\u0085乙' }, { author: '字'.repeat(1_001) },
+      { description: '第一行\r第二行' }, { description: '甲\0乙' }, { description: '字'.repeat(100_001) },
+      { originalPath: '/private/书.txt' }, { contentHash: 'a'.repeat(64) }]) {
+      expect(validateV1IpcRequest(channel, { ...save, metadata: { ...metadata, ...invalid } })).toBe(false)
+    }
+  })
+
+  it('元数据响应限制快照字段，并核对保存规范化与恢复结果', () => {
+    const channel = V1_IPC_CHANNELS.library.metadata
+    const imported = { title: '历史\t书名', author: null, description: null }
+    const current = { title: '书名', author: null, description: '首行\n次行' }
+    const snapshot = { current, imported }
+    const ok = (value: unknown) => ({ ok: true, value })
+    const read = { bookId: book.id, action: 'read' }
+    const restore = { ...read, action: 'restore' }
+    const save = { ...read, action: 'save', metadata: { title: ' 书名 ', author: ' ', description: '首行\r\n次行' } }
+    expect(validateV1IpcResponse(channel, ok(snapshot), read)).toBe(true)
+    expect(validateV1IpcResponse(channel, ok(snapshot), save)).toBe(true)
+    expect(validateV1IpcResponse(channel, ok({ ...snapshot, current: imported }), restore)).toBe(true)
+    expect(validateV1IpcResponse(channel, ok(snapshot), restore)).toBe(false)
+    expect(validateV1IpcResponse(channel, ok({ ...snapshot, current: imported }), save)).toBe(false)
+    for (const invalid of [{ ...snapshot, bookId: book.id }, { ...snapshot, current: { ...current, path: '/private' } },
+      { ...snapshot, imported: { ...imported, description: '字'.repeat(100_001) } }]) {
+      expect(validateV1IpcResponse(channel, ok(invalid), read)).toBe(false)
+    }
+  })
+
   it('清除阅读统计仅接受明确确认并返回布尔结果', () => {
     const { clear } = V1_IPC_CHANNELS.stats
     const request = { confirmed: true }

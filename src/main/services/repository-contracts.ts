@@ -1,5 +1,5 @@
 import type { Book, ReaderSettings, ReaderSettingsUpdate } from '../../shared/models'
-import type { ShelfBook, Tag } from '../../shared/domain'
+import type { BookMetadata, BookMetadataSnapshot, ShelfBook, Tag } from '../../shared/domain'
 import type { DeleteTagRequest, OrganizeRequest, PageRequest, PageResponse, SaveTagRequest } from '../../shared/ipc'
 import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
@@ -47,6 +47,10 @@ export interface LibraryOrganizationRepositoryContract {
 }
 
 export interface RepositoryContext {
+  readonly books?: {
+    metadata(bookId: string): BookMetadataSnapshot
+    setMetadata(bookId: string, metadata: BookMetadata | null): BookMetadataSnapshot
+  }
   readonly importJobs?: SqliteImportJobs
   readonly readingSessions?: Pick<SqliteReadingSessions, 'save' | 'summary' | 'clear'>
   readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark' | 'listMarks' | 'update' | 'deleteMark'>

@@ -1,4 +1,4 @@
-import type { BookRecord, BookStatus, ShelfBook, Tag, TaskSnapshot } from '../domain'
+import type { BookMetadata, BookMetadataSnapshot, BookRecord, BookStatus, ShelfBook, Tag, TaskSnapshot } from '../domain'
 import type { Locator } from '../locator'
 import type { IpcResult } from './result'
 import type { SearchIndexStatus, SearchPage, SearchQueryInput } from '../search'
@@ -62,6 +62,12 @@ export interface DeleteTagRequest {
 }
 
 export type DeleteTagResponse = IpcResult<{ deleted: boolean }>
+
+export type BookMetadataRequest =
+  | { bookId: string; action: 'read' | 'restore' }
+  | { bookId: string; action: 'save'; metadata: BookMetadata }
+
+export type BookMetadataResponse = IpcResult<BookMetadataSnapshot>
 
 export interface ReaderOpenRequest {
   bookId: string
