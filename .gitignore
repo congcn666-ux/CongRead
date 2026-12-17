@@ -32,6 +32,10 @@ secrets.json
 /user-data/
 /profiles/
 /books/
+/covers/
+**/covers/*.[pP][nN][gG]
+**/covers/*.[jJ][pP][gG]
+**/covers/*.[jJ][pP][eE][gG]
 /backups/
 /exports/
 .congread-*.tmp

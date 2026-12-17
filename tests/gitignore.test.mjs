@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const cwd = fileURLToPath(new URL('../', import.meta.url))
 const privatePaths = [
+  'covers/local.png', 'profile/covers/123-thumb.png', 'custom/covers/123.jpg', 'custom/covers/photo.JPEG',
   'custom/.congread-123.tmp', '阅读笔记-长夜.md', 'custom/阅读笔记-样书.MD',
   'custom/search/id.sqlite.encoding', 'custom/search/id.sqlite.previous',
   'custom/books/id/.source-123.tmp', 'custom/books/id/.encoding-123/metadata.json',
@@ -15,6 +16,7 @@ const privatePaths = [
   'test-results/screenshot.png', 'playwright-report/index.html', '.codex/config.toml',
 ]
 const publicPaths = [
+  'src/main/services/covers/select.ts', 'src/main/services/covers/store.ts',
   '.env.example', 'package-lock.json', 'src/main/app.ts', 'docs/tasks/progress.md',
   'tests/fixtures/长夜样书.txt', 'tests/fixtures/legacy-0.1.0/library.json',
   'tests/fixtures/legacy-0.1.0/books/11111111-1111-4111-8111-111111111111/content.txt',

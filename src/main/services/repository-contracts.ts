@@ -5,6 +5,7 @@ import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
 import type { SqliteAnnotationsRepository } from '../db/annotations-repository'
 import type { SqliteReadingSessions } from '../db/reading-sessions'
+import type { SqliteCovers } from '../db/covers'
 import type { SqliteImportJobs } from '../db/import-jobs'
 
 export interface LibraryRepositoryContract {
@@ -51,6 +52,7 @@ export interface RepositoryContext {
     metadata(bookId: string): BookMetadataSnapshot
     setMetadata(bookId: string, metadata: BookMetadata | null): BookMetadataSnapshot
   }
+  readonly covers?: SqliteCovers
   readonly importJobs?: SqliteImportJobs
   readonly readingSessions?: Pick<SqliteReadingSessions, 'save' | 'summary' | 'clear'>
   readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark' | 'listMarks' | 'update' | 'deleteMark'>
