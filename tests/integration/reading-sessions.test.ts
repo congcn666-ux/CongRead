@@ -48,8 +48,26 @@ async function setup() {
   cleanups.push(revoke, handler.dispose)
   const send = (signal: ReadingActivitySignal, offset = 0) => handler.activity(event, { signal, bookId, offset })
   const rows = () => connection.database.prepare('SELECT * FROM reading_sessions ORDER BY started_at').all()
-  return { send, rows, connection, sender, revoke, repositories }
+  return { send, rows, connection, sender, revoke, repositories, summary: (request: unknown) => handler.summary(event, request) }
 }
+
+it('范围查询只返回本地摘要，空库按选定日期填零，拒绝越权和非法范围', async () => {
+  const { summary, revoke, connection } = await setup()
+  vi.setSystemTime(new Date(2026, 2, 1, 13))
+  expect(summary({ range: 'all' })).toEqual({ ok: true, value: { days: [], books: [], seconds: 0, characters: 0, streak: 0 } })
+  const month = summary({ range: 30 })
+  if (!month.ok) throw new Error(month.error.message)
+  expect(month.value.days).toHaveLength(30)
+  expect(month.value.days[0]).toEqual({ date: '2026-01-31', seconds: 0, characters: 0 })
+  expect(month.value.days.at(-1)).toEqual({ date: '2026-03-01', seconds: 0, characters: 0 })
+  expect(summary({ range: 8 })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+  connection.close()
+  expect(summary({ range: 7 })).toMatchObject({ ok: false, error: { code: 'STORAGE_FAILED' } })
+  connection.open()
+  expect(summary({ range: 7 })).toMatchObject({ ok: true })
+  revoke()
+  expect(summary({ range: 7 })).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+})
 
 it('滚动只更新内存，同段折返不重复累计，失焦后即时结算', async () => {
   const { send, rows, repositories } = await setup()

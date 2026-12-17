@@ -93,6 +93,34 @@ export interface ReadingActivityRequest {
 
 export type ReadingActivityResponse = IpcResult<boolean>
 
+export interface ReadingSummaryRequest {
+  range: 7 | 30 | 'all'
+}
+
+export interface DailyReading {
+  date: string
+  seconds: number
+  characters: number
+}
+
+export interface BookReading {
+  bookId: string
+  title: string
+  percentage: number
+  seconds: number
+  characters: number
+}
+
+export interface ReadingSummary {
+  seconds: number
+  characters: number
+  streak: number
+  days: DailyReading[]
+  books: BookReading[]
+}
+
+export type ReadingSummaryResponse = IpcResult<ReadingSummary>
+
 export type AnnotationMarkKind = 'highlight' | 'underline' | 'note'
 export type AnnotationKind = 'bookmark' | AnnotationMarkKind
 

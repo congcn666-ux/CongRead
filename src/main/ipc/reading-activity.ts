@@ -1,6 +1,6 @@
 import { BrowserWindow, powerMonitor, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { ReadingActivityResponse } from '../../shared/ipc'
-import { isReadingActivityRequest } from '../../shared/validation'
+import type { ReadingActivityResponse, ReadingSummaryResponse } from '../../shared/ipc'
+import { isReadingActivityRequest, isReadingSummaryRequest } from '../../shared/validation'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { ReadingSession } from '../services/reading-stats/session'
 import { assertTrustedSender } from './trusted-sender'
@@ -58,5 +58,17 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
     return { ok: true, value: true }
   }
 
-  return { activity, dispose: () => { for (const reader of readers.values()) reader.close() } }
+  function summary(event: IpcMainInvokeEvent, request: unknown): ReadingSummaryResponse {
+    try { assertTrustedSender(event) } catch {
+      return { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此阅读统计请求。' } }
+    }
+    if (!isReadingSummaryRequest(request)) {
+      return { ok: false, error: { code: 'INVALID_REQUEST', message: '统计范围无效。' } }
+    }
+    if (!store) return { ok: false, error: { code: 'UNSUPPORTED_FORMAT', message: '当前书库不支持阅读统计。' } }
+    try { return { ok: true, value: store.summary(Date.now(), request.range) } }
+    catch { return { ok: false, error: { code: 'STORAGE_FAILED', message: '暂时无法读取阅读统计，请重试。' } } }
+  }
+
+  return { activity, summary, dispose: () => { for (const reader of readers.values()) reader.close() } }
 }

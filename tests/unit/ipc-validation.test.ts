@@ -16,6 +16,7 @@ import {
   isTxtMarkRecord,
   isTaskSnapshotsEvent,
   isTaskSubscriptionRequest,
+  isReadingSummaryRequest,
   MAX_TASK_SNAPSHOT_COUNT,
   validateV1IpcRequest,
   validateV1IpcResponse,
@@ -34,6 +35,58 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('阅读统计仅接受声明范围，允许历史连续天数超过查询窗口', () => {
+    const { summary } = V1_IPC_CHANNELS.stats
+    const ok = (value: unknown) => ({ ok: true, value })
+    const empty = { seconds: 0, characters: 0, streak: 0, days: [], books: [] }
+    expect(validateV1IpcResponse(summary, ok(empty), { range: 'all' })).toBe(true)
+    for (const range of [7, 30] as const) {
+      const request = { range }
+      expect(isReadingSummaryRequest(request)).toBe(true)
+      expect(validateV1IpcRequest(summary, request)).toBe(true)
+      expect(validateV1IpcResponse(summary, ok(empty), request)).toBe(false)
+      const days = Array.from({ length: range }, (_, index) => ({
+        date: new Date(Date.UTC(2026, 11, 25 + index)).toISOString().slice(0, 10), seconds: 0, characters: 0,
+      }))
+      expect(validateV1IpcResponse(summary, ok({ ...empty, days }), request)).toBe(true)
+      const seconds = 30 * range, characters = 150 * range
+      const books = [{ bookId: book.id, title: book.title, percentage: 25.5, seconds, characters }]
+      expect(validateV1IpcResponse(summary, ok({ seconds, characters, streak: 31, books,
+        days: days.map((day) => ({ ...day, seconds: 30, characters: 150 })) }), request)).toBe(true)
+      expect(validateV1IpcResponse(summary, ok({ ...empty, days: [...days.slice(0, -1),
+        { date: '2028-01-01', seconds: 0, characters: 0 }] }), request)).toBe(false)
+      expect(validateV1IpcResponse(summary, ok({ ...empty, days: days.slice(1) }), request)).toBe(false)
+    }
+    for (const request of [null, {}, { range: '7' }, { range: 0 }, { range: 31 }, { range: 'ALL' }, { range: 'all', now: 42 }]) {
+      expect(isReadingSummaryRequest(request)).toBe(false)
+      expect(validateV1IpcRequest(summary, request)).toBe(false)
+    }
+    expect(isReadingSummaryRequest({ range: 'all' })).toBe(true)
+    expect(validateV1IpcResponse(summary, { ok: false, error: { code: 'STORAGE_FAILED', message: '读取失败' } }, { range: 30 })).toBe(true)
+  })
+
+  it('阅读统计拒绝日期、书籍进度与计数错误及额外字段', () => {
+    const { summary } = V1_IPC_CHANNELS.stats
+    const readingDay = { date: '2028-02-29', seconds: 30, characters: 150 }
+    const readingBook = { bookId: book.id, title: book.title, percentage: 25.5, seconds: 60, characters: 300 }
+    const aggregate = { seconds: 60, characters: 300, streak: 1, books: [readingBook],
+      days: [readingDay, { ...readingDay, date: '2028-03-04' }] }
+    const validResponse = (value: unknown) => validateV1IpcResponse(summary, { ok: true, value }, { range: 'all' })
+    expect(validResponse(aggregate)).toBe(true)
+    for (const invalid of [{ date: '2026-02-29' }, { date: '2028-2-29' }, { date: '2028-02-29T00:00:00.000Z' },
+      { seconds: 5.5 }, { characters: -1 }, { bookId: book.id }]) {
+      expect(validResponse({ ...aggregate, days: [{ ...readingDay, ...invalid }] })).toBe(false)
+    }
+    for (const invalid of [{ bookId: ' ' }, { title: '' }, { percentage: -1 }, { percentage: 101 },
+      { percentage: NaN }, { percentage: Infinity }, { seconds: '30' }, { characters: 1e20 }, { path: 'secret' }]) {
+      expect(validResponse({ ...aggregate, books: [{ ...readingBook, ...invalid }] })).toBe(false)
+    }
+    for (const invalid of [{ seconds: -1 }, { characters: 0.5 }, { streak: Infinity }, { books: [readingBook, readingBook] },
+      { days: [...aggregate.days].reverse() }, { days: [readingDay, readingDay] }, { days: Array(1) }, { internal: true }]) {
+      expect(validResponse({ ...aggregate, ...invalid })).toBe(false)
+    }
+  })
+
   it('阅读活动仅接受书籍标识、已知信号和有界正文位置，响应只含布尔结果', () => {
     const { activity } = V1_IPC_CHANNELS.stats
     const request = { bookId: book.id, signal: 'start', offset: 0 }

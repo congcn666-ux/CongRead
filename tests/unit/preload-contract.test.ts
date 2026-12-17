@@ -53,7 +53,7 @@ describe('Preload 白名单契约', () => {
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
-    expect(Object.keys(api.stats)).toEqual(['activity'])
+    expect(Object.keys(api.stats).sort()).toEqual(['activity', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
@@ -85,6 +85,22 @@ describe('Preload 白名单契约', () => {
     await expect(stats.activity(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
     expect(electronMock.invoke.mock.calls).toEqual([
       [V1_IPC_CHANNELS.stats.activity, request], [V1_IPC_CHANNELS.stats.activity, request],
+    ])
+  })
+
+  it('阅读统计通过固定通道查询并检查返回范围', async () => {
+    const { stats } = exposedApi()
+    const request = { range: 'all' } as const
+    const injected = { ...request, bookId: 'book-1' }
+    await expect(stats.summary(injected)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    const empty = { ok: true, value: { seconds: 0, characters: 0, streak: 0, days: [], books: [] } }
+    electronMock.invoke.mockResolvedValue(empty)
+    await expect(stats.summary(request)).resolves.toEqual(empty)
+    await expect(stats.summary({ range: 7 })).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [V1_IPC_CHANNELS.stats.summary, request], [V1_IPC_CHANNELS.stats.summary, { range: 7 }],
     ])
   })
 

@@ -1,11 +1,12 @@
 import type { ReadingCheckpoint } from '../services/reading-stats/session'
+import type { ReadingSummaryRequest } from '../../shared/ipc'
 import { aggregateReading } from '../services/reading-stats/aggregate'
 import { StorageError, type DatabaseConnection } from './connection'
 
 export class SqliteReadingSessions {
   constructor(private readonly connection: DatabaseConnection) {}
 
-  summary(now: number) {
+  summary(now: number, range: ReadingSummaryRequest['range'] = 'all') {
     return this.connection.run(db => {
       const result = db.prepare(`SELECT s.book_id, b.title, coalesce(p.percentage, 0) AS percentage,
         s.started_at, s.ended_at, s.active_seconds, s.estimated_characters
@@ -21,7 +22,7 @@ export class SqliteReadingSessions {
           }
         }
       }
-      return aggregateReading(rows(), now)
+      return aggregateReading(rows(), now, range)
     })
   }
 

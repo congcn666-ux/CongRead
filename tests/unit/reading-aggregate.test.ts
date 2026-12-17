@@ -26,6 +26,22 @@ it('同书多段合计，多个书籍按时长排序，无阅读的今天保留�
   expect(aggregateReading(rows, new Date(2026, 2, 3).getTime()).streak).toBe(0)
 })
 
+it('窗口仅含今天及之前六日，跨边界只计窗口内的时长字数，连续天数不限于七天', () => {
+  const now = new Date(2026, 0, 10, 14).getTime()
+  const edge = new Date(2026, 0, 4).getTime()
+  const rows = Array.from({ length: 10 }, (_, i) => session(1, i + 1))
+  rows.push({ ...session(1, 3), start: edge - 10000, end: edge + 20000, characters: 3 })
+  rows.push({ ...session(1, 1), bookId: 'old' })
+  const week = aggregateReading(rows, now, 7)
+  expect(week.days).toHaveLength(7)
+  expect(week.days[0]).toEqual({ date: '2026-01-04', seconds: 50, characters: 53 })
+  expect(week.days.at(-1)?.date).toBe('2026-01-10')
+  expect(week).toMatchObject({ seconds: 230, characters: 359, streak: 10,
+    books: [{ bookId: 'b', seconds: 230, characters: 359 }] })
+  expect(aggregateReading(rows, now, 30)).toMatchObject({ seconds: 360, characters: 564, streak: 10 })
+  expect(aggregateReading(rows, now).days).toHaveLength(10)
+})
+
 it('恰好午夜结束不产生额外一天，零秒不计入统计', () => {
   const end = new Date(2026, 3, 1).getTime()
   const rows = [{ ...session(3, 31), start: end - 30000, end }, session(4, 1, 0)]

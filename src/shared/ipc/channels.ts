@@ -51,5 +51,6 @@ export const V1_IPC_CHANNELS = {
   },
   stats: {
     activity: 'stats:v1:activity',
+    summary: 'stats:v1:summary',
   },
 } as const

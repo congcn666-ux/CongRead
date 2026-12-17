@@ -28,6 +28,8 @@ import type {
   ReaderOpenRequest,
   ReaderUpdateProgressRequest,
   ReadingActivityRequest,
+  ReadingSummary,
+  ReadingSummaryRequest,
   UpdatesCheckRequest,
   TaskCancelRequest,
   TaskSnapshotsEvent,
@@ -67,6 +69,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.reader.open
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.stats.activity
+  | typeof V1_IPC_CHANNELS.stats.summary
   | typeof V1_IPC_CHANNELS.annotations.list
   | typeof V1_IPC_CHANNELS.annotations.create
   | typeof V1_IPC_CHANNELS.annotations.deleteBookmark
@@ -447,6 +450,51 @@ export function isReadingActivityRequest(value: unknown): value is ReadingActivi
     typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= MAX_CANONICAL_TEXT_UNITS
 }
 
+export function isReadingSummaryRequest(value: unknown): value is ReadingSummaryRequest {
+  return isRecord(value) && hasExactKeys(value, ['range']) &&
+    (value.range === 7 || value.range === 30 || value.range === 'all')
+}
+
+function isReadingCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function parseReadingDate(value: unknown): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : NaN
+}
+
+function isReadingSummary(value: unknown, range: ReadingSummaryRequest['range']): value is ReadingSummary {
+  if (!isRecord(value) || !hasExactKeys(value, ['seconds', 'characters', 'streak', 'days', 'books']) ||
+    !isReadingCount(value.seconds) || !isReadingCount(value.characters) || !isReadingCount(value.streak) ||
+    !Array.isArray(value.days) || !Array.isArray(value.books) ||
+    (range !== 'all' && value.days.length !== range) ||
+    Object.keys(value.days).length !== value.days.length || Object.keys(value.books).length !== value.books.length) return false
+
+  // Date labels are parsed as UTC solely to compare calendar days, independent of DST.
+  const dayMilliseconds = 24 * 60 * 60 * 1000
+  let previousDay: number | undefined
+  for (const day of value.days) {
+    if (!isRecord(day) || !hasExactKeys(day, ['date', 'seconds', 'characters']) ||
+      !isReadingCount(day.seconds) || !isReadingCount(day.characters)) return false
+    const time = parseReadingDate(day.date)
+    if (!Number.isFinite(time) || (previousDay !== undefined &&
+      (time <= previousDay || (range !== 'all' && time - previousDay !== dayMilliseconds)))) return false
+    previousDay = time
+  }
+
+  const bookIds = new Set<string>()
+  for (const book of value.books) {
+    if (!isRecord(book) || !hasExactKeys(book, ['bookId', 'title', 'percentage', 'seconds', 'characters']) ||
+      !isIdentifier(book.bookId) || bookIds.has(book.bookId) || !isNonEmptyBoundedString(book.title, MAX_TEXT_SNIPPET_LENGTH) ||
+      typeof book.percentage !== 'number' || !(book.percentage >= 0 && book.percentage <= 100) ||
+      !isReadingCount(book.seconds) || !isReadingCount(book.characters)) return false
+    bookIds.add(book.bookId)
+  }
+  return true
+}
+
 export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boolean {
   if (!isRecord(value)) return false
   switch (channel) {
@@ -474,6 +522,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isLocator(value.locator)
     case V1_IPC_CHANNELS.stats.activity:
       return isReadingActivityRequest(value)
+    case V1_IPC_CHANNELS.stats.summary:
+      return isReadingSummaryRequest(value)
     case V1_IPC_CHANNELS.annotations.list:
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
@@ -560,6 +610,8 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         isLocator(candidate.locator) && isBoundedString(candidate.updatedAt))
     case V1_IPC_CHANNELS.stats.activity:
       return isResult(value, (candidate) => typeof candidate === 'boolean')
+    case V1_IPC_CHANNELS.stats.summary:
+      return isReadingSummaryRequest(request) && isResult(value, (candidate) => isReadingSummary(candidate, request.range))
     case V1_IPC_CHANNELS.annotations.list:
       return isResult(value, (candidate) => isPageResponse(candidate, isTxtBookmarkRecord) && (request === undefined ||
         annotationsPageMatches(candidate, request)))

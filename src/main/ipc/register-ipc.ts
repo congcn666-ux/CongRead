@@ -160,6 +160,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)
   register(V1_IPC_CHANNELS.library.deleteTag, organization.deleteTag)
   register(V1_IPC_CHANNELS.stats.activity, stats.activity)
+  register(V1_IPC_CHANNELS.stats.summary, stats.summary)
 
   } catch (error) {
     disposed = true
