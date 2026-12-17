@@ -80,6 +80,65 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
   } finally { await app.close() }
 })
 
+test('英文超长段深处的精确位置在六项预览、宽窄窗切换及保存后保持', async ({}, info) => {
+  const source = info.outputPath(title + '.txt')
+  const sentence = 'The yellow light moved slowly along the shore and faded into the distance. '
+  const marker = 'Northern lighthouse'
+  const text = sentence.repeat(1030) + marker + ' stood on the hill. ' + sentence.repeat(500)
+  const anchorOffset = text.indexOf(marker)
+  await mkdir(path.dirname(source), { recursive: true })
+  await writeFile(source, text)
+  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
+    CONGREAD_E2E_IMPORT_PATH: source,
+  } })
+  try {
+    const page = await app.firstWindow()
+    await setSize(app, 1280, 800)
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    const open = page.getByRole('button', { name: `打开《${title}》` })
+    await expect(open).toBeVisible()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('读取英文样书失败')
+    expect(await page.evaluate(input => window.congRead.updateProgress(input),
+      { bookId: books.value[0].id, anchorOffset })).toMatchObject({ ok: true })
+    await open.press('Enter')
+    const row = page.locator('.text-block').filter({ hasText: marker })
+    const anchored = () => expect.poll(() => row.evaluateAll(([p], word) => {
+      if (!p) return Infinity
+      const range = document.createRange()
+      const index = p.textContent!.indexOf(word)
+      range.setStart(p.firstChild!, index)
+      range.setEnd(p.firstChild!, index + 1)
+      return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
+    }, marker)).toBeLessThan(3)
+    await anchored()
+    await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+    await page.getByRole('textbox', { name: '字体' }).fill('Arial')
+    await anchored()
+    for (const [name, value] of [['字号', '27'], ['行高', '2.4'], ['段距', '2'], ['正文宽度', '560']]) {
+      await page.getByRole('spinbutton', { name }).fill(value)
+      await anchored()
+    }
+    await page.getByRole('combobox', { name: '对齐方式' }).selectOption('justify')
+    await expect(row).toHaveCSS('text-align', 'justify')
+    await anchored()
+    await setSize(app, 760, 560)
+    await expect.poll(() => row.evaluate(p => p.clientWidth)).toBeLessThan(560)
+    await anchored()
+    await page.getByRole('button', { name: '保存', exact: true }).press('Enter')
+    await expect(row).toHaveCSS('width', '560px')
+    await anchored()
+    await setSize(app, 1280, 800)
+    await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+    await expect(open).toBeVisible()
+    expect(await page.evaluate(() => window.congRead.listBooks()))
+      .toMatchObject({ ok: true, value: [{ progress: { anchorOffset } }] })
+    await open.press('Enter')
+    await anchored()
+  } finally { await app.close() }
+})
+
 test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复', async ({}, info) => {
   const data = info.outputPath('user-data')
   const source = info.outputPath(title + '.txt')
