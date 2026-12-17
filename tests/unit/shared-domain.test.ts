@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isBookRecord, type BookRecord } from '../../src/shared/domain'
+import { isBookRecord, normalizeTagName, type BookRecord } from '../../src/shared/domain'
 import {
   LOCATOR_SCHEMA_VERSION,
   isTextQuote,
@@ -23,6 +23,14 @@ const book: BookRecord = {
 }
 
 describe('V1 共享领域类型', () => {
+  it('标签名规范化可重复执行，拒绝非字符串、控制符和不完整的 UTF-16 文本', () => {
+    const name = normalizeTagName('　Cafe\u0301 📚　')
+    expect(name).toBe('Café 📚')
+    expect(normalizeTagName(name)).toBe(name)
+    for (const bad of [false, 1, {}, null, '　 ', '分\u2028行', 'a\u0085b', 'a\ud800']) {
+      expect(normalizeTagName(bad)).toBeNull()
+    }
+  })
   it('接受完整的书籍记录与三种带版本 Locator', () => {
     const locators: Locator[] = [
       { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: 12 },

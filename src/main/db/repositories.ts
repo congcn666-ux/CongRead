@@ -2,6 +2,7 @@ import type { BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
+import { SqliteTagsRepository } from './tags-repository'
 import {
   LOCATOR_SCHEMA_VERSION,
   isEpubLocator,
@@ -600,6 +601,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 }
 
 export interface SqliteRepositoryContext extends RepositoryContext {
+  readonly tags: SqliteTagsRepository
   readonly encoding: SqliteEncodingRepository
   readonly books: SqliteBookRepository
   readonly readerSettings: SqliteReaderSettingsRepository
@@ -613,10 +615,11 @@ export function createSqliteRepositoryContext(
 ): SqliteRepositoryContext {
   migrateDatabase(connection, DATABASE_MIGRATIONS)
   const books = new SqliteBookRepository(connection, now)
+  const tags = new SqliteTagsRepository(connection, now)
   const readerSettings = new SqliteReaderSettingsRepository(connection, now)
   const library = new SqliteLibraryRepository(books)
   const chapters = new SqliteChaptersRepository(connection, now)
   const annotations = new SqliteAnnotationsRepository(connection, now)
   const encoding = new SqliteEncodingRepository(connection, chapters)
-  return Object.freeze({ books, readerSettings, chapters, annotations, encoding, library, settings: readerSettings, close: () => connection.close() })
+  return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, library, settings: readerSettings, close: () => connection.close() })
 }
