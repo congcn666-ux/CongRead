@@ -83,7 +83,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const [content, setContent] = useState<BookContent | null>(null)
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
-  const [{ immersive }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
+  const [{ immersive, fullscreen }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
+  useEffect(() => window.congRead.onFullscreenChanged(fullscreen => {
+    dispatchDisplay({ type: 'windowFullscreen', fullscreen })
+  }), [])
   const immersiveTrigger = useRef<HTMLButtonElement>(null)
   const restoreToolbarFocus = useRef(false)
   useLayoutEffect(() => {
@@ -548,7 +551,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
 
   return (
-    <main className="reader-page" data-immersive={immersive || undefined}>
+    <main className="reader-page" data-immersive={immersive || undefined} data-fullscreen={fullscreen}>
       <header className="reader-toolbar" hidden={immersive}>
         <div
           className="reading-progress-track"

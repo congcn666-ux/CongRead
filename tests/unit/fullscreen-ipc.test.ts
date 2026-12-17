@@ -7,46 +7,82 @@ import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
 
 function fixture() {
-  const mainFrame = { url: 'http://localhost:5173/' }
+  const mainFrame = { url: 'http://localhost:5173/', send: vi.fn() }
   const contents = Object.assign(new EventEmitter(), {
-    mainFrame, ipc: new EventEmitter(), setIgnoreMenuShortcuts: vi.fn(),
+    mainFrame, ipc: new EventEmitter(), setIgnoreMenuShortcuts: vi.fn(), isDestroyed: vi.fn(() => false),
   })
   const isFullScreen = vi.fn(() => false)
   const setFullScreen = vi.fn()
-  const window = { webContents: contents, isFullScreen, setFullScreen } as unknown as BrowserWindow
+  const window = Object.assign(new EventEmitter(), { webContents: contents, isFullScreen, setFullScreen }) as unknown as BrowserWindow
   const revoke = trustIpcWebContents(window.webContents, {
     mainBundleDirectory: process.cwd(), rendererName: 'main_window', devServerUrl: mainFrame.url,
   })
   registerFullscreenIpc(window)
   const event = { sender: contents, senderFrame: mainFrame }
-  return { contents, event, revoke, isFullScreen, setFullScreen }
+  return { window, contents, event, revoke, isFullScreen, setFullScreen }
 }
 
 describe('当前窗口全屏命令', () => {
-  it('依据发送窗口的实际状态切换，仅接受本窗口无参请求', () => {
-    const first = fixture(), second = fixture()
-    const ipc = first.contents.ipc
-    ipc.emit(IPC_CHANNELS.toggleFullscreen, second.event)
-    ipc.emit(IPC_CHANNELS.toggleFullscreen, first.event, 42)
-    expect(first.setFullScreen).not.toHaveBeenCalled()
-    ipc.emit(IPC_CHANNELS.toggleFullscreen, first.event)
-    first.isFullScreen.mockReturnValue(true)
-    ipc.emit(IPC_CHANNELS.toggleFullscreen, first.event)
-    expect(first.setFullScreen.mock.calls).toEqual([[true], [false]])
-    expect(second.setFullScreen).not.toHaveBeenCalled()
+  it('依据发送窗口的实际状态切换', () => {
+    const { contents, event, isFullScreen, setFullScreen } = fixture()
+    contents.ipc.emit(IPC_CHANNELS.toggleFullscreen, event)
+    isFullScreen.mockReturnValue(true)
+    contents.ipc.emit(IPC_CHANNELS.toggleFullscreen, event)
+    expect(setFullScreen.mock.calls).toEqual([[true], [false]])
   })
 
-  it('忽略同源子框架、外部地址和已撤销信任的主框架', () => {
-    const { contents, event, revoke, setFullScreen } = fixture()
-    const url = contents.mainFrame.url
-    contents.ipc.emit(IPC_CHANNELS.toggleFullscreen, { ...event, senderFrame: { url } })
-    contents.mainFrame.url = 'https://example.org/'
-    contents.ipc.emit(IPC_CHANNELS.toggleFullscreen, event)
-    contents.mainFrame.url = url
-    revoke()
-    contents.ipc.emit(IPC_CHANNELS.toggleFullscreen, event)
-    expect(setFullScreen).not.toHaveBeenCalled()
+  it('退出只在全屏时生效，不预报尚未完成的窗口变化', () => {
+    const { contents, event, isFullScreen, setFullScreen } = fixture()
+    isFullScreen.mockReturnValueOnce(true)
+    contents.ipc.emit(IPC_CHANNELS.exitFullscreen, event)
+    contents.ipc.emit(IPC_CHANNELS.exitFullscreen, event)
+    expect(setFullScreen.mock.calls).toEqual([[false]])
+    expect(contents.mainFrame.send).not.toHaveBeenCalled()
   })
+
+  it('订阅初值与系统进出全屏通过相同通道报告当前窗口的实际状态', () => {
+    const { window, contents, event, isFullScreen } = fixture()
+    isFullScreen.mockReturnValue(true)
+    contents.ipc.emit(IPC_CHANNELS.requestFullscreenState, event)
+    window.emit('leave-full-screen')
+    isFullScreen.mockReturnValue(false)
+    window.emit('enter-full-screen')
+    expect(contents.mainFrame.send.mock.calls).toEqual([
+      [IPC_CHANNELS.fullscreenChanged, true],
+      [IPC_CHANNELS.fullscreenChanged, false],
+      [IPC_CHANNELS.fullscreenChanged, true],
+    ])
+  })
+
+  it('系统事件不向外部页面、被撤销的窗口或已销毁的页面发送状态', () => {
+    const { window, contents, revoke } = fixture()
+    const url = contents.mainFrame.url
+    contents.mainFrame.url = 'https://example.org/'
+    window.emit('enter-full-screen')
+    contents.mainFrame.url = url
+    contents.isDestroyed.mockReturnValueOnce(true)
+    window.emit('leave-full-screen')
+    revoke()
+    window.emit('enter-full-screen')
+    expect(contents.mainFrame.send).not.toHaveBeenCalled()
+  })
+
+  it.each([IPC_CHANNELS.toggleFullscreen, IPC_CHANNELS.exitFullscreen, IPC_CHANNELS.requestFullscreenState])(
+    '%s 忽略其他窗口、带参数请求、子框架、外部地址和已撤销信任的主框架', (channel) => {
+      const { contents, event, revoke, isFullScreen, setFullScreen } = fixture()
+      isFullScreen.mockReturnValue(true)
+      const url = contents.mainFrame.url
+      contents.ipc.emit(channel, fixture().event)
+      contents.ipc.emit(channel, event, 42)
+      contents.ipc.emit(channel, { ...event, senderFrame: { url } })
+      contents.mainFrame.url = 'https://example.org/'
+      contents.ipc.emit(channel, event)
+      contents.mainFrame.url = url
+      revoke()
+      contents.ipc.emit(channel, event)
+      expect(setFullScreen).not.toHaveBeenCalled()
+      expect(contents.mainFrame.send).not.toHaveBeenCalled()
+    })
 
   it('仅在 F11 按下时屏蔽默认菜单快捷键，保留页面键盘事件', () => {
     const { contents } = fixture()

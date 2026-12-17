@@ -43,7 +43,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
-      'getSettings', 'library', 'listBooks', 'onBeforeClose', 'readBook', 'reader',
+      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'readBook', 'reader',
       'tasks', 'search', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
@@ -66,9 +66,25 @@ describe('Preload 白名单契约', () => {
     }
   })
 
-  it('全屏切换只发送固定通道，不转发窗口参数', () => {
+  it('切换和退出全屏只发送固定通道，不转发窗口参数', () => {
     Reflect.apply(exposedApi().toggleFullscreen, undefined, [42])
-    expect(electronMock.send.mock.calls).toEqual([[IPC_CHANNELS.toggleFullscreen]])
+    Reflect.apply(exposedApi().exitFullscreen, undefined, [42])
+    expect(electronMock.send.mock.calls).toEqual([[IPC_CHANNELS.toggleFullscreen], [IPC_CHANNELS.exitFullscreen]])
+  })
+
+  it('先监听再请求当前全屏状态，仅回传布尔值并按原监听器退订', () => {
+    const callback = vi.fn()
+    const unsubscribe = exposedApi().onFullscreenChanged(callback)
+    const [channel, listener] = electronMock.on.mock.calls[0]!
+    expect(channel).toBe(IPC_CHANNELS.fullscreenChanged)
+    expect(electronMock.on.mock.invocationCallOrder[0]).toBeLessThan(electronMock.send.mock.invocationCallOrder[0]!)
+    expect(electronMock.send.mock.calls).toEqual([[IPC_CHANNELS.requestFullscreenState]])
+    listener({}, 'true')
+    listener({}, true)
+    listener({}, false)
+    expect(callback.mock.calls).toEqual([[true], [false]])
+    unsubscribe()
+    expect(electronMock.removeListener).toHaveBeenCalledWith(channel, listener)
   })
 
   it('V1 方法只调用固定 channel，并在进入 Main 前拒绝非法请求', async () => {

@@ -147,6 +147,23 @@ test('返回书架停用阅读命令，重进后按住字号键只执行一次',
   }
 })
 
+test('系统改变窗口全屏后阅读页保持同步，重新进书查询当前状态', async ({ readerApp: { app, page } }) => {
+  const main = page.locator('.reader-page')
+  const setNative = (value: boolean) => app.evaluate(({ BrowserWindow }, enabled) =>
+    BrowserWindow.getAllWindows()[0].setFullScreen(enabled), value)
+  await expect(main).toHaveAttribute('data-fullscreen', 'false')
+  await setNative(true)
+  await expect(main).toHaveAttribute('data-fullscreen', 'true')
+  await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+  await page.getByRole('button', { name: '打开《快捷键样书》' }).press('Enter')
+  await expect(main).toHaveAttribute('data-fullscreen', 'true')
+  await page.getByRole('button', { name: '沉浸', exact: true }).press('Enter')
+  await setNative(false)
+  await expect(main).toHaveAttribute('data-fullscreen', 'false')
+  await expect(main).toHaveAttribute('data-immersive', 'true')
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(false)
+})
+
 test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏', async ({ readerApp: { app, page } }) => {
   const reader = page.getByTestId('reader-scroll')
   await reader.press('Control+j')

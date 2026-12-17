@@ -25,6 +25,7 @@ it('调整字号后，已挂载的跨块命中仍按长段的实测高度连续�
   })
   useAppStore.setState({ ...DEFAULT_READER_SETTINGS, selectedBookId: book.id, error: null, books: [book] })
   window.congRead = {
+    onFullscreenChanged: () => () => undefined,
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
     updateSettings: vi.fn().mockResolvedValue({ ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 22 } }),
@@ -60,6 +61,7 @@ it('从仓储加载六个排版值、转义字体并且主题变更不重测正�
     return this.classList.contains('reader-scroll') ? 300 : 44
   })
   window.congRead = {
+    onFullscreenChanged: () => () => undefined,
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),
     getSettings: vi.fn().mockResolvedValue({ ok: true, value: settings }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }),

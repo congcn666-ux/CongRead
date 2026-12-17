@@ -22,6 +22,7 @@ beforeEach(() => {
     ok: true, value: applyReaderSettingsUpdate({ ...DEFAULT_READER_SETTINGS, themeMode: 'dark' }, update),
   }))
   window.congRead = {
+    onFullscreenChanged: () => () => undefined,
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
     updateSettings,

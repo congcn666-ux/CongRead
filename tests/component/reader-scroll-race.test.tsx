@@ -22,6 +22,7 @@ beforeEach(() => {
   useAppStore.setState({ selectedBookId: book.id, fontSize: 20, error: null, books: [book],
     setFontSize: async (fontSize) => { useAppStore.setState({ fontSize }) } })
   window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '原始正文' } }),
+    onFullscreenChanged: () => () => undefined,
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }) } as unknown as CongReadApi
 })
 afterEach(() => { useAppStore.setState({ setFontSize: originalSetFontSize }); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -111,6 +112,26 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it('只按窗口通知更新全屏，系统退出不唤回工具栏，离开阅读页取消订阅', async () => {
+    let notify!: (value: boolean) => void
+    const unsubscribe = vi.fn()
+    window.congRead.onFullscreenChanged = callback => {
+      notify = callback
+      callback(true)
+      return unsubscribe
+    }
+    const view = render(<ReaderPage onOpenTheme={() => undefined} />)
+    const trigger = await screen.findByRole('button', { name: '沉浸' })
+    const main = screen.getByRole('main')
+    expect(main).toHaveAttribute('data-fullscreen', 'true')
+    fireEvent.click(trigger)
+    act(() => notify(false))
+    expect(main).toHaveAttribute('data-fullscreen', 'false')
+    expect(main).toHaveAttribute('data-immersive', 'true')
+    view.unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
   it('沉浸与全屏独立，隐藏工具栏后仍能聚焦正文并唤回', async () => {
     const reader = await open()
     const fullscreen = vi.fn()

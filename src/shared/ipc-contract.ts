@@ -10,6 +10,9 @@ export const IPC_CHANNELS = {
   getSettings: 'settings:get',
   updateSettings: 'settings:update',
   toggleFullscreen: 'window:toggle-fullscreen',
+  exitFullscreen: 'window:exit-fullscreen',
+  requestFullscreenState: 'window:request-fullscreen-state',
+  fullscreenChanged: 'window:fullscreen-changed',
   beforeClose: 'app:before-close',
   closeReady: 'app:close-ready',
 } as const
@@ -28,6 +31,8 @@ export interface CongReadApi extends CongReadV1Api {
   getSettings(): Promise<Result<ReaderSettings>>
   updateSettings(settings: ReaderSettingsUpdate): Promise<Result<ReaderSettings>>
   toggleFullscreen(): void
+  exitFullscreen(): void
+  onFullscreenChanged(callback: (fullscreen: boolean) => void): () => void
   onBeforeClose(callback: () => void): () => void
   confirmClose(): void
 }

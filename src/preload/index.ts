@@ -215,6 +215,16 @@ const api: CongReadApi = Object.freeze({
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),
   updateSettings: (settings: ReaderSettingsUpdate) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),
   toggleFullscreen: () => ipcRenderer.send(IPC_CHANNELS.toggleFullscreen),
+  exitFullscreen: () => ipcRenderer.send(IPC_CHANNELS.exitFullscreen),
+  onFullscreenChanged: (callback: (fullscreen: boolean) => void) => {
+    if (typeof callback !== 'function') throw new TypeError('Invalid fullscreen listener')
+    const listener = (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {
+      if (typeof fullscreen === 'boolean') callback(fullscreen)
+    }
+    ipcRenderer.on(IPC_CHANNELS.fullscreenChanged, listener)
+    ipcRenderer.send(IPC_CHANNELS.requestFullscreenState)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.fullscreenChanged, listener)
+  },
   onBeforeClose: (callback: () => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC_CHANNELS.beforeClose, listener)

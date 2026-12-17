@@ -39,6 +39,7 @@ beforeEach(() => {
     ? { ...located, value: { ...located.value, chapter: null } } : located)
   save = vi.fn().mockResolvedValue({ ok: true, value: book })
   window.congRead = { readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text } }), updateProgress: save,
+    onFullscreenChanged: () => () => undefined,
     annotations: { create: vi.fn(), list: vi.fn(), deleteBookmark: vi.fn() },
     tasks: { subscribe: vi.fn(() => () => undefined), cancel: vi.fn() },
     chapters: { status: vi.fn().mockResolvedValue({ ok: true, value: { schemaVersion: 1, bookId: book.id, task: null,
