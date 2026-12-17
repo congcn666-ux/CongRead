@@ -6,7 +6,7 @@ import {
   createSqliteRepositoryContext,
   type CreateStoredBookInput,
 } from '../../src/main/db/repositories'
-import type { BookRecord } from '../../src/shared/domain'
+import { DEFAULT_SHELF_QUERY, queryShelf, type BookRecord } from '../../src/shared/domain'
 import type { Locator } from '../../src/shared/locator'
 import type { Book } from '../../src/shared/models'
 import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
@@ -78,6 +78,26 @@ describe('书架阅读状态', () => {
 })
 
 describe('多标签关联', () => {
+  it('轻量书架按稳定游标分页，包含进度与标签，排除回收站、原路径和正文摘要', async () => {
+    const { context } = setup()
+    const a = legacyBook(), b = storedBook({ author: '张三', status: 'reading' })
+    await context.library.add(a)
+    await context.books.create(b)
+    await context.library.updateProgress(b.book.id, 5)
+    const tag = context.tags.create('文史')
+    context.tags.setForBook(b.book.id, [tag.id])
+    const first = context.books.shelfPage({ cursor: null, pageSize: 1 })
+    expect(first.nextCursor).toBe(a.id)
+    expect(first.items[0]).not.toHaveProperty('originalPath')
+    expect(first.items[0]).not.toHaveProperty('contentHash')
+    const second = context.books.shelfPage({ cursor: first.nextCursor, pageSize: 1 })
+    expect(second.nextCursor).toBeNull()
+    const results = queryShelf([...first.items, ...second.items], { ...DEFAULT_SHELF_QUERY, statuses: ['reading'], tags: [tag.id] })
+    expect(results).toMatchObject([{ id: b.book.id, percentage: 50, author: '张三', tagIds: [tag.id] }])
+    await context.books.softDelete(b.book.id)
+    expect(context.books.shelfPage({ cursor: null, pageSize: 1 })).toEqual({ items: first.items, nextCursor: null })
+    expect(() => context.books.shelfPage({ cursor: null, pageSize: 101 })).toThrow()
+  })
   it('重复添加不重写关系，移除和删除共享标签只影响目标关系，重启后两本书均保留', async () => {
     const { context, fixture } = setup()
     const a = legacyBook(), b = storedBook()

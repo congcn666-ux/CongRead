@@ -3,6 +3,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
 import { SqliteTagsRepository } from './tags-repository'
+import type { ShelfBook } from '../../shared/domain'
+import type { PageRequest, PageResponse } from '../../shared/ipc'
+import { MAX_PAGE_SIZE } from '../../shared/validation'
 import {
   LOCATOR_SCHEMA_VERSION,
   isEpubLocator,
@@ -318,6 +321,27 @@ function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput):
 
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  shelfPage({ cursor, pageSize }: PageRequest): PageResponse<ShelfBook> {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+      throw new AppError('INVALID_REQUEST', '书架分页大小无效。')
+    }
+    return this.connection.run(db => {
+      const rows = db.prepare(`SELECT b.id,b.title,b.author,b.status,b.imported_at AS importedAt,b.last_read_at AS lastReadAt,
+        coalesce(p.percentage,0) AS percentage,
+        (SELECT json_group_array(tag_id) FROM (SELECT tag_id FROM book_tags WHERE book_id=b.id ORDER BY tag_id LIMIT ${MAX_BOOK_TAGS + 1})) AS tags
+        FROM books b LEFT JOIN reading_progress p ON p.book_id=b.id
+        WHERE b.deleted_at IS NULL AND b.id > ? ORDER BY b.id LIMIT ?`).all(cursor ?? '', pageSize + 1)
+      const items = rows.slice(0, pageSize).map(({ id, title, author, status, importedAt, lastReadAt, percentage, tags }) => {
+        const tagIds: string[] = JSON.parse(String(tags))
+        if (typeof id !== 'string' || typeof title !== 'string' || !(author === null || typeof author === 'string') ||
+          !isBookStatus(status) || !isIsoTimestamp(importedAt) || !isNullableIsoTimestamp(lastReadAt) ||
+          typeof percentage !== 'number' || tagIds.length > MAX_BOOK_TAGS) return corrupt()
+        return { id, title, author, status, importedAt, lastReadAt, percentage, tagIds }
+      })
+      return { items, nextCursor: rows.length > pageSize ? items.at(-1)!.id : null }
+    })
+  }
 
   async listIndexBookIds(afterId: string | null, limit: number): Promise<readonly string[]> {
     validateIndexBookPage(afterId, limit)
