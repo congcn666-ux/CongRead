@@ -5,6 +5,7 @@ import iconv from 'iconv-lite'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImportSource } from '../../src/main/formats'
 import { decodeText } from '../../src/main/formats/txt/decode'
+import { readCanonicalTxt } from '../../src/main/formats/txt/stream'
 import { digestTxtSource } from '../../src/main/services/import/digest'
 import { MAX_BOOK_BYTES } from '../../src/shared/models'
 
@@ -20,6 +21,17 @@ function input(bytes: Buffer, chunkSize: number): ImportSource & { passes: Retur
 const signal = (): AbortSignal => new AbortController().signal
 
 describe('TXT 流式规范化摘要', () => {
+  it('BIG5 双字节字符与 CRLF 可以逐字节跨块，残缺尾字节拒绝解码', async () => {
+    const bytes = iconv.encode('繁體中文\r\n閱讀測試', 'big5')
+    async function decode(raw: Buffer) {
+      let result = ''
+      for await (const chunk of readCanonicalTxt(input(raw, 1), 'big5', signal())) result += chunk
+      return result
+    }
+    expect(await decode(bytes)).toBe('繁體中文\n閱讀測試')
+    await expect(decode(Buffer.concat([bytes, Buffer.from([0xa4])]))).rejects.toMatchObject({ code: 'DECODE_FAILED' })
+  })
+
   it.each(['utf-8', 'gb18030'] as const)('%s 跨块解码与整体 MVP 解码完全等价，包括换行、四字节字符和 BOM', async (encoding) => {
     for (const text of ['正文\r\n\r\n结尾\r', 'a\rb\nc\r\nd\r\re', '山川𠀀😀湖海',
       '\uFEFF正文', '\uFEFF\uFEFF正文', '\uFEFF\uFEFF\uFEFF正文', '合法字符�']) {

@@ -15,7 +15,11 @@ export const MAX_BOOK_BYTES = 20 * 1024 * 1024
 export const MAX_CANONICAL_TEXT_BYTES = 4 * MAX_BOOK_BYTES
 export const MAX_CANONICAL_TEXT_UNITS = 2 * MAX_BOOK_BYTES
 
-export type SourceEncoding = 'utf-8' | 'gb18030'
+export const TXT_ENCODINGS = ['utf-8', 'gb18030', 'big5'] as const
+export type SourceEncoding = typeof TXT_ENCODINGS[number]
+export function isSourceEncoding(value: unknown): value is SourceEncoding {
+  return TXT_ENCODINGS.some(encoding => encoding === value)
+}
 
 const THEME_MODES = ['light', 'sepia', 'dark', 'system'] as const
 export type ThemeMode = (typeof THEME_MODES)[number]
@@ -169,7 +173,7 @@ export function isBook(value: unknown): value is Book {
     isString(book.title) &&
     isString(book.originalFileName) &&
     isString(book.originalPath) &&
-    (book.sourceEncoding === 'utf-8' || book.sourceEncoding === 'gb18030') &&
+    isSourceEncoding(book.sourceEncoding) &&
     isString(book.contentHash) &&
     typeof book.contentLength === 'number' &&
     isString(book.importedAt) &&

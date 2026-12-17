@@ -50,6 +50,10 @@ describe.each(['json', 'sqlite'] as const)('%s TXT 重解码来源', (backend) =
   it('原文件移走后仍可使用新导入的受控原始字节', async () => {
     await rm(original)
     expect(await service.encodingSource(id)).toBe('available')
+    expect(await service.previewEncoding(id, 'gb18030')).toEqual({
+      state: 'available', encoding: 'gb18030', text, truncated: false,
+    })
+    await expect(service.previewEncoding(id, 'utf-8')).rejects.toMatchObject({ code: 'DECODE_FAILED' })
     expect(await readFile(copy)).toEqual(bytes)
     await checkReading(true)
   })
@@ -69,7 +73,43 @@ describe.each(['json', 'sqlite'] as const)('%s TXT 重解码来源', (backend) =
     await rm(copy)
     await rm(original)
     expect(await service.encodingSource(id)).toBe('missing')
+    expect(await service.previewEncoding(id, 'big5')).toEqual({ state: 'missing' })
     await checkReading(false)
+  })
+
+  it('BIG5 候选直接从字节解码，预览不改动已保存的 GB18030 解码结果', async () => {
+    const raw = iconv.encode('繁體中文\r\n閱讀測試', 'big5')
+    await writeFile(original, raw)
+    const book = await service.import(original)
+    expect(book.sourceEncoding).toBe('gb18030')
+    const before = await service.read(book.id)
+    await rm(original)
+    expect(await service.previewEncoding(book.id, 'big5', 9)).toEqual({
+      state: 'available', encoding: 'big5', text: '繁體中文\n閱讀測試', truncated: false,
+    })
+    expect(await service.previewEncoding(book.id, 'big5', 6)).toEqual({
+      state: 'available', encoding: 'big5', text: '繁體中文\n閱', truncated: true,
+    })
+    expect(await service.read(book.id)).toEqual(before)
+  })
+
+  it('限制预览长度且不拆分 UTF-16 代理对，非法参数不会触发旧书补存', async () => {
+    await rm(copy)
+    for (const [encoding, size] of [['utf8', 1], ['big5', 0], ['utf-8', 4097], ['utf-8', 0.5],
+      ['gb18030', Infinity], ['gb18030', '2'], [null, 4], ['__proto__', 10]]) {
+      await expect(service.previewEncoding(id, encoding, size)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
+    await checkReading(false)
+    const prefix = '甲'.repeat(2047)
+    await writeFile(original, prefix + '🚀' + '乙'.repeat(3000))
+    const book = await service.import(original)
+    expect(await service.previewEncoding(book.id, 'utf-8')).toEqual({
+      state: 'available', encoding: 'utf-8', text: prefix, truncated: true,
+    })
+    expect(await service.previewEncoding(book.id, 'utf-8', 2049)).toMatchObject({ text: prefix + '🚀' })
+    expect(await service.previewEncoding(book.id, 'utf-8', 4096)).toMatchObject({
+      text: prefix + '🚀' + '乙'.repeat(2047), truncated: true,
+    })
   })
 
   it('原路径被等长的另一份正文替换时拒绝补存', async () => {

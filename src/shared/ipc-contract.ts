@@ -1,10 +1,12 @@
-import type { Book, BookContent, ReaderSettings, ReaderSettingsUpdate, Result } from './models'
+import type { EncodingPreview } from './encoding'
+import type { Book, BookContent, ReaderSettings, ReaderSettingsUpdate, Result, SourceEncoding } from './models'
 import type { CongReadV1Api } from './ipc'
 
 export const IPC_CHANNELS = {
   listBooks: 'library:list',
   chooseAndImportBook: 'book:choose-and-import',
   readBook: 'book:read',
+  previewEncoding: 'book:preview-encoding',
   deleteBook: 'book:delete',
   updateProgress: 'progress:update',
   getSettings: 'settings:get',
@@ -26,6 +28,7 @@ export interface CongReadApi extends CongReadV1Api {
   listBooks(): Promise<Result<Book[]>>
   chooseAndImportBook(): Promise<Result<Book | null>>
   readBook(bookId: string): Promise<Result<BookContent>>
+  previewEncoding(bookId: string, encoding: SourceEncoding, limit?: number): Promise<Result<EncodingPreview>>
   deleteBook(bookId: string): Promise<Result<true>>
   updateProgress(input: UpdateProgressInput): Promise<Result<Book>>
   getSettings(): Promise<Result<ReaderSettings>>

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book, BookContent } from '../../shared/models'
+import { isSourceEncoding } from '../../shared/models'
+import { MAX_PREVIEW_UNITS, type EncodingPreview, type EncodingSourceState } from '../../shared/encoding'
 import { BookFormatAdapterRegistry, TxtFormatAdapter } from '../formats'
 import { AppError } from './errors'
 import { ImportError } from './import/errors'
@@ -9,8 +11,8 @@ import { digestCanonicalFile, digestTxtSource } from './import/digest'
 import { toLegacyImportError } from './import/legacy-errors'
 import { openImportSource, type ImportSourceOptions, type OpenedImportSource } from './import/source'
 import { ImportWorkspace } from './import/workspace'
-import { ensureEncodingSource } from '../formats/txt/encoding-source'
-import { checkTxtAbort } from '../formats/txt/stream'
+import { openEncodingSource } from '../formats/txt/encoding-source'
+import { checkTxtAbort, readCanonicalTxt, Utf8DecodeMismatch } from '../formats/txt/stream'
 import type { BookImportRepositoryContract } from './repository-contracts'
 import type { PostImportQueue } from './import/post-processing-queue'
 
@@ -102,8 +104,34 @@ export class BookImportService {
     }
   }
 
-  async encodingSource(bookId: string) {
-    return ensureEncodingSource(this.userDataPath, await this.library.get(bookId))
+  async encodingSource(bookId: string): Promise<EncodingSourceState> {
+    const source = await openEncodingSource(this.userDataPath, await this.library.get(bookId))
+    if (typeof source === 'string') return source
+    await source.close()
+    return 'available'
+  }
+
+  async previewEncoding(bookId: string, encoding: unknown, limit: unknown = 2048): Promise<EncodingPreview> {
+    if (!isSourceEncoding(encoding) || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_PREVIEW_UNITS) {
+      throw new AppError('INVALID_REQUEST', '请选择支持的编码和有效的预览长度。')
+    }
+    const source = await openEncodingSource(this.userDataPath, await this.library.get(bookId))
+    if (typeof source === 'string') return { state: source }
+    let text = ''
+    try {
+      for await (const chunk of readCanonicalTxt(source, encoding, new AbortController().signal)) {
+        text += chunk.slice(0, limit + 1 - text.length)
+        if (text.length > limit) break
+      }
+      const truncated = text.length > limit
+      const end = truncated && /[\uDC00-\uDFFF]/.test(text[limit]) ? limit - 1 : limit
+      return { state: 'available', encoding, text: text.slice(0, end), truncated }
+    } catch (error) {
+      if (error instanceof Utf8DecodeMismatch || (error instanceof ImportError && error.code === 'DECODE_FAILED')) {
+        throw new AppError('DECODE_FAILED', '该编码无法解码预览内容，请尝试其他编码。')
+      }
+      throw error
+    } finally { await source.close() }
   }
 
   async read(bookId: string): Promise<BookContent> {

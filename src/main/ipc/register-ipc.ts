@@ -92,6 +92,14 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '无法打开书籍，请稍后重试。')
   })
 
+  register(IPC_CHANNELS.previewEncoding, (event, bookId: unknown, encoding: unknown, limit: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      assertBookId(bookId)
+      return books.previewEncoding(bookId, encoding, limit)
+    }, '无法预览书籍编码，请稍后重试。')
+  })
+
   register(IPC_CHANNELS.deleteBook, (event, bookId: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {

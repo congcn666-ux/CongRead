@@ -9,7 +9,7 @@ import {
   type Locator,
 } from '../../shared/locator'
 import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
-import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, sortBooksByRecent } from '../../shared/models'
+import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, isSourceEncoding, sortBooksByRecent } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
 import type {
   LibraryRepositoryContract,
@@ -237,7 +237,7 @@ function validateLocator(value: unknown, contentLength: number, format: BookReco
 function toLegacyBook(stored: StoredBook): Book {
   if (stored.book.format !== 'txt') throw new StorageError('CORRUPT')
   const sourceEncoding = stored.book.sourceEncoding
-  if (sourceEncoding !== 'utf-8' && sourceEncoding !== 'gb18030') throw new StorageError('CORRUPT')
+  if (!isSourceEncoding(sourceEncoding)) throw new StorageError('CORRUPT')
   const locator = stored.progress?.locator
   if (locator !== undefined && locator !== null && locator.format !== 'txt') throw new StorageError('CORRUPT')
   return {

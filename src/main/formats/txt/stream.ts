@@ -56,7 +56,7 @@ export async function* readCanonicalTxt(
       firstText = false
       if (encoding === 'utf-8') decoded = decoded.replace(/^\uFEFF/, '')
     }
-    if (decoded.includes('\0') || (encoding === 'gb18030' && decoded.includes('\uFFFD'))) {
+    if (decoded.includes('\0') || (encoding !== 'utf-8' && decoded.includes('\uFFFD'))) {
       throw new ImportError('DECODE_FAILED')
     }
     decodedLength += decoded.length
@@ -73,7 +73,7 @@ export async function* readCanonicalTxt(
   const decodeUtf8 = (chunk?: Uint8Array): string => {
     try { return utf8.decode(chunk, { stream: chunk !== undefined }) } catch { throw new Utf8DecodeMismatch() }
   }
-  const decodeGb = (chunk?: Uint8Array): string => {
+  const decodeLegacy = (chunk?: Uint8Array): string => {
     if (chunk === undefined) {
       if (pendingBytes.length !== 0) throw new ImportError('DECODE_FAILED')
       return ''
@@ -84,16 +84,16 @@ export async function* readCanonicalTxt(
       const lead = input[end]!
       if (lead >= 0x81 && lead <= 0xfe) {
         if (end + 1 >= input.length) break
-        const second = input[end + 1]!, width = second >= 0x30 && second <= 0x39 ? 4 : 2
+        const second = input[end + 1]!, width = encoding === 'gb18030' && second >= 0x30 && second <= 0x39 ? 4 : 2
         if (end + width > input.length) break
         end += width
       } else end += 1
     }
     // Decode only complete character boundaries. iconv-lite's incremental DBCS decoder can
     // truncate a supplementary character when a one-byte chunk completes a four-byte sequence.
-    const complete = input.subarray(0, end), decoded = iconv.decode(complete, 'gb18030')
-    const encoded = iconv.encode(decoded, 'gb18030')
-    if (!encoded.equals(complete)) throw new ImportError('DECODE_FAILED')
+    const complete = input.subarray(0, end), decoded = iconv.decode(complete, encoding)
+    // BIG5 has duplicate code points whose canonical encoding differs from the input.
+    if (encoding === 'gb18030' && !iconv.encode(decoded, encoding).equals(complete)) throw new ImportError('DECODE_FAILED')
     // At most three bytes of an incomplete four-byte character may span chunks.
     pendingBytes = Buffer.from(input.subarray(end))
     if (pendingBytes.length > 3) throw new ImportError('DECODE_FAILED')
@@ -103,10 +103,10 @@ export async function* readCanonicalTxt(
     completed += chunk.byteLength
     await hooks.onRawChunk?.(chunk, completed)
     checkTxtAbort(signal)
-    const text = normalize(encoding === 'utf-8' ? decodeUtf8(chunk) : decodeGb(chunk))
+    const text = normalize(encoding === 'utf-8' ? decodeUtf8(chunk) : decodeLegacy(chunk))
     if (text) yield text
   }
-  const tail = normalize(encoding === 'utf-8' ? decodeUtf8() : decodeGb())
+  const tail = normalize(encoding === 'utf-8' ? decodeUtf8() : decodeLegacy())
   if (tail) yield tail
   if (pendingCR) yield '\n'
   checkTxtAbort(signal)

@@ -39,7 +39,7 @@ import {
   type ChapterStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
-import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate } from '../shared/models'
+import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
   parseBookSearchRequest,
@@ -210,6 +210,8 @@ const api: CongReadApi = Object.freeze({
   listBooks: () => ipcRenderer.invoke(IPC_CHANNELS.listBooks),
   chooseAndImportBook: () => ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook),
   readBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.readBook, bookId),
+  previewEncoding: (bookId: string, encoding: SourceEncoding, limit?: number) =>
+    ipcRenderer.invoke(IPC_CHANNELS.previewEncoding, bookId, encoding, limit),
   deleteBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.deleteBook, bookId),
   updateProgress: (input: UpdateProgressInput) => ipcRenderer.invoke(IPC_CHANNELS.updateProgress, input),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),

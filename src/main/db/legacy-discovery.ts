@@ -8,6 +8,7 @@ import {
   LIBRARY_SCHEMA_VERSION,
   MAX_CANONICAL_TEXT_UNITS,
   calculatePercentage,
+  isSourceEncoding,
   parseSettingsData,
 } from '../../shared/models'
 import { AppError } from '../services/errors'
@@ -274,7 +275,7 @@ function parseBook(value: unknown): LegacyBookMetadata {
     value.originalFileName.includes('/') || value.originalFileName.includes('\\') || value.originalFileName.includes('\0') ||
     path.extname(value.originalFileName).toLowerCase() !== '.txt' ||
     typeof value.originalPath !== 'string' || value.originalPath.length === 0 || value.originalPath.length > 32767 ||
-    (value.sourceEncoding !== 'utf-8' && value.sourceEncoding !== 'gb18030') ||
+    !isSourceEncoding(value.sourceEncoding) ||
     typeof value.contentHash !== 'string' || !SHA_256.test(value.contentHash) ||
     typeof value.contentLength !== 'number' || !Number.isSafeInteger(value.contentLength) ||
     value.contentLength <= 0 || value.contentLength > MAX_CANONICAL_TEXT_UNITS ||

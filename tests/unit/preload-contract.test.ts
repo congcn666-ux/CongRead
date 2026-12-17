@@ -43,7 +43,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
-      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'readBook', 'reader',
+      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
@@ -121,6 +121,19 @@ describe('Preload 白名单契约', () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('编码预览通过固定通道传递书籍 ID、候选编码和可选长度', async () => {
+    const api = exposedApi()
+    const bookId = 'bb086832-ae4e-4a37-a454-ff9882fb057d'
+    const error = { ok: false, error: { code: 'BOOK_NOT_FOUND', message: '未找到书籍。' } }
+    electronMock.invoke.mockResolvedValue(error)
+    await expect(api.previewEncoding(bookId, 'utf-8')).resolves.toEqual(error)
+    await expect(api.previewEncoding(bookId, 'gb18030', 100)).resolves.toEqual(error)
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.previewEncoding, bookId, 'utf-8', undefined],
+      [IPC_CHANNELS.previewEncoding, bookId, 'gb18030', 100],
+    ])
   })
 
   it('tasks 取消只调用固定 channel 并严格校验请求响应', async () => {
