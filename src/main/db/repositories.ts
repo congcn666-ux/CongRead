@@ -1,6 +1,6 @@
 import type { BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
-import { isBookRecord, isBookStatus, type BookStatus } from '../../shared/domain'
+import { isBookRecord, isBookStatus, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
 import { SqliteTagsRepository } from './tags-repository'
 import {
@@ -341,7 +341,7 @@ export class SqliteBookRepository {
     return this.connection.run((database) => {
       // One SQL statement gives a consistent, bounded summary even for soft-deleted/non-TXT books.
       const row = database.prepare(`SELECT b.id, b.format, b.content_hash, b.status, b.deleted_at, b.content_length,
-        (SELECT json_group_array(tag_id) FROM (SELECT tag_id FROM book_tags WHERE book_id=b.id ORDER BY tag_id LIMIT 101)) AS tags
+        (SELECT json_group_array(tag_id) FROM (SELECT tag_id FROM book_tags WHERE book_id=b.id ORDER BY tag_id LIMIT ${MAX_BOOK_TAGS + 1})) AS tags
         FROM books b WHERE b.id=?`).get(bookId)
       if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
       let tags: unknown

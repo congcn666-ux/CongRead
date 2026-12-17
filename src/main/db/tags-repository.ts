@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { normalizeTagName, type Tag } from '../../shared/domain'
+import { MAX_BOOK_TAGS, normalizeTagName, type Tag } from '../../shared/domain'
 import { AppError } from '../services/errors'
 import { type DatabaseConnection, StorageError } from './connection'
 
@@ -39,6 +39,27 @@ export class SqliteTagsRepository {
         if (!changed) throw new AppError('INVALID_REQUEST', '标签已不存在。')
       }
       return { id, name }
+    })
+  }
+
+  setForBook(bookId: string, ids: readonly string[]): string[] {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id)) {
+      throw new AppError('INVALID_REQUEST', '标签列表无效。')
+    }
+    const selected = [...new Set(ids)].sort()
+    if (selected.length > MAX_BOOK_TAGS) throw new AppError('INVALID_REQUEST', `每本书最多添加 ${MAX_BOOK_TAGS} 个标签。`)
+    return this.connection.transaction(db => {
+      if (!db.prepare('SELECT 1 FROM books WHERE id = ? AND deleted_at IS NULL').get(bookId)) {
+        throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      }
+      const json = JSON.stringify(selected)
+      const count = db.prepare('SELECT count(*) AS n FROM tags WHERE id IN (SELECT value FROM json_each(?))').get(json)
+      if (count?.n !== selected.length) throw new AppError('INVALID_REQUEST', '所选标签已不存在。')
+      db.prepare('DELETE FROM book_tags WHERE book_id = ? AND tag_id NOT IN (SELECT value FROM json_each(?))').run(bookId, json)
+      db.prepare(`INSERT INTO book_tags(book_id, tag_id, created_at)
+        SELECT ?, value, ? FROM json_each(?) WHERE value NOT IN (SELECT tag_id FROM book_tags WHERE book_id = ?)`)
+        .run(bookId, this.now(), json, bookId)
+      return selected
     })
   }
 

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { isBookFormat, isBookStatus, type BookFormat, type BookStatus } from '../../../shared/domain'
+import { isBookFormat, isBookStatus, MAX_BOOK_TAGS, type BookFormat, type BookStatus } from '../../../shared/domain'
 import { encodeSearchCursor, isSearchHash, isSearchIdentifier, isSearchPage, lastSearchPageStart, MAX_SEARCH_SNIPPET_LENGTH, searchNavigationMatches,
   type SearchHit, type SearchIndexStatus, type SearchPage, type SearchQuery } from '../../../shared/search'
 import { StorageError } from '../../db/connection'
@@ -27,7 +27,7 @@ export function validateSearchBookFacts(book: SearchBookFacts): void {
   if (!book || !isSearchIdentifier(book.id) || !isSearchHash(book.contentHash) || !isBookFormat(book.format) ||
     (book.chapterRevision !== undefined && !isSearchHash(book.chapterRevision)) ||
     !isBookStatus(book.status) || !(book.deletedAt === null || (typeof book.deletedAt === 'string' &&
-      Number.isFinite(Date.parse(book.deletedAt)))) || !Array.isArray(book.tagIds) || book.tagIds.length > 100 ||
+      Number.isFinite(Date.parse(book.deletedAt)))) || !Array.isArray(book.tagIds) || book.tagIds.length > MAX_BOOK_TAGS ||
     !book.tagIds.every(isSearchIdentifier) || new Set(book.tagIds).size !== book.tagIds.length) invalidQuery()
 }
 /** ASCII folding preserves UTF-16 offsets and does not change non-ASCII text. */

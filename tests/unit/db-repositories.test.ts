@@ -77,6 +77,50 @@ describe('书架阅读状态', () => {
   })
 })
 
+describe('多标签关联', () => {
+  it('重复添加不重写关系，移除和删除共享标签只影响目标关系，重启后两本书均保留', async () => {
+    const { context, fixture } = setup()
+    const a = legacyBook(), b = storedBook()
+    await context.library.add(a)
+    await context.books.create(b)
+    const tags = context.tags
+    const first = tags.create('古典'), second = tags.create('文学')
+    const ids = [first.id, second.id].sort()
+    expect(tags.setForBook(a.id, [first.id, second.id, first.id])).toEqual(ids)
+    tags.setForBook(b.book.id, [second.id])
+    const changes = () => fixture.connection.database.prepare('SELECT total_changes() AS n').get()?.n
+    const before = changes()
+    expect(tags.setForBook(a.id, [second.id, first.id])).toEqual(ids)
+    expect(changes()).toBe(before)
+    expect(tags.setForBook(a.id, [first.id])).toEqual([first.id])
+    expect((await context.library.getSearchSnapshot(b.book.id)).book.tagIds).toEqual([second.id])
+    tags.setForBook(a.id, ids)
+    tags.delete(second.id)
+    context.close()
+    const reopened = createSqliteRepositoryContext(fixture.connection.open())
+    expect((await reopened.books.list())).toHaveLength(2)
+    expect((await reopened.library.getSearchSnapshot(a.id)).book.tagIds).toEqual([first.id])
+    expect((await reopened.library.getSearchSnapshot(b.book.id)).book.tagIds).toEqual([])
+    expect(reopened.tags.setForBook(a.id, [])).toEqual([])
+    expect(reopened.tags.list()).toEqual([first])
+  })
+
+  it('未找到标签、超过上限、插入中断和软删除均不覆盖旧集合', async () => {
+    const { context, fixture } = setup()
+    const { book } = await context.books.create(storedBook())
+    const ids = Array.from({ length: 101 }, (_, i) => context.tags.create('分类' + i).id)
+    const saved = context.tags.setForBook(book.id, ids.slice(0, 100))
+    expect(() => context.tags.setForBook(book.id, ids)).toThrow(/100/)
+    expect(() => context.tags.setForBook(book.id, ['missing'])).toThrow(/不存在/)
+    fixture.connection.database.exec("CREATE TRIGGER stop_link BEFORE INSERT ON book_tags BEGIN SELECT RAISE(ABORT, 'fail'); END")
+    expect(() => context.tags.setForBook(book.id, [ids[100]])).toThrow(expect.objectContaining({ code: 'STORAGE_FAILED' }))
+    expect((await context.library.getSearchSnapshot(book.id)).book.tagIds).toEqual(saved)
+    await context.books.softDelete(book.id)
+    expect(() => context.tags.setForBook(book.id, [])).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+    expect((await context.library.getSearchSnapshot(book.id)).book.tagIds).toEqual(saved)
+  })
+})
+
 describe('搜索事实摘要', () => {
   it('真实非 TXT/回收站书籍仍可读取摘要，不经过旧 TXT 模型转换', async () => {
     const { context } = setup(), input = storedBook({ format: 'pdf', deletedAt: now })
