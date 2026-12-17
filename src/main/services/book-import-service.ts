@@ -21,6 +21,8 @@ export { decodeText, type DecodedText } from '../formats/txt/decode'
 export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoot'> {
   /** Main-generated batch item identity for recovery after a crash. */
   readonly itemId?: string
+  /** Read ahead in a batch, but check duplicates only after earlier items have settled. */
+  readonly previousItem?: Promise<unknown>
   readonly signal?: AbortSignal
   readonly reportProgress?: (progress: { phase: 'digest' | 'parse'; completedBytes: number; totalBytes: number }) => void
   /** A task coordinator must atomically enter its non-cancellable commit phase here. */
@@ -60,6 +62,10 @@ export class BookImportService {
         options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
       } })
       const contentHash = digest.contentHash
+      if (options.previousItem) {
+        await options.previousItem
+        checkTxtAbort(signal)
+      }
       if (await this.library.findByHash(contentHash)) throw new AppError('DUPLICATE_BOOK', '这本书已经在书架中了。')
       checkTxtAbort(signal)
       workspace = await ImportWorkspace.create(this.userDataPath, id, this.library.importBackend)
