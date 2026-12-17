@@ -5,23 +5,26 @@ import path from 'node:path'
 const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
+const sample = '沿着长长的海岸线行走，直到远处的灯塔亮起。'.repeat(600) + '\n航海日志终章。'
+const launch = (profile: string, source: string) => electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+  ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source,
+} })
 
 const test = base.extend<{ readerApp: { app: ElectronApplication, page: Page } }>({
   readerApp: async ({}, use, info) => {
     const source = info.outputPath('快捷键样书.txt')
     await mkdir(path.dirname(source), { recursive: true })
-    await writeFile(source, '沿着长长的海岸线行走，直到远处的灯塔亮起。'.repeat(600))
-    const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
-      ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
-      CONGREAD_E2E_IMPORT_PATH: source,
-    } })
+    await writeFile(source, sample)
+    const app = await launch(info.outputPath('profile'), source)
+    let closed = false
+    app.once('close', () => { closed = true })
     try {
       const page = await app.firstWindow()
       await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
       await page.getByRole('button', { name: '打开《快捷键样书》' }).press('Enter')
       await expect(page.locator('.text-block').first()).toBeVisible()
       await use({ app, page })
-    } finally { await app.close() }
+    } finally { if (!closed) await app.close() }
   },
 })
 
@@ -55,6 +58,41 @@ test('沉浸隐藏工具栏，键盘可开关侧栏和唤回，窗口保持普�
   await expect(reader).toBeFocused()
   await page.keyboard.press('Control+i')
   await expect(trigger).toBeFocused()
+})
+
+test('快速全屏切换后在沉浸全屏中关闭窗口，冷启动恢复书末和普通工具栏', async ({ readerApp: { app, page } }, info) => {
+  const reader = page.getByTestId('reader-scroll')
+  const main = page.locator('.reader-page')
+  await reader.press('Control+i')
+  await expect(main).toHaveAttribute('data-immersive', 'true')
+  await reader.focus()
+  for (let i = 0; i < 5; i++) await page.keyboard.press('F11')
+  await expect(main).toHaveAttribute('data-fullscreen', 'true')
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    return [win.isFullScreen(), win.isFocused()]
+  })).toEqual([true, false])
+  await reader.press('End')
+  await expect.poll(() => reader.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(1)
+  await expect(reader.getByText('航海日志终章。')).toBeInViewport()
+  const closed = app.waitForEvent('close')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await closed
+  const restarted = await launch(info.outputPath('profile'), info.outputPath('快捷键样书.txt'))
+  try {
+    const reopened = await restarted.firstWindow()
+    const open = reopened.getByRole('button', { name: '打开《快捷键样书》' })
+    await expect(open).toBeVisible()
+    expect(await reopened.evaluate(() => window.congRead.listBooks()))
+      .toMatchObject({ ok: true, value: [{ progress: { anchorOffset: sample.length, percentage: 100 } }] })
+    await open.press('Enter')
+    await expect(reopened.locator('.reader-toolbar')).toBeVisible()
+    await expect(reopened.locator('.reader-page')).toHaveAttribute('data-fullscreen', 'false')
+    expect(await restarted.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())).toBe(false)
+    const restored = reopened.getByTestId('reader-scroll')
+    await expect(restored.getByText('航海日志终章。')).toBeInViewport()
+    await expect.poll(() => restored.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(1)
+  } finally { await restarted.close() }
 })
 
 test('阅读移动只滚动一次，原生按钮保留空格操作', async ({ readerApp: { page } }) => {
