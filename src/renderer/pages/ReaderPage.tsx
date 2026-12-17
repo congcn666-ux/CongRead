@@ -406,7 +406,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     recordPosition()
   }
 
-  const manualInput = () => {
+  const manualInput = (event: Pick<Event, 'isTrusted'>) => {
+    recordInteraction(event)
     exactAnchorRef.current = false
     ++scrollRevisionRef.current
     publishChapterPosition()
@@ -439,8 +440,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     }
     if (event.target !== scroll && event.target !== document.body) return
     event.preventDefault()
-    recordInteraction(event)
-    manualInput()
+    manualInput(event)
     moveReadingView(command.id, { mode: 'scroll', element: scroll, lineHeight: typography.fontSize * typography.lineHeight })
   }
 
@@ -716,14 +716,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文"
-        onWheel={(event) => { recordInteraction(event); manualInput() }}
-        onPointerDown={(event) => { if (event.pointerType !== 'touch') recordInteraction(event); manualInput() }}
-        onTouchStart={(event) => { recordInteraction(event); manualInput() }}
+        onWheel={manualInput}
+        onPointerDown={(event) => { if (event.pointerType !== 'touch') manualInput(event) }}
+        onTouchStart={manualInput}
         onTouchMove={recordInteraction}
         onKeyDown={(event) => {
-          if (event.key !== 'Home' && event.key !== 'End') return
-          recordInteraction(event)
-          manualInput()
+          if (event.key === 'Home' || event.key === 'End') manualInput(event)
         }}>
         <article
           className="reader-content"

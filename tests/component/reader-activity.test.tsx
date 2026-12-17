@@ -61,7 +61,10 @@ describe('阅读活动上报', () => {
     vi.mocked(document.hasFocus).mockReturnValue(true)
     result.current.recordInteraction({ isTrusted: true })
     result.current.recordInteraction({ isTrusted: true })
-    vi.advanceTimersByTime(1_000)
+    vi.advanceTimersByTime(999)
+    result.current.recordInteraction({ isTrusted: true })
+    expect(signals()).toEqual([signal('start', 5), signal('interact', 5)])
+    vi.advanceTimersByTime(1)
     result.current.recordInteraction({ isTrusted: true })
     expect(signals()).toEqual([signal('start', 5), signal('interact', 5), signal('interact', 5)])
 

@@ -25,7 +25,7 @@ export function useReadingActivity(bookId: string | null, anchor: RefObject<numb
 
     const report = (signal: ReadingActivitySignal, offset = anchor.current) => {
       lastOffset = offset
-      return stats.activity({ bookId, signal, offset: lastOffset }).then(() => undefined, () => undefined)
+      return stats.activity({ bookId, signal, offset }).then(() => undefined, () => undefined)
     }
 
     const cancelPositionTimer = () => {
