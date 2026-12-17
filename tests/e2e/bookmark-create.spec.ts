@@ -66,6 +66,12 @@ test('窄窗键盘在当前阅读位置添加书签，并在并发请求和重�
     const created = await readBookmarks()
     expect(created).toMatchObject({ ok: true, value: { items: [{ start: request.start, chapterTitle: chapter }], nextCursor: null } })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expect(page.getByRole('button', { name: '快捷键说明' })).toBeInViewport({ ratio: 1 })
+    expect(await page.locator('.reader-toolbar').evaluate(toolbar => {
+      const bounds = toolbar.getBoundingClientRect()
+      const status = toolbar.querySelector('.bookmark-status')!.getBoundingClientRect()
+      return status.bottom <= bounds.bottom && toolbar.querySelector('h1')!.clientWidth > 40
+    })).toBe(true)
     await page.screenshot({ path: info.outputPath('bookmark-toolbar-narrow.png') })
     const results = await page.evaluate((data) => Promise.all([
       window.congRead.annotations.create(data),

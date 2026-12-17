@@ -619,6 +619,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   .library-header { align-items: center; }
   .reader-toolbar { column-gap: 10px; padding-inline: 16px; }
   .reader-navigation, .reader-tools { gap: 6px; }
+  .bookmark-control { flex-direction: column; gap: 0; }
+  .bookmark-status { min-width: 0; line-height: 16px; }
   .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: 8px; }
   .reader-content { --reader-horizontal-gutters: 48px; }
   .task-status-panel { padding-inline: 16px; }
