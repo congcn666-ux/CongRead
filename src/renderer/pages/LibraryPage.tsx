@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { ReadingStatsPage } from './ReadingStatsPage'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
 import { ShelfFilters } from '../features/library/ShelfFilters'
 import type { Book } from '../../shared/models'
@@ -21,6 +22,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { books, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
+  const [showStats, setShowStats] = useState(false)
+  const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
   const [limit, setLimit] = useState(36)
@@ -40,6 +43,11 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     }
   }
 
+  if (showStats) return <ReadingStatsPage onBack={() => {
+    setShowStats(false)
+    requestAnimationFrame(() => statsButton.current?.focus())
+  }} />
+
   return (
     <main className="library-page">
       <header className="library-header">
@@ -49,6 +57,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
         <div className="library-actions">
+          <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
           <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
           <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>

@@ -7,7 +7,8 @@ const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
 
-test('阅读统计只向页面提供选定期间的本地汇总，连续天数不受期间截断', async ({}, info) => {
+test('在统计页切换期间并查看本地阅读汇总，返回书架后恢复焦点', async ({}, info) => {
+  test.setTimeout(60_000)
   const profile = info.outputPath('profile')
   const source = info.outputPath('山行.txt')
   await mkdir(profile, { recursive: true })
@@ -21,6 +22,23 @@ test('阅读统计只向页面提供选定期间的本地汇总，连续天数�
     await expect(page.getByRole('heading', { name: '山行' })).toBeVisible()
     expect(await page.evaluate(() => window.congRead.stats.summary({ range: 'all' })))
       .toEqual({ ok: true, value: { days: [], books: [], streak: 0, seconds: 0, characters: 0 } })
+
+    const entry = page.getByRole('button', { name: '阅读统计', exact: true })
+    const main = page.getByRole('main')
+    const heading = main.getByRole('heading', { name: '阅读统计', exact: true })
+    await entry.press('Enter')
+    await expect(heading).toBeVisible()
+    await expect(main.getByRole('button', { name: '最近 7 天', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(main.getByText('这段时间还没有阅读记录')).toBeVisible()
+    await main.getByRole('button', { name: '返回书架', exact: true }).click()
+    await expect(heading).toBeHidden()
+    await expect(entry).toBeFocused()
+
+    await entry.click()
+    await expect(heading).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(heading).toBeHidden()
+    await expect(entry).toBeFocused()
   } finally { await initial.close() }
 
   const db = new DatabaseSync(path.join(profile, 'congread.sqlite'))
@@ -52,5 +70,55 @@ test('阅读统计只向页面提供选定期间的本地汇总，连续天数�
         books: [{ bookId, title: '山行', percentage: 0, seconds: count * 60, characters: count * 350 }],
       })
     }
+
+    await reopened.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1120, 760))
+    await page.getByRole('button', { name: '阅读统计', exact: true }).press('Enter')
+    const main = page.getByRole('main')
+    await expect(main.getByRole('heading', { name: '阅读统计', exact: true })).toBeVisible()
+    const recent = main.getByRole('button', { name: '最近 7 天', exact: true })
+    const monthly = main.getByRole('button', { name: '最近 30 天', exact: true })
+    const all = main.getByRole('button', { name: '全部时间', exact: true })
+    const trend = main.getByRole('region', { name: '阅读趋势', exact: true })
+    const progress = main.getByRole('region', { name: '书籍进度', exact: true })
+    await expect(recent).toHaveAttribute('aria-pressed', 'true')
+    await expect(monthly).toHaveAttribute('aria-pressed', 'false')
+    await expect(all).toHaveAttribute('aria-pressed', 'false')
+    await expect(main.getByText('6 分钟', { exact: true }).first()).toBeVisible()
+    await expect(main.getByText('2,100', { exact: true }).first()).toBeVisible()
+    await expect(main.getByText('31 天', { exact: true })).toBeVisible()
+    await expect(trend).toBeVisible()
+    await expect(progress.getByText('山行', { exact: true })).toBeVisible()
+
+    const dates = trend.getByRole('button')
+    await expect(dates).toHaveCount(7)
+    await expect(dates.last()).toHaveAttribute('aria-pressed', 'true')
+    await dates.last().press('ArrowLeft')
+    await expect(dates.nth(5)).toBeFocused()
+    await expect(dates.nth(5)).toHaveAttribute('aria-pressed', 'true')
+    await dates.nth(5).press('ArrowRight')
+    await expect(dates.last()).toBeFocused()
+    await expect(dates.last()).toHaveAttribute('aria-pressed', 'true')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('stats.png') })
+
+    await monthly.press('Enter')
+    await expect(monthly).toHaveAttribute('aria-pressed', 'true')
+    await expect(recent).toHaveAttribute('aria-pressed', 'false')
+    await expect(main.getByText('29 分钟', { exact: true }).first()).toBeVisible()
+    await all.press('Enter')
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await expect(monthly).toHaveAttribute('aria-pressed', 'false')
+    await expect(main.getByText('31 分钟', { exact: true }).first()).toBeVisible()
+    await expect(dates.last()).toHaveAttribute('aria-pressed', 'true')
+    await expect(main.getByText('31 天', { exact: true })).toBeVisible()
+
+    await reopened.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark')
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(760)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(await main.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect(trend).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath('stats-narrow.png') })
   } finally { await reopened.close() }
 })
