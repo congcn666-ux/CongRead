@@ -264,6 +264,7 @@ const api: CongReadApi = Object.freeze({
     if (source === 'folder') return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, source)
     return { ok: false, error: { code: 'INVALID_REQUEST', message: '导入来源无效。' } }
   },
+  batchReport: (id: string, action: 'copy' | 'save') => ipcRenderer.invoke(IPC_CHANNELS.batchReport, id, action),
   onBatchProgress: (callback: (progress: BatchProgress) => void) => {
     if (typeof callback !== 'function') throw new TypeError('Invalid batch progress listener')
     const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {

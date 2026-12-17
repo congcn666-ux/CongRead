@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { batchHandlers } from '../../src/main/ipc/batch-handlers'
 import type { BookImportService } from '../../src/main/services/book-import-service'
 
-vi.mock('electron', () => ({ dialog: { showOpenDialog: async () => ({
+const writeText = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ clipboard: { writeText }, dialog: { showOpenDialog: async () => ({
   canceled: false, filePaths: ['/private/a.txt', '/private/b.txt', '/private/c.txt'],
 }) } }))
 vi.mock('../../src/main/ipc/trusted-sender', () => ({ assertTrustedSender: vi.fn() }))
@@ -20,7 +21,7 @@ it('仅发起窗口可取消当前批次，关闭时等待已进入提交的项�
     await committed
     return { title: '已提交', aborted: signal.aborted }
   })
-  const batch = batchHandlers({ import: read } as unknown as BookImportService)
+  const batch = batchHandlers({ import: read } as unknown as BookImportService, '/profile')
   const result = batch.choose(event)
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   const { id } = send.mock.calls[0]![1]
@@ -41,4 +42,19 @@ it('仅发起窗口可取消当前批次，关闭时等待已进入提交的项�
   expect(JSON.stringify(send.mock.calls)).not.toContain('private')
   expect(sender.listenerCount('destroyed')).toBe(0)
   expect(await batch.choose(event)).toMatchObject({ ok: false })
+})
+
+it('剪贴板只收到当前窗口的序号和错误码，拒绝过期批次和其他窗口', async () => {
+  const send = vi.fn()
+  const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false, send })
+  const event = { sender } as unknown as IpcMainInvokeEvent
+  const read = vi.fn().mockRejectedValue(new Error('/private/a.txt'))
+  const batch = batchHandlers({ import: read } as unknown as BookImportService, '/profile')
+  await batch.choose(event)
+  const { id } = send.mock.calls[0]![1]
+  await batch.report(event, 'expired', 'copy')
+  await batch.report({} as IpcMainInvokeEvent, id, 'copy')
+  expect(writeText).not.toHaveBeenCalled()
+  expect(await batch.report(event, id, 'copy')).toEqual({ ok: true, value: true })
+  expect(writeText).toHaveBeenCalledWith('1\tSTORAGE_FAILED\n2\tSTORAGE_FAILED\n3\tSTORAGE_FAILED')
 })

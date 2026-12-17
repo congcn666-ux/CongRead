@@ -74,6 +74,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     },
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
     onBatchProgress: vi.fn(() => vi.fn()),
+    batchReport: vi.fn().mockResolvedValue({ ok: true, value: true }),
     cancelBatch: vi.fn().mockResolvedValue({ ok: true, value: true }),
     chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
@@ -312,19 +313,27 @@ describe('应用关键组件流程', () => {
     await act(async () => finish())
     expect(off).toHaveBeenCalledOnce()
     expect(screen.getByText('已取消')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '复制错误码' }))
+    expect(await screen.findByText('已复制错误码')).toBeVisible()
+    expect(api.batchReport).toHaveBeenCalledWith('batch', 'copy')
     fireEvent.click(screen.getByRole('button', { name: '关闭结果' }))
     expect(screen.queryByRole('region', { name: '批量导入' })).toBeNull()
   })
 
   it('多选保留所有成功项目，重复和失败不产生额外书卡', async () => {
     const second = { ...book, id: '22222222-2222-4222-8222-222222222222', title: '第二册' }
-    window.congRead = mockApi({ chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: [
+    let notify!: Parameters<CongReadApi['onBatchProgress']>[0]
+    window.congRead = mockApi({ onBatchProgress: listener => { notify = listener; return vi.fn() },
+      chooseAndImportBook: async () => {
+        ;[null, 'DUPLICATE_BOOK', 'EMPTY_FILE', null].forEach((code, index) =>
+          notify({ id: 'batch', total: 4, item: { index, code, name: index + '.txt' } }))
+        return { ok: true, value: [
       { ok: true, value: book }, { ok: false, error: { code: 'DUPLICATE_BOOK', message: '重复' } },
       { ok: false, error: { code: 'EMPTY_FILE', message: '空文件' } }, { ok: true, value: second },
-    ] }) })
+    ] } } })
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
-    expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本。')).toBeVisible()
+    expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
     expect(screen.getAllByRole('article')).toHaveLength(2)
     expect(screen.getByText('第二册')).toBeVisible()
   })

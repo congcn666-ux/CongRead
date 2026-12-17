@@ -61,7 +61,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
   const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
-  const batch = batchHandlers(books, repositories?.importJobs)
+  const batch = batchHandlers(books, userDataPath, repositories?.importJobs)
   const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
@@ -77,6 +77,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   })
 
   register(IPC_CHANNELS.chooseAndImportBook, batch.choose)
+  register(IPC_CHANNELS.batchReport, batch.report)
   register(IPC_CHANNELS.cancelBatch, batch.cancel)
 
   register(IPC_CHANNELS.readBook, (event, bookId: unknown) => {

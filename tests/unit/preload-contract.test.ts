@@ -47,7 +47,7 @@ describe('Preload 白名单契约', () => {
     const api = exposedApi()
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
-      'annotations', 'backup', 'cancelBatch', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
+      'annotations', 'backup', 'batchReport', 'cancelBatch', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())

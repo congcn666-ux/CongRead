@@ -20,7 +20,7 @@ function formatRecentTime(book: Book): string {
 }
 
 export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
-  const { books, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
+  const { books, batch, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
@@ -68,7 +68,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
         </div>
       </header>
 
-      <BatchStatus />
+      {batch && <BatchStatus key={batch.id} />}
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {loading && books.length === 0 ? (

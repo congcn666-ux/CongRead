@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { dialog, type IpcMainInvokeEvent } from 'electron'
+import { writeExport } from '../services/export/write'
+import { clipboard, dialog, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type BatchProgress } from '../../shared/ipc-contract'
 import type { SqliteImportJobs } from '../db/import-jobs'
 import type { BookImportService } from '../services/book-import-service'
@@ -9,9 +10,10 @@ import { collectFolder } from '../services/import/scan'
 import { importCandidates, importSelection, type BatchOptions } from '../services/import/selection'
 import { assertTrustedSender } from './trusted-sender'
 
-export function batchHandlers(books: BookImportService, jobs?: SqliteImportJobs) {
+export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs) {
   let active: { id: string; sender: Electron.WebContents; controller: AbortController; done: Promise<unknown> } | undefined
   let closed = false
+  let report: { sender: Electron.WebContents; id: string; text: string } | undefined
 
   async function run({ sender }: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal) {
     const testPath = process.env.CONGREAD_E2E_IMPORT_PATH
@@ -41,7 +43,10 @@ export function batchHandlers(books: BookImportService, jobs?: SqliteImportJobs)
     const onResult: BatchOptions['onResult'] = (index, result) => progress(candidates.length, {
       index, name: path.basename(candidates[index]!.filePath), code: result.ok ? null : result.error.code,
     })
-    return importCandidates(books, candidates, { jobs, signal, onResult })
+    const results = await importCandidates(books, candidates, { jobs, signal, onResult })
+    const text = results.flatMap((item, index) => item.ok ? [] : [(index + 1) + '\t' + item.error.code]).join('\n')
+    if (text) report = { sender, id, text }
+    return results
   }
 
   return {
@@ -51,6 +56,7 @@ export function batchHandlers(books: BookImportService, jobs?: SqliteImportJobs)
         if (closed || active || (source !== undefined && source !== 'folder')) {
           throw new AppError('INVALID_REQUEST', '当前无法发起导入。')
         }
+        report = undefined
         const id = randomUUID(), controller = new AbortController()
         const abort = () => controller.abort()
         const { sender } = event
@@ -62,6 +68,33 @@ export function batchHandlers(books: BookImportService, jobs?: SqliteImportJobs)
           active = undefined
         }
       }, '导入失败，请稍后重试。')
+    },
+    report(event: IpcMainInvokeEvent, id: unknown, action: unknown) {
+      assertTrustedSender(event)
+      return asResult(async () => {
+        const current = report
+        if (!current || current.id !== id || current.sender !== event.sender || closed) return false
+        if (action === 'copy') {
+          clipboard.writeText(current.text)
+          return true
+        }
+        if (action !== 'save') throw new AppError('INVALID_REQUEST', '未知的导出方式。')
+        const { canceled, filePath } = await dialog.showSaveDialog({
+          title: '导出错误码', defaultPath: '导入错误码.txt',
+          filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
+          properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
+        })
+        if (canceled) return false
+        if (!path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== '.txt' ||
+          filePath.slice(path.parse(filePath).root.length).includes(':')) {
+          throw new AppError('INVALID_REQUEST', '请保存为 TXT 文件。')
+        }
+        await writeExport(userData, filePath, current.text, () => {
+          assertTrustedSender(event)
+          if (closed || report !== current) throw new AppError('CANCELLED', '导入结果已过期。')
+        })
+        return true
+      }, '无法输出错误码，请重试。')
     },
     cancel(event: IpcMainInvokeEvent, id: unknown) {
       assertTrustedSender(event)
