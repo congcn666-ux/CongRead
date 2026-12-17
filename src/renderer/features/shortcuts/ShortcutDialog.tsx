@@ -3,7 +3,7 @@ import { readerCommands } from './reader-commands'
 
 const keyNames: Record<string, string> = {
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-  Space: '空格', PageUp: 'Page Up', PageDown: 'Page Down',
+  Space: '空格', PageUp: 'Page Up', PageDown: 'Page Down', Escape: 'Esc',
 }
 
 export const ShortcutDialog = memo(function ShortcutDialog({ dialogRef }: {

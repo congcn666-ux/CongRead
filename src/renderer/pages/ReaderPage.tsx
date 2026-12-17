@@ -398,6 +398,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     const command = readerCommandFor(event)
     if (!command) return
     if (command.focus === 'outside-input') {
+      if (command.id === 'exit' && !panel && !fullscreen && !immersive) return
       event.preventDefault()
       if (event.repeat && !command.repeat) return
       switch (command.id) {
@@ -408,6 +409,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         case 'larger': return changeSize(2)
         case 'immersive': return toggleImmersive()
         case 'fullscreen': return window.congRead.toggleFullscreen()
+        case 'exit':
+          if (panel === 'typography') return closeTypography()
+          if (panel) return togglePanel(panel)
+          if (fullscreen) return window.congRead.exitFullscreen()
+          return toggleImmersive()
         case 'help': return shortcuts.current?.showModal()
       }
     }
@@ -580,6 +586,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         <div className="reader-tools">
           <button ref={immersiveTrigger} className="toolbar-button immersive-trigger" type="button"
             title="沉浸阅读" onClick={toggleImmersive}>沉浸</button>
+          <button className="toolbar-button fullscreen-trigger" type="button"
+            aria-label={fullscreen ? '退出全屏' : '进入全屏'} title={fullscreen ? '退出全屏' : '进入全屏'}
+            onClick={() => window.congRead.toggleFullscreen()}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+              strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={fullscreen
+                ? 'M2 6h4V2m6 0v4h4M2 12h4v4m6 0v-4h4'
+                : 'M2 6V2h4m6 0h4v4M2 12v4h4m6 0h4v-4'} />
+            </svg>
+          </button>
           <ThemeButton className="toolbar-button theme-trigger" onOpen={onOpenTheme} />
           <button ref={typographyTriggerRef} className="toolbar-button typography-trigger" type="button"
             aria-expanded={panel === 'typography'} aria-controls="reader-typography"

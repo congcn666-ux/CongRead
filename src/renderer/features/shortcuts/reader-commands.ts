@@ -13,6 +13,7 @@ export const readerCommands = [
   { ...action, id: 'larger', label: '放大字号', keys: ['Alt+='] },
   { ...action, id: 'immersive', label: '沉浸阅读', keys: ['Ctrl+I'] },
   { ...action, id: 'fullscreen', label: '全屏', keys: ['F11'] },
+  { ...action, id: 'exit', label: '关闭面板或退出当前模式', keys: ['Escape'] },
   { ...action, id: 'help', label: '快捷键说明', keys: ['F1'] },
 ] as const
 

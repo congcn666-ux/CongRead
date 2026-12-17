@@ -112,6 +112,25 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it('Esc 先退全屏再退沉浸，长按或普通状态不重复操作', async () => {
+    let report!: (value: boolean) => void
+    window.congRead.onFullscreenChanged = fn => { report = fn; return () => undefined }
+    const exit = vi.fn()
+    window.congRead.exitFullscreen = exit
+    const reader = await open()
+    expect(fireEvent.keyDown(reader, { key: 'Escape' })).toBe(true)
+    act(() => report(true))
+    fireEvent.click(screen.getByRole('button', { name: '沉浸' }))
+    expect(fireEvent.keyDown(reader, { key: 'Escape' })).toBe(false)
+    expect(exit).toHaveBeenCalledOnce()
+    act(() => report(false))
+    fireEvent.keyDown(reader, { key: 'Escape', repeat: true })
+    expect(screen.getByRole('button', { name: '退出沉浸，显示工具栏' })).toBeVisible()
+    fireEvent.keyDown(reader, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: '沉浸' })).toHaveFocus()
+    expect(exit).toHaveBeenCalledOnce()
+  })
+
   it('只按窗口通知更新全屏，系统退出不唤回工具栏，离开阅读页取消订阅', async () => {
     let notify!: (value: boolean) => void
     const unsubscribe = vi.fn()
