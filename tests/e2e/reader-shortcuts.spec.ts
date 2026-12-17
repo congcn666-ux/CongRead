@@ -93,6 +93,28 @@ test('中文组合输入保留候选文本，搜索框不触发全屏或切换�
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())).toBe(false)
 })
 
+test('返回书架停用阅读命令，重进后按住字号键只执行一次', async ({ readerApp: { app, page } }) => {
+  const open = page.getByRole('button', { name: '打开《快捷键样书》' })
+  const reader = page.getByTestId('reader-scroll')
+  for (const size of [22, 24]) {
+    await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+    await expect(open).toBeVisible()
+    await page.keyboard.press('F11')
+    await page.keyboard.press('Alt+=')
+    await open.press('Enter')
+    await reader.focus()
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())).toBe(false)
+    await page.keyboard.down('Alt')
+    await page.keyboard.down('=')
+    await page.keyboard.down('=')
+    await page.keyboard.up('=')
+    await page.keyboard.up('Alt')
+    await expect(reader.locator('article')).toHaveCSS('font-size', size + 'px')
+    await expect.poll(() => page.evaluate(() => window.congRead.getSettings()))
+      .toMatchObject({ ok: true, value: { fontSize: size } })
+  }
+})
+
 test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏', async ({ readerApp: { app, page } }) => {
   const reader = page.getByTestId('reader-scroll')
   await reader.press('Control+j')

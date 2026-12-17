@@ -16,6 +16,24 @@ export const readerCommands = [
 ] as const
 
 export type ReaderCommand = typeof readerCommands[number]
+type Movement = Extract<ReaderCommand, { focus: 'reading' }>['id']
+type ReadingView =
+  | { mode: 'scroll', element: HTMLElement, lineHeight: number }
+  | { mode: 'paged', next(): void, previous(): void }
+
+export function moveReadingView(command: Movement, view: ReadingView) {
+  const forward = command === 'lineDown' || command === 'nextPage'
+  if (view.mode === 'paged') {
+    if (forward) view.next()
+    else view.previous()
+    return
+  }
+  const { element, lineHeight } = view
+  const step = command === 'lineUp' || command === 'lineDown'
+    ? lineHeight : Math.max(lineHeight, element.clientHeight - lineHeight)
+  const target = element.scrollTop + (forward ? step : -step)
+  element.scrollTop = Math.max(0, Math.min(target, element.scrollHeight - element.clientHeight))
+}
 
 const bindings = new Map<string, ReaderCommand>()
 for (const command of readerCommands) {

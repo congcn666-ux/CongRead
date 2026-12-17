@@ -11,7 +11,7 @@ import { ThemeButton } from '../components/ThemeDialog'
 import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
-import { readerCommandFor } from '../features/shortcuts/reader-commands'
+import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
 import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
@@ -400,10 +400,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     if (event.target !== scroll && event.target !== document.body) return
     event.preventDefault()
     manualInput()
-    const line = typography.fontSize * typography.lineHeight
-    const page = Math.max(line, scroll.clientHeight - line)
-    const distance = { lineUp: -line, lineDown: line, previousPage: -page, nextPage: page }[command.id]
-    scroll.scrollTop = Math.max(0, Math.min(scroll.scrollTop + distance, scroll.scrollHeight - scroll.clientHeight))
+    moveReadingView(command.id, { mode: 'scroll', element: scroll, lineHeight: typography.fontSize * typography.lineHeight })
   }
 
   const keyHandler = useRef(handleReaderKey)

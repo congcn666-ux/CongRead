@@ -111,6 +111,26 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it('反复进入和退出阅读页只保留一个按键监听，卸载后完全释放', async () => {
+    const add = vi.spyOn(document, 'addEventListener')
+    const remove = vi.spyOn(document, 'removeEventListener')
+    const toggle = vi.fn()
+    window.congRead.toggleFullscreen = toggle
+    for (let visits = 1; visits <= 3; visits++) {
+      const view = render(<ReaderPage onOpenTheme={() => undefined} />)
+      await screen.findByRole('heading', { name: book.title })
+      await settleFrames()
+      fireEvent.keyDown(document.body, { key: 'F11' })
+      expect(toggle).toHaveBeenCalledTimes(visits)
+      view.unmount()
+      expect(fireEvent.keyDown(document.body, { key: 'F11' })).toBe(true)
+      expect(toggle).toHaveBeenCalledTimes(visits)
+    }
+    const registrations = add.mock.calls.filter(([type]) => type === 'keydown')
+    expect(registrations).toHaveLength(3)
+    expect(remove.mock.calls.filter(([type]) => type === 'keydown')).toEqual(registrations)
+  })
+
   it('F1 与工具栏打开同一份说明，逐项展示注册表的名称及全部按键', async () => {
     const reader = await open()
     const dialog = document.querySelector<HTMLDialogElement>('#reader-shortcuts')!

@@ -1,11 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { readerCommandFor, readerCommands } from '../../src/renderer/features/shortcuts/reader-commands'
+import { moveReadingView, readerCommandFor, readerCommands } from '../../src/renderer/features/shortcuts/reader-commands'
 
 function match(key: string, modifiers: KeyboardEventInit = {}) {
   return readerCommandFor(new KeyboardEvent('keydown', { key, ...modifiers }))
 }
 
 describe('阅读命令注册表', () => {
+  it('分页视图按方向调用上下一页，不使用正文像素步长', () => {
+    let page = 0
+    const view = {
+      mode: 'paged' as const,
+      next() { page = Math.min(2, page + 1) },
+      previous() { page = Math.max(0, page - 1) },
+    }
+    for (const [key, expected, shiftKey = false] of [
+      ['PageUp', 0], ['ArrowDown', 1], ['ArrowRight', 2], ['PageDown', 2],
+      ['ArrowUp', 1], ['ArrowLeft', 0], [' ', 1], ['PageDown', 2], [' ', 1, true], ['PageUp', 0],
+    ] as const) {
+      const command = match(key, { shiftKey })
+      if (command?.focus !== 'reading') throw new Error(key)
+      moveReadingView(command.id, view)
+      expect(page, key).toBe(expected)
+    }
+  })
+
   it('每个按键和命令唯一，所有按键都可由键盘事件解析', () => {
     const keys = new Set<string>()
     const ids = new Set<string>()
