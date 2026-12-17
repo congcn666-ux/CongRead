@@ -58,3 +58,17 @@ it('剪贴板只收到当前窗口的序号和错误码，拒绝过期批次和�
   expect(await batch.report(event, id, 'copy')).toEqual({ ok: true, value: true })
   expect(writeText).toHaveBeenCalledWith('1\tSTORAGE_FAILED\n2\tSTORAGE_FAILED\n3\tSTORAGE_FAILED')
 })
+
+it('主进程拒绝畸形拖入，重新校验相对路径且不交给书籍读取器', async () => {
+  const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: vi.fn() })
+  const event = { sender } as unknown as IpcMainInvokeEvent
+  const read = vi.fn()
+  const batch = batchHandlers({ import: read, formats: ['txt'] } as unknown as BookImportService, '/profile')
+  for (const paths of [undefined, [], 'file.txt', [null], [{ path: 'forged.txt' }]]) {
+    expect(await batch.choose(event, 'drop', paths)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+  }
+  expect(await batch.choose(event, 'drop', ['../forged.txt'])).toMatchObject({
+    ok: true, value: [{ ok: false, name: 'forged.txt', error: { code: 'INVALID_REQUEST' } }],
+  })
+  expect(read).not.toHaveBeenCalled()
+})

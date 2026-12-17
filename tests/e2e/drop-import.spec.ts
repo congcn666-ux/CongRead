@@ -23,6 +23,14 @@ test('原生文件和目录混合拖入书架后使用批量导入结果', async
   try {
     const page = await app.firstWindow()
     await expect(page.getByRole('button', { name: '选择 TXT 文件' })).toBeVisible()
+    const denied = await page.evaluate(async forged => {
+      const data = new DataTransfer()
+      data.items.add(new File(['脚本正文'], '伪造.txt'))
+      document.querySelector('.library-page')!.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: data }))
+      return Reflect.apply(window.congRead.chooseAndImportBook, null, ['drop', [forged]])
+    }, file)
+    expect(denied).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+    expect(await page.evaluate(() => window.congRead.listBooks())).toEqual({ ok: true, value: [] })
     const session = await page.context().newCDPSession(page)
     const drag = { x: 100, y: 230, data: { items: [], files: [file, folder, unsupported], dragOperationsMask: 1 } }
     await session.send('Input.dispatchDragEvent', { type: 'dragEnter', ...drag })
@@ -35,6 +43,8 @@ test('原生文件和目录混合拖入书架后使用批量导入结果', async
       await session.send('Input.dispatchDragEvent', { type, ...drag })
     }
     await expect(page.getByText('已导入 0 本，重复 3 本，失败 1 本，取消 0 本。')).toBeVisible()
+    expect(await page.evaluate(() => window.congRead.chooseAndImportBook('drop')))
+      .toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
     const result = await page.evaluate(() => window.congRead.listBooks())
     if (!result.ok) throw new Error(result.error.message)
     expect(result.value.map(book => book.originalPath).sort()).toEqual([file, nested].sort())

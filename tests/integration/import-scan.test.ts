@@ -117,3 +117,14 @@ it('混合拖入时按原顺序展开多个目录，单个异常不影响其余�
   controller.abort()
   await expect(collectDrop(paths, ['txt'], controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
 })
+
+it('直接拖入联接或经联接访问子文件都不能绕过逐层检查', async () => {
+  const actual = path.join(root, 'actual')
+  const link = path.join(root, 'link')
+  await mkdir(actual)
+  await writeFile(path.join(actual, 'a.txt'), '仅供本地测试')
+  await symlink(actual, link, process.platform === 'win32' ? 'junction' : 'dir')
+  const paths = [link, path.join(link, 'a.txt')]
+  expect(await collectDrop(paths, ['txt'], new AbortController().signal))
+    .toEqual(paths.map(filePath => ({ filePath, errorCode: 'PATH_NOT_ALLOWED' })))
+})
