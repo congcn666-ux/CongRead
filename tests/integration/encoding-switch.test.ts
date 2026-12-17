@@ -107,6 +107,17 @@ it('读取跨越切换时不返回旧元数据配新正文', async () => {
   await expect(books.read(book.id)).rejects.toMatchObject({ code: 'CANCELLED' })
 })
 
+it('开头能预览但后续字节无法解码时，拒绝整本切换并清理临时正文', async () => {
+  const before = 'a'.repeat(70_000) + '第二章 中文'
+  const { books, id, run } = await locatedBook(before)
+  expect(await books.previewEncoding(id, 'gb18030')).toMatchObject({ state: 'available', truncated: true })
+  await expect(run()).rejects.toMatchObject({ code: 'DECODE_FAILED' })
+  const directory = path.join(root, 'books', id)
+  expect((await books.read(id)).text).toBe(before)
+  expect(await readFile(path.join(directory, 'source.bin'))).toEqual(Buffer.from(before))
+  expect((await readdir(directory)).sort()).toEqual(['content.txt', 'source.bin'])
+})
+
 async function locatedBook(before: string) {
   const db = createSqliteRepositoryContext(connection)
   const books = new BookImportService(root, db.library)

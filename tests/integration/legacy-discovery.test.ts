@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -235,7 +235,7 @@ describe('0.1.0 legacy 只读发现', () => {
     await expectReason(discoverLegacyData(root), 'UNSAFE_PATH')
   })
 
-  it('拒绝 library.json、settings.json 和 content.txt 文件链接', async (context) => {
+  it('拒绝 library.json、settings.json 和 content.txt 路径上的文件符号链接或 Windows 联接点', async () => {
     const external = await mkdtemp(path.join(os.tmpdir(), 'congread-legacy-file-links-'))
     roots.push(external)
     const externalLibrary = path.join(external, 'library.json')
@@ -245,20 +245,21 @@ describe('0.1.0 legacy 只读发现', () => {
     await writeFile(externalSettings, JSON.stringify({ schemaVersion: 1, reader: { fontSize: 22 } }), 'utf8')
     await writeFile(externalContent, '链接正文', 'utf8')
 
-    try {
-      await symlink(externalLibrary, path.join(root, 'library.json'), 'file')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') {
-        context.skip()
-        return
+    async function linkExternalFile(target: string, filename: string) {
+      try { await symlink(target, filename, 'file') } catch (error) {
+        if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+        // Windows reports the reparse point to lstat before any attempt to open its target.
+        await symlink(target, filename, 'junction')
       }
-      throw error
+      expect((await lstat(filename)).isSymbolicLink()).toBe(true)
+      expect(await readlink(filename)).toBe(target)
     }
+    await linkExternalFile(externalLibrary, path.join(root, 'library.json'))
     await expectReason(discoverLegacyData(root), 'UNSAFE_PATH')
     await rm(path.join(root, 'library.json'), { force: true })
 
     await writeFile(path.join(root, 'library.json'), JSON.stringify({ schemaVersion: 1, books: [] }), 'utf8')
-    await symlink(externalSettings, path.join(root, 'settings.json'), 'file')
+    await linkExternalFile(externalSettings, path.join(root, 'settings.json'))
     await expectReason(discoverLegacyData(root), 'UNSAFE_PATH')
     await rm(path.join(root, 'settings.json'), { force: true })
 
@@ -266,7 +267,7 @@ describe('0.1.0 legacy 只读发现', () => {
     const book = legacyBook(content)
     await mkdir(path.join(root, 'books', book.id), { recursive: true })
     await writeFile(path.join(root, 'library.json'), JSON.stringify({ schemaVersion: 1, books: [book] }), 'utf8')
-    await symlink(externalContent, path.join(root, 'books', book.id, 'content.txt'), 'file')
+    await linkExternalFile(externalContent, path.join(root, 'books', book.id, 'content.txt'))
     await expectReason(discoverLegacyData(root), 'UNSAFE_PATH')
   })
 

@@ -43,7 +43,10 @@ export async function withEncodingStage<T>(
       return await consume({ file, book })
     } finally {
       await rm(file, { force: true })
-      await rmdir(directory)
+      // Publishing removes the empty directory before COMMIT, including on an abrupt exit.
+      try { await rmdir(directory) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
     }
   } finally { await source.close() }
 }

@@ -1,4 +1,4 @@
-import { constants, lstatSync, renameSync, type Stats } from 'node:fs'
+import { constants, lstatSync, renameSync, rmdirSync, type Stats } from 'node:fs'
 import { copyFile, mkdir, open, readdir, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { SourceEncoding } from '../../shared/models'
@@ -106,6 +106,7 @@ class EncodingBackup {
   publish(file: string, completed?: Stats) {
     renameSync(file, this.canonical)
     this.published = true
+    rmdirSync(path.dirname(file))
     if (completed) {
       const now = lstatSync(this.work)
       if (now.dev !== completed.dev || now.ino !== completed.ino || now.ctimeMs !== completed.ctimeMs) {

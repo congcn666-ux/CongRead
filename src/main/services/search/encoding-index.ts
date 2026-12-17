@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs'
+import { lstatSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs'
 import path from 'node:path'
 import type { Book } from '../../../shared/models'
 import type { TxtChapterOutline } from '../chapters/outline'
@@ -103,6 +103,7 @@ export async function withEncodingIndex<T>(userData: string, workerFile: string,
           started = true
           if (previous) renameSync(destination, backup)
           renameSync(workspace.filename, destination)
+          rmdirSync(workspace.directory)
           published = true
         })
         if (!published || (result && typeof (result as { then?: unknown }).then === 'function')) failed()

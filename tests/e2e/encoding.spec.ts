@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import iconv from 'iconv-lite'
 
@@ -8,14 +8,18 @@ const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
 const raw = iconv.encode('繁體中文\r\n閱讀測試', 'big5')
 
+function launch(profile: string, source: string) {
+  return electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source,
+  } })
+}
+
 test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并保留失效书签', async ({}, info) => {
   const source = info.outputPath('编码样书.txt')
   const profile = info.outputPath('profile')
   await mkdir(info.outputDir, { recursive: true })
   await writeFile(source, raw)
-  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
-    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source,
-  } })
+  const app = await launch(profile, source)
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
@@ -99,4 +103,75 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
     expect(await readFile(source + '.moved')).toEqual(raw)
     expect(await readFile(path.join(profile, 'books', book.id, 'source.bin'))).toEqual(raw)
   } finally { await app.close() }
+
+  const reopened = await launch(profile, source)
+  try {
+    const page = await reopened.firstWindow()
+    await page.getByRole('button', { name: '打开《编码样书》' }).press('Enter')
+    await expect(page.getByTestId('reader-scroll')).toContainText('閱讀測試')
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('重启后无法读取书库')
+    const [book] = books.value
+    expect(book.sourceEncoding).toBe('big5')
+    expect(await page.evaluate(id => window.congRead.annotations.list({ bookId: id, pageSize: 10, cursor: null }), book.id))
+      .toMatchObject({ ok: true, value: { items: [{ orphaned: true }] } })
+    await expect.poll(() => page.evaluate(id => window.congRead.search.status({ schemaVersion: 1, bookId: id }), book.id))
+      .toMatchObject({ ok: true, value: { state: 'ready' } })
+  } finally { await reopened.close() }
+})
+
+test('多语言 UTF-8 取消后跨 GB18030 往返，缺少原始字节的旧书仍可阅读', async ({}, info) => {
+  const source = info.outputPath('多语言.txt')
+  const profile = info.outputPath('profile')
+  const input = '你好世界\r\n日本語版 한국 Привет café 🚀\r\n第二章節 中文\r\n'
+  const bytes = Buffer.from(input)
+  await mkdir(info.outputDir, { recursive: true })
+  await writeFile(source, bytes)
+  const app = await launch(profile, source)
+  let directory: string
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '打开《多语言》' }).waitFor()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('无法读取编码样书')
+    const [book] = books.value
+    directory = path.join(profile, 'books', book.id)
+    await expect.poll(() => page.evaluate(id => window.congRead.search.status({ schemaVersion: 1, bookId: id }), book.id),
+      { timeout: 20_000 }).toMatchObject({ ok: true, value: { state: 'ready' } })
+    await expect.poll(async () => JSON.parse(await readFile(path.join(directory, 'processing.pending.json'), 'utf8')).pending).toEqual([])
+    const before = await page.evaluate(id => window.congRead.readBook(id), book.id)
+    const [cancelled, cancellation] = await page.evaluate(id => Promise.all([
+      window.congRead.switchEncoding(id, 'gb18030'), window.congRead.cancelEncoding(id),
+    ]), book.id)
+    expect(cancellation.ok).toBe(true)
+    expect(cancelled).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(await page.evaluate(id => window.congRead.readBook(id), book.id)).toEqual(before)
+    for (const encoding of ['gb18030', 'utf-8'] as const) {
+      const change = await page.evaluate(({ id, encoding }) => window.congRead.switchEncoding(id, encoding), { id: book.id, encoding })
+      if (!change.ok) throw new Error(change.error.message)
+      expect(change.value).toMatchObject({ state: 'applied', book: { sourceEncoding: encoding } })
+      expect(await readFile(path.join(directory, 'content.txt'), 'utf8')).toBe(iconv.decode(bytes, encoding).replaceAll('\r\n', '\n'))
+      expect(await readFile(source)).toEqual(bytes)
+      expect(await readFile(path.join(directory, 'source.bin'))).toEqual(bytes)
+      expect((await readdir(directory)).filter(name => name.startsWith('.encoding-'))).toEqual([])
+    }
+    expect(await page.evaluate(id => window.congRead.readBook(id), book.id)).toEqual(before)
+  } finally { await app.close() }
+  await rename(source, source + '.moved')
+  await rename(path.join(directory, 'source.bin'), info.outputPath('saved.bin'))
+  const legacy = await launch(profile, source)
+  try {
+    const page = await legacy.firstWindow()
+    await page.getByRole('button', { name: '打开《多语言》' }).press('Enter')
+    await expect(page.getByTestId('reader-scroll')).toContainText('日本語版 한국 Привет café 🚀')
+    await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '编码 · UTF-8' }).press('Enter')
+    const dialog = page.getByRole('dialog', { name: '文本编码' })
+    await dialog.getByLabel('候选编码').selectOption('big5')
+    await expect(dialog.getByRole('status')).toContainText('缺少原始文件')
+    await expect(dialog.getByRole('button', { name: /切换到/ })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '取消' }).press('Enter')
+    await expect(page.getByTestId('reader-scroll')).toContainText('你好世界')
+  } finally { await legacy.close() }
 })
