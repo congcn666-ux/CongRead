@@ -76,6 +76,39 @@ async function openWrappedText() {
   return { reader, layout }
 }
 
+describe('正文键盘移动', () => {
+  it('方向键按行或按页移动，翻页留一行，长按和边界都阻止原生滚动', async () => {
+    const reader = await open()
+    await settleFrames()
+    for (const [key, top] of [
+      ['ArrowUp', 0], ['ArrowDown', 36], ['ArrowRight', 200], ['ArrowLeft', 36],
+      ['PageDown', 200], ['PageUp', 36], [' ', 200],
+    ] as const) {
+      expect(fireEvent.keyDown(reader, { key })).toBe(false)
+      expect(reader.scrollTop).toBe(top)
+    }
+    expect(fireEvent.keyDown(reader, { key: ' ', shiftKey: true })).toBe(false)
+    expect(reader.scrollTop).toBe(36)
+    reader.scrollTop = 790
+    expect(fireEvent.keyDown(reader, { key: 'PageDown', repeat: true })).toBe(false)
+    expect(reader.scrollTop).toBe(800)
+    expect(fireEvent.keyDown(reader, { key: 'ArrowDown', repeat: true })).toBe(false)
+    expect(reader.scrollTop).toBe(800)
+    Object.defineProperty(reader, 'scrollHeight', { value: 120 })
+    fireEvent.keyDown(reader, { key: 'PageDown' })
+    expect(reader.scrollTop).toBe(0)
+  })
+
+  it('刚进书可直接阅读，工具栏空格和组合键不移动正文', async () => {
+    const reader = await open()
+    await settleFrames()
+    expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(false)
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: '增大字号' }), { key: ' ' })).toBe(true)
+    expect(fireEvent.keyDown(reader, { key: 'ArrowLeft', altKey: true })).toBe(true)
+    expect(reader.scrollTop).toBe(36)
+  })
+})
+
 describe('阅读排版重排', () => {
   it('普通滚动记录长段可见行而非块首，六项预览和取消均恢复同一 UTF-16 字符', async () => {
     const { reader, layout } = await openWrappedText()

@@ -1,5 +1,5 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
@@ -11,6 +11,7 @@ import { ThemeButton } from '../components/ThemeDialog'
 import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
+import { readerCommandFor } from '../features/shortcuts/reader-commands'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
 import { TypographyPanel } from '../features/typography/TypographyPanel'
@@ -376,6 +377,26 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     publishChapterPosition()
   }
 
+  const handleReaderKey = useEffectEvent((event: KeyboardEvent) => {
+    const scroll = scrollElementRef.current
+    if (!scroll || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (event.target !== scroll && event.target !== document.body) return
+    const command = readerCommandFor(event)
+    if (command?.focus !== 'reading') return
+    event.preventDefault()
+    manualInput()
+    const line = typography.fontSize * typography.lineHeight
+    const page = Math.max(line, scroll.clientHeight - line)
+    const distance = { lineUp: -line, lineDown: line, previousPage: -page, nextPage: page }[command.id]
+    scroll.scrollTop = Math.max(0, Math.min(scroll.scrollTop + distance, scroll.scrollHeight - scroll.clientHeight))
+  })
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => handleReaderKey(event)
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const closeChapters = () => {
     setPanel(null)
     chapterTriggerRef.current?.focus({ preventScroll: true })
@@ -554,7 +575,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
-        onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>
+        onKeyDown={(event) => { if (event.key === 'Home' || event.key === 'End') manualInput() }}>
         <article
           className="reader-content"
           style={contentStyle}
