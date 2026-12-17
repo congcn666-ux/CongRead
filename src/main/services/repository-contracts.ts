@@ -46,7 +46,7 @@ export interface LibraryOrganizationRepositoryContract {
 }
 
 export interface RepositoryContext {
-  readonly readingSessions?: Pick<SqliteReadingSessions, 'save' | 'summary'>
+  readonly readingSessions?: Pick<SqliteReadingSessions, 'save' | 'summary' | 'clear'>
   readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark' | 'listMarks' | 'update' | 'deleteMark'>
     & Partial<Pick<SqliteAnnotationsRepository, 'exportBook'>>
   readonly library: LibraryRepositoryContract

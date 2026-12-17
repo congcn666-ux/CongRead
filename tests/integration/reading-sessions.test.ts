@@ -48,8 +48,44 @@ async function setup() {
   cleanups.push(revoke, handler.dispose)
   const send = (signal: ReadingActivitySignal, offset = 0) => handler.activity(event, { signal, bookId, offset })
   const rows = () => connection.database.prepare('SELECT * FROM reading_sessions ORDER BY started_at').all()
-  return { send, rows, connection, sender, revoke, repositories, summary: (request: unknown) => handler.summary(event, request) }
+  return { send, rows, connection, sender, revoke, repositories, summary: (request: unknown) => handler.summary(event, request),
+    clear: (request: unknown) => handler.clear(event, request) }
 }
+
+it('清除需要确认，删除失败回滚，重试只清统计且不影响其它书库记录', async () => {
+  const { clear, rows, send, connection, repositories, revoke } = await setup()
+  const db = connection.database
+  await repositories.library.updateProgress(bookId, 750)
+  repositories.tags.setForBook(bookId, [repositories.tags.create('旅行').id])
+  const locator = (offset: number) => JSON.stringify({ format: 'txt', schemaVersion: 1, offset })
+  for (const kind of ['note', 'bookmark']) {
+    db.prepare(`INSERT INTO annotations(id, book_id, kind, locator_schema_version, locator_format, start_locator_json,
+      end_locator_json, quote, note, created_at, updated_at) VALUES(?,?,?,1,'txt',?,?,?,?,?,?)`)
+      .run(kind, bookId, kind, locator(0), kind === 'note' ? locator(2) : null, '山林', kind === 'note' ? '随记' : null, base, base)
+  }
+  const snapshot = () => ['books', 'reading_progress', 'annotations', 'book_tags', 'tags'].map(table =>
+    connection.database.prepare('SELECT * FROM ' + table).all())
+  const before = snapshot()
+  const confirmed = { confirmed: true }
+  send('start')
+  send('interact')
+  vi.advanceTimersByTime(15000)
+  expect(clear(confirmed)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+  send('end', 10)
+  expect(clear({ confirmed: false })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+  db.exec("CREATE TRIGGER fail AFTER DELETE ON reading_sessions BEGIN SELECT RAISE(ABORT,'test'); END")
+  expect(clear(confirmed)).toMatchObject({ ok: false, error: { code: 'STORAGE_FAILED' } })
+  expect(rows()).toHaveLength(1)
+  db.exec('DROP TRIGGER fail')
+  expect(clear(confirmed)).toEqual({ ok: true, value: true })
+  expect(clear(confirmed)).toEqual({ ok: true, value: true })
+  connection.close()
+  connection.open()
+  expect(rows()).toEqual([])
+  expect(snapshot()).toEqual(before)
+  revoke()
+  expect(clear(confirmed)).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+})
 
 it('范围查询只返回本地摘要，空库按选定日期填零，拒绝越权和非法范围', async () => {
   const { summary, revoke, connection } = await setup()

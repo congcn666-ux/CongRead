@@ -28,6 +28,7 @@ import type {
   ReaderOpenRequest,
   ReaderUpdateProgressRequest,
   ReadingActivityRequest,
+  ReadingClearRequest,
   ReadingSummary,
   ReadingSummaryRequest,
   UpdatesCheckRequest,
@@ -70,6 +71,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.stats.activity
   | typeof V1_IPC_CHANNELS.stats.summary
+  | typeof V1_IPC_CHANNELS.stats.clear
   | typeof V1_IPC_CHANNELS.annotations.list
   | typeof V1_IPC_CHANNELS.annotations.create
   | typeof V1_IPC_CHANNELS.annotations.deleteBookmark
@@ -455,6 +457,12 @@ export function isReadingSummaryRequest(value: unknown): value is ReadingSummary
     (value.range === 7 || value.range === 30 || value.range === 'all')
 }
 
+export function isReadingClearRequest(value: unknown): value is ReadingClearRequest {
+  if (!isRecord(value) || Reflect.ownKeys(value).length !== 1) return false
+  const confirmation = Object.getOwnPropertyDescriptor(value, 'confirmed')
+  return confirmation?.enumerable === true && confirmation.value === true
+}
+
 function isReadingCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
@@ -524,6 +532,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return isReadingActivityRequest(value)
     case V1_IPC_CHANNELS.stats.summary:
       return isReadingSummaryRequest(value)
+    case V1_IPC_CHANNELS.stats.clear:
+      return isReadingClearRequest(value)
     case V1_IPC_CHANNELS.annotations.list:
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
@@ -609,6 +619,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['locator', 'updatedAt']) &&
         isLocator(candidate.locator) && isBoundedString(candidate.updatedAt))
     case V1_IPC_CHANNELS.stats.activity:
+    case V1_IPC_CHANNELS.stats.clear:
       return isResult(value, (candidate) => typeof candidate === 'boolean')
     case V1_IPC_CHANNELS.stats.summary:
       return isReadingSummaryRequest(request) && isResult(value, (candidate) => isReadingSummary(candidate, request.range))

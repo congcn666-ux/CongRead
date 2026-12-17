@@ -68,7 +68,15 @@
 .stats-book progress { width: 100%; height: 9px; accent-color: var(--color-accent); }
 .stats-book > span { text-align: right; font-size: 14px; }
 .stats-empty { padding: 14vh 0; text-align: center; }
-.stats-page footer { margin: 24px 0 8px; font-size: 13px; line-height: 1.6; }
+.stats-page footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 24px 0 8px; font-size: 13px; line-height: 1.6;
+}
+.stats-page .stats-clear { padding: 8px; color: var(--color-error); }
+.stats-confirm { width: min(420px, calc(100% - 32px)); border-radius: 16px; border-width: 1px; padding: 24px; }
+.stats-confirm p { font-size: 14px; line-height: 1.7; color: var(--color-muted); }
+.stats-confirm [role=alert] { color: var(--color-error); }
+.stats-confirm .primary-button { background: var(--color-error); }
 @media (max-height: 610px) {
   .stats-page { padding-block: 10px; }
   .stats-content > header { margin: 4px 0 12px; }

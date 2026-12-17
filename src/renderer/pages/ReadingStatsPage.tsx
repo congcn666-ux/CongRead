@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { DailyReading, ReadingSummary, ReadingSummaryRequest } from '../../shared/ipc'
 import '../styles/reading-stats.css'
+import { ClearReadingStats } from '../features/reading-stats/ClearReadingStats'
 
 const ranges = [7, 30, 'all'] as const
 type Range = ReadingSummaryRequest['range']
@@ -87,6 +88,7 @@ export function ReadingStatsPage({ onBack }: { onBack: () => void }) {
   const [range, setRange] = useState<Range>(7)
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<ReadingSummary | string>()
+  const [cleared, setCleared] = useState(false)
   useEffect(() => {
     let current = true
     window.congRead.stats.summary({ range }).then(response => {
@@ -110,7 +112,15 @@ export function ReadingStatsPage({ onBack }: { onBack: () => void }) {
         : typeof result === 'string' ? <p role="alert">{result} <button className="secondary-button"
           onClick={() => { setResult(undefined); setAttempt(n => n + 1) }}>重试</button></p>
         : <Summary data={result} key={range} />}
-      <footer>统计只保存在本机。离开阅读窗口或 90 秒没有操作时暂停计时。</footer>
+      <footer>
+        <span>统计只保存在本机。离开阅读窗口或 90 秒没有操作时暂停计时。</span>
+        <ClearReadingStats onCleared={() => {
+          setCleared(true)
+          setResult(undefined)
+          setAttempt(n => n + 1)
+        }} />
+      </footer>
+      {cleared && <p role="status">已清除全部阅读统计。</p>}
     </div>
   </main>
 }

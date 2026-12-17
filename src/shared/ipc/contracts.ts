@@ -121,6 +121,12 @@ export interface ReadingSummary {
 
 export type ReadingSummaryResponse = IpcResult<ReadingSummary>
 
+export interface ReadingClearRequest {
+  confirmed: true
+}
+
+export type ReadingClearResponse = IpcResult<boolean>
+
 export type AnnotationMarkKind = 'highlight' | 'underline' | 'note'
 export type AnnotationKind = 'bookmark' | AnnotationMarkKind
 

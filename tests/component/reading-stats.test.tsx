@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ReadingStatsPage } from '../../src/renderer/pages/ReadingStatsPage'
 
 const summary = vi.fn()
+const clear = vi.fn()
 const empty = { ok: true, value: { seconds: 0, characters: 0, streak: 0, days: [], books: [] } }
 const days = Array.from({ length: 32 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), seconds: 60, characters: 25,
@@ -14,9 +15,31 @@ const history = { ok: true, value: {
 
 beforeEach(() => {
   summary.mockReset()
-  vi.stubGlobal('congRead', { stats: { summary } })
+  clear.mockReset()
+  vi.stubGlobal('congRead', { stats: { summary, clear } })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('清除失败仍可查看原统计，确认重试成功后才刷新', async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  summary.mockResolvedValueOnce(history).mockResolvedValueOnce(empty)
+  clear.mockResolvedValueOnce({ ok: false, error: { message: '写入失败' } }).mockResolvedValueOnce({ ok: true, value: true })
+  render(<ReadingStatsPage onBack={vi.fn()} />)
+  await screen.findByText('32 天')
+  fireEvent.click(screen.getByText('清除统计'))
+  fireEvent.click(screen.getByText('取消'))
+  expect(clear).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('清除统计'))
+  fireEvent.click(screen.getByText('确认清除'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('写入失败')
+  expect(screen.getByText('32 天')).toBeVisible()
+  expect(summary).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByText('确认清除'))
+  expect(await screen.findByText('这段时间还没有阅读记录')).toBeVisible()
+  expect(clear).toHaveBeenLastCalledWith({ confirmed: true })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
 
 it('加载失败可重试，空数据展示阅读提示', async () => {
   summary.mockRejectedValueOnce(new Error('private file')).mockResolvedValueOnce(empty)

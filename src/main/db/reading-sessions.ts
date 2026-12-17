@@ -6,6 +6,10 @@ import { StorageError, type DatabaseConnection } from './connection'
 export class SqliteReadingSessions {
   constructor(private readonly connection: DatabaseConnection) {}
 
+  clear(): void {
+    this.connection.run(db => db.exec('DELETE FROM reading_sessions'))
+  }
+
   summary(now: number, range: ReadingSummaryRequest['range'] = 'all') {
     return this.connection.run(db => {
       const result = db.prepare(`SELECT s.book_id, b.title, coalesce(p.percentage, 0) AS percentage,

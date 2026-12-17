@@ -16,6 +16,7 @@ import {
   isTxtMarkRecord,
   isTaskSnapshotsEvent,
   isTaskSubscriptionRequest,
+  isReadingClearRequest,
   isReadingSummaryRequest,
   MAX_TASK_SNAPSHOT_COUNT,
   validateV1IpcRequest,
@@ -35,6 +36,22 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('清除阅读统计仅接受明确确认并返回布尔结果', () => {
+    const { clear } = V1_IPC_CHANNELS.stats
+    const request = { confirmed: true }
+    expect(isReadingClearRequest(request)).toBe(true)
+    expect(validateV1IpcRequest(clear, request)).toBe(true)
+    const accessor = { get confirmed() { throw new Error('unexpected access') } }
+    for (const invalid of [null, true, {}, { confirmed: false }, { confirmed: 1 }, { confirmed: 'true' },
+      { ...request, range: 'all' }, { ...request, bookId: book.id }, Object.create(request), accessor]) {
+      expect(isReadingClearRequest(invalid)).toBe(false)
+      expect(validateV1IpcRequest(clear, invalid)).toBe(false)
+    }
+    for (const value of [true, false]) expect(validateV1IpcResponse(clear, { ok: true, value })).toBe(true)
+    expect(validateV1IpcResponse(clear, { ok: true, value: { cleared: true } })).toBe(false)
+    expect(validateV1IpcResponse(clear, { ok: false, error: { code: 'STORAGE_FAILED', message: '清除失败' } })).toBe(true)
+  })
+
   it('阅读统计仅接受声明范围，允许历史连续天数超过查询窗口', () => {
     const { summary } = V1_IPC_CHANNELS.stats
     const ok = (value: unknown) => ({ ok: true, value })

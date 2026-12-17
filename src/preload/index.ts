@@ -38,6 +38,8 @@ import {
   type ReadingActivityResponse,
   type ReadingSummaryRequest,
   type ReadingSummaryResponse,
+  type ReadingClearRequest,
+  type ReadingClearResponse,
   type TaskCancelRequest,
   type TaskCancelResponse,
   type UpdatesCheckRequest,
@@ -187,6 +189,7 @@ const v1Api: CongReadV1Api = Object.freeze({
   stats: Object.freeze({
     activity: (request: ReadingActivityRequest) => invokeV1<ReadingActivityResponse>(V1_IPC_CHANNELS.stats.activity, request),
     summary: (request: ReadingSummaryRequest) => invokeV1<ReadingSummaryResponse>(V1_IPC_CHANNELS.stats.summary, request),
+    clear: (request: ReadingClearRequest) => invokeV1<ReadingClearResponse>(V1_IPC_CHANNELS.stats.clear, request),
   }),
   annotations: Object.freeze({
     list: (request: AnnotationsListRequest): Promise<AnnotationsListResponse> =>

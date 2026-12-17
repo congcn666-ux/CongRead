@@ -1,6 +1,6 @@
 import { BrowserWindow, powerMonitor, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { ReadingActivityResponse, ReadingSummaryResponse } from '../../shared/ipc'
-import { isReadingActivityRequest, isReadingSummaryRequest } from '../../shared/validation'
+import type { ReadingActivityResponse, ReadingClearResponse, ReadingSummaryResponse } from '../../shared/ipc'
+import { isReadingActivityRequest, isReadingClearRequest, isReadingSummaryRequest } from '../../shared/validation'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { ReadingSession } from '../services/reading-stats/session'
 import { assertTrustedSender } from './trusted-sender'
@@ -70,5 +70,20 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
     catch { return { ok: false, error: { code: 'STORAGE_FAILED', message: '暂时无法读取阅读统计，请重试。' } } }
   }
 
-  return { activity, summary, dispose: () => { for (const reader of readers.values()) reader.close() } }
+  function clear(event: IpcMainInvokeEvent, request: unknown): ReadingClearResponse {
+    try { assertTrustedSender(event) } catch {
+      return { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此阅读统计请求。' } }
+    }
+    if (!isReadingClearRequest(request)) {
+      return { ok: false, error: { code: 'INVALID_REQUEST', message: '请先确认清除统计。' } }
+    }
+    if (!store) return { ok: false, error: { code: 'UNSUPPORTED_FORMAT', message: '当前书库不支持阅读统计。' } }
+    if (readers.size) return { ok: false, error: { code: 'CONFLICT', message: '请先退出阅读再清除统计。' } }
+    try {
+      store.clear()
+      return { ok: true, value: true }
+    } catch { return { ok: false, error: { code: 'STORAGE_FAILED', message: '未能清除阅读统计，请重试。' } } }
+  }
+
+  return { activity, summary, clear, dispose: () => { for (const reader of readers.values()) reader.close() } }
 }
