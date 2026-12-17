@@ -11,7 +11,7 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
   const source = info.outputPath(`${title}.txt`)
   const quote = '一路向前😀'
   const line = `沿着河岸，${quote}。`
-  const text = `第一章 出发\n\n${line}\n\n远处是山谷。`
+  const text = `第一章 出发\n\n${line}\n\n` + '远处是山谷。\n'.repeat(250)
   const note = '抵达山谷前回来看这一段。'
   await mkdir(info.outputDir, { recursive: true })
   await writeFile(source, text)
@@ -122,5 +122,23 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
       })),
     })
     await originalRow.dispose()
+    const size = await row.evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+    await page.getByRole('button', { name: '增大字号' }).press('Enter')
+    await expect.poll(() => row.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(size)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(760)
+    await reader.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await expect(row).toHaveCount(0)
+    await expect.poll(() => page.evaluate(keys => keys.some(key => CSS.highlights.has(key)), names)).toBe(false)
+    await reader.evaluate(el => { el.scrollTop = 0 })
+    await expect(row).toBeInViewport()
+    await expect.poll(() => row.evaluate((el, keys) => keys.map(key => {
+      const layer = CSS.highlights.get(key)
+      if (!layer || layer.size !== 1) return null
+      const [range] = layer.values()
+      if (range.startContainer !== el.firstChild || range.endContainer !== el.firstChild) return null
+      return el.textContent?.slice(range.startOffset, range.endOffset)
+    }), names)).toEqual([quote, quote, quote])
+    await page.screenshot({ path: info.outputPath('annotation-overlap.png') })
   } finally { await app.close() }
 })

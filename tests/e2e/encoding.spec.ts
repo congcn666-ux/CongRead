@@ -143,7 +143,9 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
 test('多语言 UTF-8 取消后跨 GB18030 往返，缺少原始字节的旧书仍可阅读', async ({}, info) => {
   const source = info.outputPath('多语言.txt')
   const profile = info.outputPath('profile')
-  const input = '你好世界\r\n日本語版 한국 Привет café 🚀\r\n第二章節 中文\r\n'
+  const quote = 'stable annotation'
+  const input = '你好世界\r\n日本語版 한국 Привет café 🚀\r\n第二章節 中文\r\n' +
+    'unchanged prefix before ' + quote + ' unchanged suffix after\r\n'
   const bytes = Buffer.from(input)
   await mkdir(info.outputDir, { recursive: true })
   await writeFile(source, bytes)
@@ -161,6 +163,14 @@ test('多语言 UTF-8 取消后跨 GB18030 往返，缺少原始字节的旧书�
       { timeout: 20_000 }).toMatchObject({ ok: true, value: { state: 'ready' } })
     await expect.poll(async () => JSON.parse(await readFile(path.join(directory, 'processing.pending.json'), 'utf8')).pending).toEqual([])
     const before = await page.evaluate(id => window.congRead.readBook(id), book.id)
+    const offset = input.replaceAll('\r\n', '\n').indexOf(quote)
+    const added = await page.evaluate(({ book, quote, offset }) => window.congRead.annotations.create({
+      bookId: book.id, contentHash: book.contentHash, kind: 'note', note: '保留这条笔记', quote,
+      start: { schemaVersion: 1, format: 'txt', offset }, end: { schemaVersion: 1, format: 'txt', offset: offset + quote.length },
+    }), { book, quote, offset })
+    expect(added.ok).toBe(true)
+    await expect.poll(() => page.evaluate(id => window.congRead.search.status({ schemaVersion: 1, bookId: id }), book.id),
+      { timeout: 15_000 }).toMatchObject({ ok: true, value: { state: 'ready' } })
     const [cancelled, cancellation] = await page.evaluate(id => Promise.all([
       window.congRead.switchEncoding(id, 'gb18030'), window.congRead.cancelEncoding(id),
     ]), book.id)
@@ -171,6 +181,12 @@ test('多语言 UTF-8 取消后跨 GB18030 往返，缺少原始字节的旧书�
       const change = await page.evaluate(({ id, encoding }) => window.congRead.switchEncoding(id, encoding), { id: book.id, encoding })
       if (!change.ok) throw new Error(change.error.message)
       expect(change.value).toMatchObject({ state: 'applied', book: { sourceEncoding: encoding } })
+      const moved = iconv.decode(bytes, encoding).replaceAll('\r\n', '\n').indexOf(quote)
+      if (encoding === 'gb18030') expect(moved).not.toBe(offset)
+      const marks = await page.evaluate(id => window.congRead.annotations.listMarks({ bookId: id, pageSize: 10, cursor: null }), book.id)
+      if (!marks.ok) throw new Error(marks.error.message)
+      expect(marks.value.items).toMatchObject([{ quote, note: '保留这条笔记', start: { offset: moved }, end: { offset: moved + quote.length } }])
+      expect(marks.value.items[0].orphaned).not.toBe(true)
       expect(await readFile(path.join(directory, 'content.txt'), 'utf8')).toBe(iconv.decode(bytes, encoding).replaceAll('\r\n', '\n'))
       expect(await readFile(source)).toEqual(bytes)
       expect(await readFile(path.join(directory, 'source.bin'))).toEqual(bytes)
