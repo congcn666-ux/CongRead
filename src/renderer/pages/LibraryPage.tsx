@@ -1,3 +1,4 @@
+import { DefaultCover } from '../features/library/DefaultCover'
 import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -105,7 +106,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           {data && <ShelfFilters query={query} tags={data.tags} onChange={changeQuery} />}
           {!visible.length && <p className="shelf-empty" role="status">没有符合条件的书籍</p>}
           <div className="book-grid">
-            {visible.slice(0, limit).map((book, index) => {
+            {visible.slice(0, limit).map(book => {
               const record = data?.books.get(book.id)
               const names = record?.tagIds.map(id => data?.tags.get(id)?.name).filter(Boolean).join(' · ')
               return (
@@ -116,9 +117,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                     aria-label={`打开《${book.title}》`}
                     onClick={() => openBook(book.id)}
                   >
-                    <div className={`book-cover cover-${index % 4}`} aria-hidden="true">
-                      <span>{book.title.slice(0, 1)}</span>
-                    </div>
+                    <DefaultCover title={book.title} contentHash={book.contentHash} />
                     <div className="book-details">
                       <h3>{book.title}</h3>
                       <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%`
