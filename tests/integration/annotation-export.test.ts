@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { serializeMarkdown } from '../../src/main/services/export/markdown'
+import { serializeText } from '../../src/main/services/export/text'
+import { writeExport } from '../../src/main/services/export/write'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createTestDatabase } from '../../src/main/db/connection'
@@ -38,6 +42,50 @@ async function importBook(title: string, body: string) {
   }
   return { book, create }
 }
+
+it.each(['md', 'txt'])('从 SQLite 到 %s 文件保留孤立批注与特殊字符，发布中止不改变目标或事实', async format => {
+  const quote = '正文😀 & <标签>'
+  const note = '第一行\n# 标题\n![图](file:///private)'
+  const { book, create } = await importBook('孤立摘录', quote)
+  const mark = await create('note', quote, note)
+  const sql = database.connection.database
+  sql.prepare('UPDATE annotations SET orphaned=1 WHERE id=?').run(mark.id)
+  const rows = () => sql.prepare('SELECT * FROM annotations WHERE book_id=?').all(book.id)
+  const before = rows()
+  const snapshot = db.annotations.exportBook(book.id)
+  const text = format === 'md' ? serializeMarkdown(snapshot) : serializeText(snapshot)
+  const output = await mkdtemp(path.join(tmpdir(), 'congread-export-test-'))
+  const target = path.join(output, '摘录.' + format)
+  try {
+    await writeFile(target, '原内容')
+    let checks = 0
+    await expect(writeExport(database.directory, target, text, () => {
+      if (++checks === 2) throw new Error('中止发布')
+    })).rejects.toThrow('中止发布')
+    expect(rows()).toEqual(before)
+    expect(await readFile(target, 'utf8')).toBe('原内容')
+    await writeExport(database.directory, target, text, () => {})
+    const saved = await readFile(target, 'utf8')
+    expect(saved).toContain('孤立摘录')
+    expect(saved).toContain('未知作者')
+    expect(saved).toContain('未分章')
+    expect(saved).toContain(now)
+    if (format === 'md') {
+      expect(saved).toContain('## 孤立摘录 · 未分章')
+      expect(saved).toContain('> 正文😀 \\& \\<标签\\>')
+      expect(saved).toContain('> \\# 标题')
+      expect(saved).not.toContain('![图]')
+    } else {
+      expect(saved).toContain('笔记（孤立摘录）')
+      expect(saved).toContain(quote)
+      expect(saved).toContain(note.replaceAll('\n', '\r\n  '))
+    }
+    expect(saved).not.toContain(book.id)
+    expect(saved).not.toContain(database.directory)
+    expect(await readdir(output)).toEqual([path.basename(target)])
+    expect(rows()).toEqual(before)
+  } finally { await rm(output, { recursive: true, force: true }) }
+})
 
 it('单书导出按正文和类型排序，最后保留孤立笔记及其原章节和摘录', async () => {
   const body = '第一章 旅程\n遗落的文字。晨光😀照进山谷。\n\n第二章 归途\n晚霞'
