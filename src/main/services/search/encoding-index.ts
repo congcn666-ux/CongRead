@@ -7,7 +7,8 @@ import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { withAnnotationSources, type SearchMark } from './annotation-sources'
 import { cachePublications, publishedCacheAccess } from './cache-access'
 import { SearchCacheFiles } from './cache-files'
-import { stagedChapterSearchSources } from './chapter-sources'
+import type { Tag } from '../../../shared/domain'
+import { stagedChapterSearchSources, withTagSources } from './chapter-sources'
 import { readCanonicalFile } from './index-processor'
 import { buildVerifiedSearchCache } from './rebuild-processor'
 
@@ -17,6 +18,7 @@ interface EncodingIndexInput {
   readonly outline: TxtChapterOutline
   readonly generation: string
   readonly hiddenOffsets?: ReadonlySet<number>
+  readonly tags?: readonly Tag[]
   readonly marks: readonly SearchMark[]
   readonly signal: AbortSignal
 }
@@ -76,7 +78,8 @@ export async function withEncodingIndex<T>(userData: string, workerFile: string,
   if (!IMPORT_DIRECTORY_ID.test(book.id) || path.dirname(path.dirname(filename)) !== root ||
     !path.basename(path.dirname(filename)).startsWith('.encoding-') || path.basename(filename) !== 'content.txt' ||
     outline.contentLength !== book.contentLength || commit.constructor.name === 'AsyncFunction') failed()
-  const chapters = withAnnotationSources(stagedChapterSearchSources(book.id, book.contentHash, outline, generation, hiddenOffsets), marks)
+  const annotated = withAnnotationSources(stagedChapterSearchSources(book.id, book.contentHash, outline, generation, hiddenOffsets), marks)
+  const chapters = withTagSources(annotated, input.tags ?? [])
   const cache = await SearchCacheFiles.open(userData), previous = await cache.inspectPublished(book.id)
   const text = await readCanonicalFile(filename, root, book, signal)
   const workspace = await cache.create(book.id, book.contentHash)

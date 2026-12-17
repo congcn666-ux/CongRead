@@ -1,6 +1,7 @@
 import { constants, lstatSync, renameSync, rmdirSync, type Stats } from 'node:fs'
 import { copyFile, mkdir, open, readdir, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
 import { planEncodingMigration } from './encoding-migration'
@@ -145,6 +146,7 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
     return await withEncodingStage<EncodingSwitchResult>(userData, current, encoding, signal, async ({ file, book }) => {
       const staged = openChapterStage(file, id)
       try {
+        const tags = repositories.tags.searchTags(id)
         const { anchors, marks } = repositories.encoding.migrationSource(id)
         const migration = await planEncodingMigration(userData, workers, current, book, file, anchors, signal)
         const { impact, revision } = migration
@@ -165,10 +167,13 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
         try {
           await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
             filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets,
-            marks: stagedMarks, signal,
+            marks: stagedMarks, tags, signal,
           }, publishIndex => backup.commit(() => {
             repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, stagedMarks, () => {
               if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
+              if (!isDeepStrictEqual(tags, repositories.tags.searchTags(id))) {
+                throw new AppError('CANCELLED', '书籍标签已变化，请重新切换编码。')
+              }
               original.assertCurrent()
               staged.assertCurrent()
               original.close()

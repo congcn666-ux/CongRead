@@ -76,6 +76,35 @@ async function fixture() {
   return { context, book, text, chapters, cache, adapted, current, request, rows, published }
 }
 
+it('标签增量替换保留正文、书名和章节，改名后只留下新词，删除后清空', async () => {
+  const f = await fixture()
+  const bookId = f.book.id
+  const chapters = createChapterSearchSourceReader(f.context.chapters, id => f.context.annotations.searchMarks(id),
+    id => f.context.tags.searchTags(id))
+  const before = f.rows()
+  const tasks = new TaskCoordinator()
+  const maintenance = new SearchMaintenance(userData, f.context.library, workerFile, tasks,
+    { chapters, rebuild: async () => { throw new Error('不应全量重建') } })
+  async function check(names: string[]) {
+    expect(await maintenance.startAll('check').done).toMatchObject({ succeeded: 1 })
+    const rows = f.rows()
+    expect(rows.filter(row => row.field !== 'tag')).toEqual(before)
+    expect(rows.filter(row => row.field === 'tag').map(row => row.body).sort()).toEqual(names.sort())
+  }
+  try {
+    const a = f.context.tags.create('旅行日记')
+    const b = f.context.tags.create('中文读物')
+    f.context.libraryOrganization.organize({ bookId, status: 'finished', tagIds: [a.id, b.id] })
+    await check([a.name, b.name])
+    f.context.tags.rename(a.id, '远方来信')
+    await check(['远方来信', b.name])
+    f.context.tags.delete(b.id)
+    await check(['远方来信'])
+    f.context.tags.setForBook(bookId, [])
+    await check([])
+  } finally { maintenance.dispose(); await tasks.beginShutdown() }
+}, 30_000)
+
 it('批注维护不重建正文，Worker 失败保留事实，重试恢复摘录和笔记，删除后无旧命中', async () => {
   const f = await fixture()
   const bookId = f.book.id

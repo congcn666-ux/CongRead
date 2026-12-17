@@ -1,3 +1,4 @@
+import { MAX_BOOK_TAGS, normalizeTagName } from '../../../shared/domain'
 import { createHash } from 'node:crypto'
 import type { DatabaseConnection } from '../../db/connection'
 import { StorageError } from '../../db/connection'
@@ -27,10 +28,19 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       expectedChapters.set(chapter.id, { title: chapter.title, offset: chapter.offset })
     }
   }
+  const expectedTags = new Map<string, string>()
+  if (book.tags !== undefined) {
+    if (!book.chapterRevision || !Array.isArray(book.tags) || book.tags.length > MAX_BOOK_TAGS) corrupt()
+    for (const tag of book.tags) {
+      if (!tag || Object.keys(tag).length !== 2 || !isSearchIdentifier(tag.id) || expectedTags.has(tag.id) ||
+        typeof tag.text !== 'string' || normalizeTagName(tag.text) !== tag.text) corrupt()
+      expectedTags.set(tag.id, tag.text)
+    }
+  }
   const expectedMarks = new Map<string, { readonly text: string; readonly offset: number }>()
   if (book.marks !== undefined) {
     if (book.chapterRevision === undefined || !Array.isArray(book.marks) ||
-      book.marks.length + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
+      book.marks.length + expectedTags.size + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
     for (const mark of book.marks) {
       if (!mark || Object.keys(mark).length !== 3 || !isSearchIdentifier(mark.id) || expectedMarks.has(mark.id) ||
         typeof mark.text !== 'string' || mark.text.length > MAX_TEXT_SNIPPET_LENGTH || !mark.text.trim() ||
@@ -102,6 +112,12 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
             chunk.text !== expected.title || chunk.locator.offset !== expected.offset) corrupt()
           expectedChapters.delete(chunk.sourceId); chapterCount++
         }
+        if (book.tags !== undefined && chunk.field === 'tag') {
+          if (expectedTags.get(chunk.sourceId) !== chunk.text || chunk.chunkIndex !== 0 ||
+            chunk.text.length !== chunk.ownedLength || chunk.locator.offset !== 0 ||
+            chunk.id !== createHash('sha256').update(JSON.stringify([book.id, 'tag', chunk.sourceId, 0])).digest('hex')) corrupt()
+          expectedTags.delete(chunk.sourceId)
+        }
         if (book.marks !== undefined && chunk.field === 'note') {
           const expected = expectedMarks.get(chunk.sourceId)
           // Each excerpt and note owns one complete chunk with the stable key from chunkTxtDocument.
@@ -114,7 +130,7 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       }
       if ((previous && previous.text.length !== previous.ownedLength) || count !== books[0]!.chunk_count ||
         (book.chapterRevision !== undefined && (expectedChapters.size !== 0 || chapterCount !== book.chapters!.length)) ||
-        expectedMarks.size !== 0 || maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
+        expectedMarks.size !== 0 || expectedTags.size !== 0 || maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
         (book.title !== undefined && title !== book.title) || (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
       check(); progress(2)
       // rank=1 also compares external content, detecting silently missing or stale postings.

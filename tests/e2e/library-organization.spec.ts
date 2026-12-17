@@ -1,12 +1,25 @@
 import { _electron as electron, expect, test, type Page } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 
 const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged
   ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe')
   : require('electron') as string
+
+async function expectTag(page: Page, keyword: string, count: number, status: 'finished' | 'unread' = 'finished') {
+  const books = await page.evaluate(() => window.congRead.listBooks())
+  if (!books.ok) throw new Error(books.error.message)
+  const bookId = books.value[0]!.id
+  await expect.poll(async () => {
+    const result = await page.evaluate(input => window.congRead.search.query(input), { schemaVersion: 1 as const,
+      scope: { kind: 'book' as const, bookId }, keyword, filters: { fields: ['tag' as const], statuses: [status] } })
+    return result.ok && result.value.state === 'ready' ? result.value.total : -1
+  }, { timeout: 15_000 }).toBe(count)
+}
 
 test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除标签后书签仍可跳转', async ({}, info) => {
   test.setTimeout(60_000)
@@ -63,6 +76,8 @@ test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除�
     await page.screenshot({ path: info.outputPath('organize.png') })
     await save.press('Enter')
     await expect(organizer).toBeHidden()
+    await expectTag(page, firstTag, 1)
+    await expectTag(page, firstTag, 0, 'unread')
   } finally {
     await app.close()
   }
@@ -84,10 +99,13 @@ test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除�
     await organizer.getByRole('button', { name: '确认改名', exact: true }).press('Enter')
     await expect(tag(renamedTag)).toBeChecked()
     await expect(tag(firstTag)).toHaveCount(0)
+    await expectTag(page, renamedTag, 1)
+    await expectTag(page, firstTag, 0)
 
     await organizer.getByRole('button', { name: `删除标签《${renamedTag}》`, exact: true }).press('Enter')
     await organizer.getByRole('button', { name: '确认删除', exact: true }).press('Enter')
     await expect(tag(renamedTag)).toHaveCount(0)
+    await expectTag(page, renamedTag, 0)
     await expect(tag(longTag)).toBeChecked()
     await page.keyboard.press('Escape')
     await expect(organizer).toBeHidden()
@@ -154,4 +172,65 @@ test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除�
   } finally {
     await reopened.close()
   }
+})
+
+test('千本元数据书架启动、组合筛选和排序基准', async ({}, info) => {
+  test.setTimeout(60_000)
+  const profile = info.outputPath('metadata')
+  await mkdir(profile, { recursive: true })
+  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root],
+    env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile } })
+  const initial = await launch()
+  try { await expect((await initial.firstWindow()).getByText('书架还是空的')).toBeVisible() }
+  finally { await initial.close() }
+  const db = new DatabaseSync(path.join(profile, 'congread.sqlite'))
+  try {
+    const now = '2026-01-01T00:00:00.000Z'
+    db.exec('BEGIN')
+    const tag = randomUUID()
+    db.prepare('INSERT INTO tags(id,name,created_at,updated_at) VALUES(?,?,?,?)').run(tag, '游记', now, now)
+    const insert = db.prepare(`INSERT INTO books (id,format,title,author,imported_title,imported_author,content_hash,
+      source_encoding,original_file_name,original_path,content_length,status,imported_at)
+      VALUES (?,'txt',?,?,?,?,?,'utf-8',?,?,10,?,?)`)
+    const link = db.prepare('INSERT INTO book_tags(book_id,tag_id,created_at) VALUES(?,?,?)')
+    for (let i = 1; i <= 1000; i++) {
+      const id = randomUUID(), title = '行记' + i, author = '作者' + (i % 17)
+      insert.run(id, title, author, title, author, i.toString(16).padStart(64, '0'),
+        title + '.txt', path.join(profile, title + '.txt'), i % 2 ? 'unread' : 'finished', now)
+      if (i % 3 === 0) link.run(id, tag, now)
+    }
+    db.exec('COMMIT')
+  } finally { db.close() }
+  const start = performance.now()
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const filters = page.getByRole('group', { name: '书架筛选' })
+    await expect(filters).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('1000 本', { exact: true })).toBeVisible()
+    const startupMs = Math.round(performance.now() - start)
+    const samples = await page.evaluate(async () => {
+      const group = document.querySelector('.shelf-filters')!
+      const button = (name: string) => [...group.querySelectorAll('button')].find(item => item.textContent === name)!
+      const sort = group.querySelector('select')!
+      const results = []
+      for (const name of ['已读', '游记', '书名', '降序', '清除条件']) {
+        const before = performance.now()
+        if (name === '书名') {
+          sort.value = 'title'
+          sort.dispatchEvent(new Event('change', { bubbles: true }))
+        } else button(name).click()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        results.push({ name, ms: Math.round(performance.now() - before),
+          count: document.querySelector('.section-heading span')!.textContent,
+          first: document.querySelector('.book-card h3')!.textContent })
+      }
+      return results
+    })
+    console.log(JSON.stringify({ startupMs, samples }))
+    expect(samples.map(item => item.count)).toEqual(['500 / 1000 本', '166 / 1000 本', '166 / 1000 本', '166 / 1000 本', '1000 本'])
+    expect(samples.slice(2, 4).map(item => item.first)).toEqual(['行记996', '行记6'])
+    expect(Math.max(...samples.map(item => item.ms))).toBeLessThan(300)
+    await expect(page.getByRole('article')).toHaveCount(36)
+  } finally { await app.close() }
 })

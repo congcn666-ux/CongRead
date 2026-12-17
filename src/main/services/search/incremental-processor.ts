@@ -47,11 +47,13 @@ export function withSqliteChapterIncrementalSources(source: IncrementalIndexSour
         captured.facts.contentLength !== book.contentLength || chapter.contentHash !== book.contentHash ||
         chapter.contentLength !== book.contentLength) cancelled()
       const outline = update.fields.includes('chapter') ? chapter.documents : undefined
+      const tags = update.fields.includes('tag') ? chapter.tags : undefined
       const marks = update.fields.includes('note') ? chapter.marks : undefined
       const documents = captured.documents.filter(({ field }) =>
-        !(field === 'chapter' && outline) && !(field === 'note' && marks))
+        !(field === 'chapter' && outline) && !(field === 'note' && marks) && !(field === 'tag' && tags))
       if (outline) documents.push(...outline)
       if (marks) documents.push(...marks)
+      if (tags) documents.push(...tags)
       return { facts: { ...captured.facts, title: book.title, bookRevision: book.revision, chapterRevision: chapter.revision },
         documents, chapters: chapter }
     },
@@ -102,7 +104,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 || !isSearchText(facts.title) ||
       chapters.bookId !== facts.bookId || chapters.contentHash !== facts.contentHash ||
       chapters.contentLength !== facts.contentLength || chapters.revision !== facts.chapterRevision ||
-      !Array.isArray(chapters.documents) || (chapters.marks !== undefined && !Array.isArray(chapters.marks)))) invalid()
+      !Array.isArray(chapters.documents) || (chapters.tags !== undefined && !Array.isArray(chapters.tags)) || (chapters.marks !== undefined && !Array.isArray(chapters.marks)))) invalid()
     const stamp: IncrementalFactStamp = Object.freeze({ bookId: facts.bookId, contentHash: facts.contentHash,
       contentLength: facts.contentLength, format: 'txt', revision: facts.revision,
       ...(chapters ? { title: facts.title, bookRevision: facts.bookRevision, chapterRevision: facts.chapterRevision } : {}) })
@@ -125,8 +127,8 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       return document
     }))
     if (bodies !== (update.fields.includes('body') ? 1 : 0)) invalid()
-    for (const field of ['chapter', 'note'] as const) {
-      const expected = field === 'chapter' ? chapters?.documents : chapters?.marks
+    for (const field of ['chapter', 'note', 'tag'] as const) {
+      const expected = field === 'chapter' ? chapters?.documents : field === 'tag' ? chapters?.tags : chapters?.marks
       if (!expected || !update.fields.includes(field)) continue
       const actual = documents.filter((document) => document.field === field)
       if (actual.length !== expected.length || actual.some(({ source }, index) => {

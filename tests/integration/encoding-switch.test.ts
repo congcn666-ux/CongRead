@@ -12,7 +12,6 @@ import { createSqliteRepositoryContext, type SqliteRepositoryContext } from '../
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { recoverEncodingSwitches, switchEncoding } from '../../src/main/services/encoding-switch'
 import { POST_IMPORT_FILE } from '../../src/main/services/import/post-processing'
-import { withAnnotationSources } from '../../src/main/services/search/annotation-sources'
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { captureChapterSearchSources } from '../../src/main/services/search/chapter-sources'
 import { assertSearchCacheIntegrity } from '../../src/main/services/search/integrity'
@@ -143,13 +142,15 @@ async function locatedBook(before: string) {
 }
 
 async function indexedMarks(db: SqliteRepositoryContext, id: string) {
-  const sources = withAnnotationSources(captureChapterSearchSources(db.chapters, id), readSearchMarks(connection.database, id))
+  const sources = captureChapterSearchSources(db.chapters, id, key => readSearchMarks(connection.database, key), key => db.tags.searchTags(key))
   const published = await (await SearchCacheFiles.open(root)).inspectPublished(id)
   expect(published).not.toBeNull()
   const reader = new DatabaseConnection(published!.filename, 1000, 'DELETE').open()
   try {
     expect(reader.database.prepare('SELECT chapter_revision FROM search_books WHERE book_id = ?').get(id))
       .toEqual({ chapter_revision: sources.revision })
+    expect(reader.database.prepare("SELECT body FROM search_chunks WHERE book_id = ? AND field = 'tag' ORDER BY source_id").all(id))
+      .toEqual(db.tags.searchTags(id).map(tag => ({ body: tag.name })))
     return reader.database.prepare(`SELECT body, source_id AS sourceId, json_extract(locator_json, '$.offset') AS offset
       FROM search_chunks WHERE book_id = ? AND field = 'note'`).all(id)
   } finally { reader.close() }
@@ -162,6 +163,7 @@ it('变长编码迁移进度、相邻书签、范围及笔记，提交故障后�
   await db.library.updateProgress(id, start)
   mark('a', start)
   mark('b', start + 1)
+  db.tags.setForBook(id, [db.tags.create('跨编码标签').id])
   mark('c', start, 'note', start + 6)
   mark('d', start, 'highlight', start + 6)
   mark('e', start, 'underline', start + 6)

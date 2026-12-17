@@ -142,7 +142,7 @@ export class SearchMaintenance {
             current()
             await this.refreshChapters({ bookId: job.bookId, contentHash: facts.contentHash,
               expectedContentHash: facts.contentHash, expectedGeneration: generation,
-              fields: chapters?.marks ? ['chapter', 'note'] : ['chapter'] }, {
+              fields: ['chapter', ...(chapters?.marks ? ['note' as const] : []), ...(chapters?.tags ? ['tag' as const] : [])] }, {
               signal: context.signal,
               reportProgress: () => context.reportProgress({ completedUnits: 3, totalUnits: 9 }),
               enterCommit: () => { enteredCommit = true; current(); return context.enterCommit() },

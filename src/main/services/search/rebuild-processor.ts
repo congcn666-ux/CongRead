@@ -67,6 +67,7 @@ export async function buildVerifiedSearchCache(workspace: SearchCacheWorkspace, 
     { field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
     ...(chapters?.documents ?? []),
     ...(chapters?.marks ?? []),
+    ...(chapters?.tags ?? []),
   ]
   await runWorker(workerFile, { ...capability, ...(chapters ? { chapterRevision: chapters.revision } : {}), documents }, signal, () => progress(1))
   current(); progress(2)

@@ -39,9 +39,9 @@ export interface SettingsRepositoryContract {
 export interface LibraryOrganizationRepositoryContract {
   shelfPage(request: PageRequest): PageResponse<ShelfBook>
   tagPage(request: PageRequest): PageResponse<Tag>
-  organize(request: OrganizeRequest): OrganizeRequest
-  saveTag(request: SaveTagRequest): Tag
-  deleteTag(request: DeleteTagRequest): { deleted: boolean }
+  organize(request: OrganizeRequest, committed?: (bookId: string) => void): OrganizeRequest
+  saveTag(request: SaveTagRequest, committed?: (bookId: string) => void): Tag
+  deleteTag(request: DeleteTagRequest, committed?: (bookId: string) => void): { deleted: boolean }
 }
 
 export interface RepositoryContext {

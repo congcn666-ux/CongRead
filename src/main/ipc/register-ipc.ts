@@ -55,7 +55,7 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
 }
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
-  runEncodingSwitch?: RunEncodingSwitch, onMarksCommitted?: (bookId: string) => void) {
+  runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
@@ -140,7 +140,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onMarksCommitted)
+  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted)
   register(V1_IPC_CHANNELS.annotations.create, annotations.create)
   register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
   register(V1_IPC_CHANNELS.annotations.update, annotations.update)
@@ -151,7 +151,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 
-  const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed)
+  const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted)
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
   register(V1_IPC_CHANNELS.library.organize, organization.organize)

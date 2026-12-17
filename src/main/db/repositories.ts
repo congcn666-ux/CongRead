@@ -1,6 +1,6 @@
 import type { BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
-import { isBookRecord, isBookStatus, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
+import { isBookRecord, isBookStatus, normalizeTagName, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
 import { SqliteTagsRepository } from './tags-repository'
 import type { ShelfBook } from '../../shared/domain'
@@ -645,13 +645,29 @@ export function createSqliteRepositoryContext(
   const libraryOrganization: LibraryOrganizationRepositoryContract = {
     shelfPage: request => books.shelfPage(request),
     tagPage: request => tags.page(request),
-    organize: ({ bookId, status, tagIds }) => connection.transaction(db => ({
-      bookId,
-      status: books.setStatus(bookId, status),
-      tagIds: tags.setForBookInTransaction(db, bookId, tagIds),
-    })),
-    saveTag: ({ id, name }) => id === null ? tags.create(name) : tags.rename(id, name),
-    deleteTag: ({ id }) => ({ deleted: tags.delete(id) }),
+    organize: ({ bookId, status, tagIds }, committed) => {
+      const changed = connection.transaction(db => {
+        const before = db.prepare('SELECT status FROM books WHERE id = ?').get(bookId)
+        if (before?.status !== status) books.setStatus(bookId, status)
+        const result = tags.setForBookInTransaction(db, bookId, tagIds)
+        return { ids: result.ids, dirty: before?.status !== status || result.changed }
+      })
+      if (changed.dirty) committed?.(bookId)
+      return { bookId, status, tagIds: changed.ids }
+    },
+    saveTag: ({ id, name }, committed) => {
+      if (id === null) return tags.create(name)
+      const affected = tags.affectedBooks(id, normalizeTagName(name))
+      const tag = tags.rename(id, name)
+      if (committed) affected.forEach(bookId => committed(bookId))
+      return tag
+    },
+    deleteTag: ({ id }, committed) => {
+      const affected = tags.affectedBooks(id, null)
+      const deleted = tags.delete(id)
+      if (deleted && committed) affected.forEach(bookId => committed(bookId))
+      return { deleted }
+    },
   }
   const readerSettings = new SqliteReaderSettingsRepository(connection, now)
   const library = new SqliteLibraryRepository(books)

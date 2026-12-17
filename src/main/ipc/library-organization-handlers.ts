@@ -34,7 +34,8 @@ function errorCode(error: unknown): OrganizationError {
   return 'INTERNAL_ERROR'
 }
 
-export function libraryOrganizationHandlers(repository: LibraryOrganizationRepositoryContract | undefined, isDisposed: () => boolean) {
+export function libraryOrganizationHandlers(repository: LibraryOrganizationRepositoryContract | undefined, isDisposed: () => boolean,
+  committed?: (bookId: string) => void) {
   const handle = <Request>(channel: OrganizationChannel, run: (repository: LibraryOrganizationRepositoryContract, request: Request) => unknown) =>
     async (event: IpcMainInvokeEvent, request: unknown): Promise<IpcResult<unknown>> => {
       try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }
@@ -53,8 +54,8 @@ export function libraryOrganizationHandlers(repository: LibraryOrganizationRepos
   return {
     shelfPage: handle(library.shelfPage, (repo, request: PageRequest) => repo.shelfPage(request)),
     tagPage: handle(library.tagPage, (repo, request: PageRequest) => repo.tagPage(request)),
-    organize: handle(library.organize, (repo, request: OrganizeRequest) => repo.organize(request)),
-    saveTag: handle(library.saveTag, (repo, request: SaveTagRequest) => repo.saveTag(request)),
-    deleteTag: handle(library.deleteTag, (repo, request: DeleteTagRequest) => repo.deleteTag(request)),
+    organize: handle(library.organize, (repo, request: OrganizeRequest) => repo.organize(request, committed)),
+    saveTag: handle(library.saveTag, (repo, request: SaveTagRequest) => repo.saveTag(request, committed)),
+    deleteTag: handle(library.deleteTag, (repo, request: DeleteTagRequest) => repo.deleteTag(request, committed)),
   }
 }

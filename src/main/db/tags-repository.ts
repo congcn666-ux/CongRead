@@ -18,6 +18,17 @@ function decodeTag({ id, name }: Record<string, unknown>): Tag {
 export class SqliteTagsRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string) {}
 
+  searchTags(bookId: string): Tag[] {
+    return this.connection.run(db => db.prepare(`SELECT t.id, t.name FROM tags t
+      JOIN book_tags bt ON bt.tag_id = t.id WHERE bt.book_id = ? ORDER BY t.id`).all(bookId).map(decodeTag))
+  }
+
+  affectedBooks(id: string, nextName: string | null): string[] {
+    return this.connection.run(db => db.prepare(`SELECT b.id FROM books b JOIN book_tags bt ON b.id = bt.book_id
+      JOIN tags t ON t.id = bt.tag_id WHERE t.id = ? AND b.deleted_at IS NULL AND t.name IS NOT ? COLLATE BINARY`)
+      .all(id, nextName).map(row => String(row.id)))
+  }
+
   list(): Tag[] {
     return this.connection.run(db => db.prepare('SELECT id, name FROM tags ORDER BY name COLLATE NOCASE').all()
       .map(decodeTag))
@@ -59,10 +70,10 @@ export class SqliteTagsRepository {
   }
 
   setForBook(bookId: string, ids: readonly string[]): string[] {
-    return this.connection.transaction(db => this.setForBookInTransaction(db, bookId, ids))
+    return this.connection.transaction(db => this.setForBookInTransaction(db, bookId, ids).ids)
   }
 
-  setForBookInTransaction(db: DatabaseSync, bookId: string, ids: readonly string[]): string[] {
+  setForBookInTransaction(db: DatabaseSync, bookId: string, ids: readonly string[]) {
     if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id)) {
       throw new AppError('INVALID_REQUEST', '标签列表无效。')
     }
@@ -74,11 +85,11 @@ export class SqliteTagsRepository {
     const json = JSON.stringify(selected)
     const count = db.prepare('SELECT count(*) AS n FROM tags WHERE id IN (SELECT value FROM json_each(?))').get(json)
     if (count?.n !== selected.length) throw new AppError('INVALID_REQUEST', '所选标签已不存在。')
-    db.prepare('DELETE FROM book_tags WHERE book_id = ? AND tag_id NOT IN (SELECT value FROM json_each(?))').run(bookId, json)
-    db.prepare(`INSERT INTO book_tags(book_id, tag_id, created_at)
+    const removed = db.prepare('DELETE FROM book_tags WHERE book_id = ? AND tag_id NOT IN (SELECT value FROM json_each(?))').run(bookId, json)
+    const added = db.prepare(`INSERT INTO book_tags(book_id, tag_id, created_at)
       SELECT ?, value, ? FROM json_each(?) WHERE value NOT IN (SELECT tag_id FROM book_tags WHERE book_id = ?)`)
       .run(bookId, this.now(), json, bookId)
-    return selected
+    return { ids: selected, changed: !!(removed.changes || added.changes) }
   }
 
   delete(id: string): boolean {

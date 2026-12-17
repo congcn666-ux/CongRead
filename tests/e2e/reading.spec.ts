@@ -96,7 +96,8 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   expect(savedScrollTop).toBeGreaterThan(0)
 
   await page.getByRole('button', { name: /书架/ }).click()
-  await expect(page.getByText(/已读/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开《长夜样书》' })
+    .getByText('已读 100.0%', { exact: true })).toBeVisible()
   await electronApp.close()
 
   ;({ electronApp, page } = await launchApp(userDataPath))

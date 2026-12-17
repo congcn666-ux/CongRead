@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import type { Tag } from '../../../shared/domain'
+import { createTxtLocator } from '../../../shared/locator'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
 import { isSearchIdentifier } from '../../../shared/search'
 import { createTxtChapterId, MAX_CHAPTER_PAGE_SIZE, type SqliteChaptersRepository } from '../../db/chapters-repository'
@@ -22,6 +24,7 @@ export interface ChapterSearchSources {
   /** Includes the actual visible source IDs, titles and offsets, not just row count. */
   readonly revision: string
   readonly documents: readonly ChapterDocument[]
+  readonly tags?: readonly ChapterDocument[]
   readonly marks?: readonly ChapterDocument[]
 }
 function changed(): never { throw new AppError('CANCELLED', '章节搜索来源已变化，请重试。') }
@@ -30,13 +33,22 @@ function digest(value: unknown): string { return createHash('sha256').update(JSO
 
 /** Main-only bounded capture. Never reads body bytes, never manufactures an empty completed outline. */
 export function captureChapterSearchSources(repository: ChapterRepository, bookId: string,
-  marks?: (bookId: string) => readonly SearchMark[]): ChapterSearchSources {
+  marks?: (bookId: string) => readonly SearchMark[], tags?: (bookId: string) => readonly Tag[]): ChapterSearchSources {
   const read = () => {
     const chapters = capture(repository, bookId)
-    return marks ? withAnnotationSources(chapters, marks(bookId)) : chapters
+    const annotated = marks ? withAnnotationSources(chapters, marks(bookId)) : chapters
+    return tags ? withTagSources(annotated, tags(bookId)) : annotated
   }
   return repository.withReadSnapshot ? repository.withReadSnapshot(read) : read()
 }
+export function withTagSources(chapters: ChapterSearchSources, tags: readonly Tag[]): ChapterSearchSources {
+  const locator = Object.freeze(createTxtLocator(0, chapters.contentLength))
+  const documents = tags.map(({ id, name }) => Object.freeze({ field: 'tag' as const,
+    source: Object.freeze({ id: 'tag:' + id, bookId: chapters.bookId, text: name, locator }) }))
+  return Object.freeze({ ...chapters, tags: Object.freeze(documents),
+    revision: tags.length ? digest([chapters.revision, tags.map(tag => [tag.id, tag.name])]) : chapters.revision })
+}
+
 function capture(repository: ChapterRepository, bookId: string): ChapterSearchSources {
   if (!isSearchIdentifier(bookId)) invalid()
   const before = repository.getSnapshot(bookId)

@@ -42,7 +42,8 @@ function run(input: IndexWorkerInput): void {
   const facts = input?.expectedFacts
   const expectedKeys = facts?.chapterRevision === undefined
     ? ['title', 'contentLength']
-    : ['title', 'contentLength', 'chapterRevision', 'chapters', ...(facts.marks === undefined ? [] : ['marks'])]
+    : ['title', 'contentLength', 'chapterRevision', 'chapters', ...(facts.marks === undefined ? [] : ['marks']),
+      ...(facts.tags === undefined ? [] : ['tags'])]
   if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
     Object.keys(facts).length !== expectedKeys.length || !expectedKeys.every((key) => Object.hasOwn(facts, key)) ||
     typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||

@@ -97,6 +97,7 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
         locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
       if (chapters) documents.push(...chapters.documents)
       if (chapters?.marks) documents.push(...chapters.marks)
+      if (chapters?.tags) documents.push(...chapters.tags)
       cancelled(context.signal)
       current()
       workspace = await cache.create(book.id, book.contentHash)

@@ -47,9 +47,10 @@ function register(root: string, repositories?: Parameters<typeof registerIpcHand
   const revoke = trustIpcWebContents(sender as never, {
     mainBundleDirectory: path.resolve('.vite/build'), rendererName: 'main_window', devServerUrl: frame.url,
   })
-  const dispose = registerIpcHandlers(root, repositories)
+  const committed = vi.fn()
+  const dispose = registerIpcHandlers(root, repositories, undefined, undefined, committed)
   cleanups.push(revoke, dispose)
-  return { dispose, event, frame, revoke, invoke: (channel: string, input: unknown) => handlers.get(channel)!(event, input) }
+  return { dispose, event, frame, revoke, committed, invoke: (channel: string, input: unknown) => handlers.get(channel)!(event, input) }
 }
 
 async function setup() {
@@ -62,6 +63,27 @@ async function setup() {
 }
 
 describe('书架组织 IPC', () => {
+  it('提交后仅通知受影响的书籍，重复提交和冲突不通知', async () => {
+    const { context, invoke, committed } = await setup()
+    const tag = context.tags.create('Tag')
+    context.tags.create('占用')
+    context.tags.setForBook(other.id, [tag.id])
+    const request = { bookId: book.id, status: 'finished', tagIds: [tag.id] }
+    await invoke(library.organize, request)
+    await invoke(library.organize, request)
+    await invoke(library.saveTag, tag)
+    await invoke(library.saveTag, { id: tag.id, name: '占用' })
+    expect(committed.mock.calls).toEqual([[book.id]])
+    await invoke(library.organize, { ...request, status: 'unread' })
+    expect(committed.mock.calls).toEqual([[book.id], [book.id]])
+    for (const action of [() => invoke(library.saveTag, { id: tag.id, name: 'tag' }),
+      () => invoke(library.deleteTag, { id: tag.id })]) {
+      committed.mockClear()
+      await action()
+      expect(committed.mock.calls.flat().sort()).toEqual([book.id, other.id])
+    }
+  })
+
   it('按 ID 分页读取书架和标签，返回规范化名称，重命名后游标仍可继续', async () => {
     const { context, invoke } = await setup()
     const tag = context.tags.create('文学')
