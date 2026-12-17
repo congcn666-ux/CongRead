@@ -8,7 +8,7 @@ import { openBookCanonical } from '../../services/chapters/canonical-capability'
 import { digestCanonicalFile } from '../../services/import/digest'
 import { ImportError } from '../../services/import/errors'
 import { openImportSource, openStoredTxtSource, type OpenedImportSource } from '../../services/import/source'
-import { readCanonicalTxt } from './stream'
+import { checkTxtAbort, readCanonicalTxt } from './stream'
 
 async function matchesBook(source: OpenedImportSource, book: Book, signal: AbortSignal, copy?: FileHandle) {
   const hash = createHash('sha256')
@@ -23,9 +23,9 @@ async function matchesBook(source: OpenedImportSource, book: Book, signal: Abort
 }
 
 /** Keep the verified handle open for the caller, including when another request published first. */
-export async function openEncodingSource(userData: string, book: Book): Promise<OpenedImportSource | Exclude<EncodingSourceState, 'available'>> {
+export async function openEncodingSource(userData: string, book: Book, signal = new AbortController().signal): Promise<OpenedImportSource | Exclude<EncodingSourceState, 'available'>> {
   const directory = path.join(userData, 'books', book.id)
-  const signal = new AbortController().signal
+  checkTxtAbort(signal)
   let canonical: ReturnType<typeof openBookCanonical> | undefined
   let source: OpenedImportSource | undefined
   try {
@@ -48,6 +48,7 @@ export async function openEncodingSource(userData: string, book: Book): Promise<
     source = undefined
     return verified
   } catch (error) {
+    checkTxtAbort(signal)
     if (error instanceof ImportError && error.code === 'FILE_NOT_FOUND') return 'missing'
     return 'invalid'
   } finally {

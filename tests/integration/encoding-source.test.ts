@@ -3,6 +3,8 @@ import { link, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'no
 import os from 'node:os'
 import path from 'node:path'
 import iconv from 'iconv-lite'
+import { createHash } from 'node:crypto'
+import { withEncodingStage } from '../../src/main/formats/txt/encoding-stage'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
@@ -46,6 +48,41 @@ describe.each(['json', 'sqlite'] as const)('%s TXT 重解码来源', (backend) =
     expect((await readdir(directory)).sort()).toEqual(hasCopy ? ['content.txt', 'source.bin'] : ['content.txt'])
     expect(await readdir(path.dirname(directory))).toEqual([id])
   }
+
+  it('跨块重建 BIG5 只生成临时正文，下游失败后清理并保留原书', async () => {
+    const input = '繁體中文\r\n閱讀測試'.repeat(5000)
+    const raw = iconv.encode(input, 'big5')
+    const expected = input.replaceAll('\r\n', '\n')
+    await writeFile(original, raw)
+    const current = await service.import(original)
+    const dir = path.join(root, 'data', 'books', current.id)
+    const entries = await readdir(dir)
+    const before = await service.read(current.id)
+    await expect(withEncodingStage(path.join(root, 'data'), current, 'big5', new AbortController().signal,
+      async ({ file, book }) => {
+        expect(path.dirname(path.dirname(file))).toBe(dir)
+        expect(await readFile(file, 'utf8')).toBe(expected)
+        expect(book).toMatchObject({ sourceEncoding: 'big5', contentLength: expected.length,
+          contentHash: createHash('sha256').update(expected).digest('hex') })
+        expect(await service.read(current.id)).toEqual(before)
+        throw new Error('停止发布')
+      })).rejects.toThrow('停止发布')
+    expect(await readdir(dir)).toEqual(entries)
+    expect(await readFile(original)).toEqual(raw)
+    expect(await readFile(path.join(dir, 'source.bin'))).toEqual(raw)
+    expect(await service.read(current.id)).toEqual(before)
+  })
+
+  it('取消和错误编码均不会提交或留下临时文件', async () => {
+    const { book } = await service.read(id)
+    const controller = new AbortController()
+    const run = () => withEncodingStage(path.join(root, 'data'), book, 'utf-8', controller.signal,
+      async () => { throw new Error('不应进入发布') })
+    await expect(run()).rejects.toMatchObject({ code: 'DECODE_FAILED' })
+    controller.abort()
+    await expect(run()).rejects.toMatchObject({ code: 'CANCELLED' })
+    await checkReading(true)
+  })
 
   it('原文件移走后仍可使用新导入的受控原始字节', async () => {
     await rm(original)
