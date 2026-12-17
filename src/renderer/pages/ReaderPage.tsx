@@ -27,6 +27,26 @@ function quoteFontFamily(fontFamily: string): string {
   return '"' + escaped + '"'
 }
 
+// Find the first line whose glyphs are at least half visible. A Range and the
+// source blocks both count UTF-16 units, including spaces and surrogate pairs.
+function visibleLineOffset(scroll: HTMLElement, index: number): number | null {
+  const text = scroll.querySelector(`[data-index="${index}"]`)?.firstChild
+  if (!(text instanceof Text)) return null
+  const range = document.createRange()
+  if (!range.getBoundingClientRect) return 0
+  const top = scroll.getBoundingClientRect().top
+  let low = 0, high = text.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    range.setStart(text, mid)
+    range.setEnd(text, mid + 1)
+    const rect = range.getBoundingClientRect()
+    if (rect.top + rect.height / 2 < top) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
 export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const {
     selectedBookId,
@@ -84,7 +104,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const saveRevisionRef = useRef(0)
   const exactAnchorRef = useRef(false)
   const programmaticTopRef = useRef(0)
-  const fontReflowRef = useRef<{ revision: number; measured: boolean } | null>(null)
+  const reflowRevisionRef = useRef<number | null>(null)
+  const pendingLineRef = useRef<number | null>(null)
   const positionFrameRef = useRef<number | null>(null)
   const contentHashRef = useRef<string | null>(null)
   const chapterPositionListeners = useRef(new Set<() => void>())
@@ -156,7 +177,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     contentHashRef.current = null
     publishChapterPosition()
     exactAnchorRef.current = false
-    fontReflowRef.current = null
+    reflowRevisionRef.current = null
+    pendingLineRef.current = null
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
     setPanel(null)
@@ -193,7 +215,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     const session = sessionRevisionRef.current
     const index = findBlockIndexForOffset(blocks, anchor)
     const block = blocks[index]
-    const reflow = fontReflowRef.current
+    pendingLineRef.current = null
     exactAnchorRef.current = true
     virtualizer.scrollToIndex(index, { align: 'start' })
     programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
@@ -222,7 +244,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
       }
       if (!stable && ++attempts < 12) positionFrameRef.current = requestAnimationFrame(refine)
-      else if (reflow?.measured && reflow === fontReflowRef.current) fontReflowRef.current = null
+      else reflowRevisionRef.current = null
     }
     if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     positionFrameRef.current = requestAnimationFrame(refine)
@@ -242,15 +264,50 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     return () => cancelAnimationFrame(frame)
   }, [blocks, content, virtualizer, selectedBookId, positionAt])
 
-  useEffect(() => {
-    if (!exactAnchorRef.current) return
-    const revision = scrollRevisionRef.current
-    const anchor = pendingAnchorRef.current
-    const frame = requestAnimationFrame(() => {
-      if (scrollRevisionRef.current === revision && exactAnchorRef.current) positionAt(anchor, revision)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [panel, positionAt])
+  const layoutContentRef = useRef<BookContent | null>(null)
+  useLayoutEffect(() => {
+    const initial = layoutContentRef.current !== visibleContent
+    layoutContentRef.current = visibleContent
+    const article = scrollElementRef.current?.querySelector('article')
+    if (!visibleContent || !article) return
+    let frame: number | null = null
+    const reflow = () => {
+      const revision = scrollRevisionRef.current
+      const anchor = pendingAnchorRef.current
+      reflowRevisionRef.current = anchor > 0 ? revision : null
+      if (frame !== null) cancelAnimationFrame(frame)
+      if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
+      frame = requestAnimationFrame(() => {
+        frame = null
+        // Drop stale offscreen estimates, then restore mounted heights even if
+        // their ResizeObserver already delivered the new measurements.
+        const rows = article.querySelectorAll<HTMLParagraphElement>('.text-block[data-index]')
+        const sizes = Array.from(rows, (row) => [Number(row.dataset.index), row.offsetHeight] as const)
+        virtualizer.measure()
+        virtualizer.getTotalSize()
+        for (const [index, height] of sizes) {
+          if (height > 0) virtualizer.resizeItem(index, height)
+        }
+        virtualizer.getTotalSize()
+        if (revision !== scrollRevisionRef.current) return
+        if (anchor > 0) positionAt(anchor, revision)
+        else virtualizer.scrollToIndex(0, { align: 'start' })
+      })
+    }
+    if (!initial) reflow()
+    let width = article.clientWidth
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+      if (width === article.clientWidth) return
+      width = article.clientWidth
+      reflow()
+    }) : null
+    resize?.observe(article)
+    return () => {
+      resize?.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+  }, [visibleContent, typography.fontFamily, typography.fontSize, typography.lineHeight,
+    typography.paragraphSpacing, typography.contentWidth, typography.textAlign])
 
   useEffect(() => {
     const flush = () => void saveProgress()
@@ -265,14 +322,27 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
 
   useEffect(() => setCloseFlush(saveProgress), [saveProgress])
 
+  // A large scrollbar jump can arrive before the target row is mounted.
+  useLayoutEffect(() => {
+    const index = pendingLineRef.current
+    const scroll = scrollElementRef.current
+    if (index === null || !scroll) return
+    const offset = visibleLineOffset(scroll, index)
+    if (offset === null) return
+    pendingLineRef.current = null
+    pendingAnchorRef.current = blocks[index].startOffset + offset
+    publishChapterPosition()
+  }, [virtualItems, blocks, publishChapterPosition])
+
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
     // Font/layout changes can clamp scrollTop without calling scrollToFn. Keep the
     // text anchor through measurement and refinement. Input invalidates its revision.
-    if (exactAnchorRef.current && (fontReflowRef.current?.revision === scrollRevisionRef.current ||
+    if (exactAnchorRef.current && (reflowRevisionRef.current === scrollRevisionRef.current ||
       Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1)) return
     exactAnchorRef.current = false
+    pendingLineRef.current = null
     scrollRevisionRef.current += 1
     const scrollTop = scrollElement.scrollTop
     const scrollableDistance = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight)
@@ -292,41 +362,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       pendingAnchorRef.current = content.text.length
       scheduleSave()
     } else if (visible && blocks[visible.index]) {
-      pendingAnchorRef.current = blocks[visible.index].startOffset
+      const offset = visibleLineOffset(scrollElement, visible.index)
+      if (offset === null) pendingLineRef.current = visible.index
+      pendingAnchorRef.current = blocks[visible.index].startOffset + (offset ?? 0)
       scheduleSave()
     }
     publishChapterPosition()
-  }
-
-  const changeFontSize = async (nextSize: number) => {
-    const anchor = pendingAnchorRef.current
-    const revision = scrollRevisionRef.current
-    const bookId = selectedBookId
-    const session = sessionRevisionRef.current
-    const reflow = exactAnchorRef.current ? { revision, measured: false } : null
-    fontReflowRef.current = reflow
-    await setFontSize(clampFontSize(nextSize))
-    requestAnimationFrame(() => {
-      if (activeBookRef.current !== bookId || sessionRevisionRef.current !== session) return
-      if (reflow && fontReflowRef.current !== reflow) return
-      const paragraphs = scrollElementRef.current?.querySelectorAll<HTMLParagraphElement>('.text-block[data-index]')
-      if (!paragraphs) return
-      // Reset offscreen estimates but retain the new heights of mounted rows. Their
-      // ResizeObserver may have fired before the settings write finished.
-      const mountedSizes = Array.from(paragraphs, (row) => [Number(row.dataset.index), row.offsetHeight] as const)
-      virtualizer.measure()
-      virtualizer.getTotalSize()
-      for (const [index, height] of mountedSizes) {
-        if (height > 0) virtualizer.resizeItem(index, height)
-      }
-      virtualizer.getTotalSize()
-      if (scrollRevisionRef.current === revision) {
-        if (reflow) {
-          reflow.measured = true
-          positionAt(anchor, revision)
-        } else virtualizer.scrollToIndex(findBlockIndexForOffset(blocks, anchor), { align: 'start' })
-      }
-    })
   }
 
   const manualInput = () => {
@@ -485,7 +526,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
               type="button"
               aria-label="减小字号"
               disabled={Boolean(typographyForm) || fontSize <= MIN_FONT_SIZE}
-              onClick={() => void changeFontSize(fontSize - 2)}
+              onClick={() => void setFontSize(clampFontSize(fontSize - 2))}
             >A</button>
             <span aria-live="polite">{typography.fontSize}</span>
             <button
@@ -493,7 +534,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
               type="button"
               aria-label="增大字号"
               disabled={Boolean(typographyForm) || fontSize >= MAX_FONT_SIZE}
-              onClick={() => void changeFontSize(fontSize + 2)}
+              onClick={() => void setFontSize(clampFontSize(fontSize + 2))}
             >A</button>
           </div>
           <span className="reading-progress-label">{Math.round(readingPercentage)}%</span>

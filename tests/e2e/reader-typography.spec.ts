@@ -16,6 +16,70 @@ async function setSize(app: ElectronApplication, width: number, height: number) 
     [width, height] as const)
 }
 
+test('长段中手动滚动后，预览、撤销、调整窗口和续读保留同一行原文', async ({}, info) => {
+  const source = info.outputPath(title + '.txt')
+  await mkdir(path.dirname(source), { recursive: true })
+  await writeFile(source, '夜航🚀沿岸的灯光逐渐远去，海面映着月光。'.repeat(800))
+  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
+    CONGREAD_E2E_IMPORT_PATH: source,
+  } })
+  try {
+    const page = await app.firstWindow()
+    await setSize(app, 1080, 800)
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    const open = page.getByRole('button', { name: `打开《${title}》` })
+    await open.press('Enter')
+    const row = page.locator('.text-block[data-index="0"]')
+    await expect(row).toBeVisible()
+    const offset = await row.evaluate(async (p) => {
+      const scroll = p.closest('.reader-scroll')!
+      const range = document.createRange()
+      const top = (index: number) => {
+        range.setStart(p.firstChild!, index)
+        range.setEnd(p.firstChild!, index + 1)
+        return range.getBoundingClientRect().top
+      }
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      const y = top(800)
+      let start = 800
+      while (start > 0 && Math.abs(top(start - 1) - y) < 4) start--
+      scroll.scrollTop += top(start) - scroll.getBoundingClientRect().top
+      return start
+    })
+    expect(offset).toBeGreaterThan(700)
+    const anchored = () => expect.poll(() => row.evaluate((p, index) => {
+      const range = document.createRange()
+      range.setStart(p.firstChild!, index)
+      range.setEnd(p.firstChild!, index + 1)
+      return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
+    }, offset)).toBeLessThan(3)
+    const saved = () => expect.poll(() => page.evaluate(async () => {
+      const books = await window.congRead.listBooks()
+      return books.ok && books.value[0].progress.anchorOffset
+    })).toBe(offset)
+    await saved()
+    await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+    await anchored()
+    const size = page.getByRole('spinbutton', { name: '字号' })
+    await size.fill('32')
+    await expect(row).toHaveCSS('font-size', '32px')
+    await anchored()
+    await size.press('Escape')
+    await expect(row).toHaveCSS('font-size', '20px')
+    await anchored()
+    await setSize(app, 760, 560)
+    await expect.poll(() => row.evaluate(p => p.clientWidth)).toBeLessThan(740)
+    await anchored()
+    await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+    await expect(open).toBeVisible()
+    await saved()
+    await open.press('Enter')
+    await anchored()
+  } finally { await app.close() }
+})
+
 test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复', async ({}, info) => {
   const data = info.outputPath('user-data')
   const source = info.outputPath(title + '.txt')

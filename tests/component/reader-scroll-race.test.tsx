@@ -52,6 +52,88 @@ async function openExactPosition() {
   virtualizer.scrollToIndex.mockClear()
   return reader
 }
+
+async function openWrappedText() {
+  const text = '甲🚀乙'.repeat(200)
+  vi.mocked(window.congRead.readBook).mockResolvedValueOnce({ ok: true, value: {
+    book: { ...book, contentLength: text.length }, text,
+  } })
+  const reader = await open()
+  await settleFrames()
+  virtualizer.scrollToIndex.mockClear()
+  const layout = { unitsPerLine: 20, height: 20 }
+  const createRange = document.createRange.bind(document)
+  vi.spyOn(document, 'createRange').mockImplementation(() => {
+    const range = createRange()
+    range.getBoundingClientRect = () => {
+      const y = Math.floor(range.startOffset / layout.unitsPerLine) * layout.height
+      return new DOMRect(0, y - reader.scrollTop, 10, layout.height)
+    }
+    return range
+  })
+  reader.scrollTop = 201
+  fireEvent.scroll(reader)
+  return { reader, layout }
+}
+
+describe('阅读排版重排', () => {
+  it('普通滚动记录长段可见行而非块首，六项预览和取消均恢复同一 UTF-16 字符', async () => {
+    const { reader, layout } = await openWrappedText()
+    const anchor = { bookId: book.id, anchorOffset: 200 }
+    fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith(anchor)
+    fireEvent.click(screen.getByRole('button', { name: '排版' }))
+    for (const [name, value] of [
+      ['字体', 'Georgia'], ['字号', '22'], ['行高', '2.1'], ['段距', '2'], ['正文宽度', '500'], ['对齐方式', 'justify'],
+    ]) {
+      layout.height += 2
+      layout.unitsPerLine = 16
+      fireEvent.change(screen.getByLabelText(name), { target: { value } })
+      await settleFrames()
+      expect(reader.scrollTop).toBe(12 * layout.height)
+      fireEvent.scroll(reader)
+      fireEvent.blur(window)
+      expect(window.congRead.updateProgress).toHaveBeenLastCalledWith(anchor)
+    }
+    layout.height = layout.unitsPerLine = 20
+    fireEvent.click(screen.getByRole('button', { name: '关闭排版设置' }))
+    await settleFrames()
+    expect(reader.scrollTop).toBe(200)
+    expect(virtualizer.measure).toHaveBeenCalledTimes(7)
+  })
+
+  it('合并正文宽度变化，忽略仅高度变化，并在新输入后停止精调', async () => {
+    let resize!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback }
+      observe() {}
+      disconnect() {}
+    })
+    const { reader, layout } = await openWrappedText()
+    const article = reader.querySelector('article')!
+    Object.defineProperty(article, 'clientWidth', { configurable: true, value: 480 })
+    resize()
+    Object.defineProperty(article, 'clientWidth', { configurable: true, value: 320 })
+    layout.unitsPerLine = 8
+    resize()
+    await settleFrames()
+    expect(reader.scrollTop).toBe(500)
+    resize()
+    await settleFrames()
+    expect(virtualizer.measure).toHaveBeenCalledOnce()
+    Object.defineProperty(article, 'clientWidth', { configurable: true, value: 640 })
+    layout.unitsPerLine = 16
+    resize()
+    await flushFrames()
+    fireEvent.wheel(reader)
+    scroll(reader)
+    await settleFrames()
+    expect(reader.scrollTop).toBe(400)
+    fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 320 })
+  })
+})
+
 describe('阅读定位回调不能覆盖更晚滚动', () => {
   it('没有新滚动时仍恢复原定位', async () => {
     await open(); await flushFrames()
