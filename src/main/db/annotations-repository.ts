@@ -11,6 +11,8 @@ import { AppError } from '../services/errors'
 import { readBookContentFacts, readChapterSnapshot, readStoredChapters, type ChapterBookSnapshot } from './chapters-repository'
 import { DatabaseConnection, StorageError } from './connection'
 import type { SearchMark } from '../services/search/annotation-sources'
+import { exportEntries, type BookExport } from '../services/export/book'
+import { MAX_TXT_CHAPTERS } from '../services/chapters/outline'
 
 type BookContentFacts = ReturnType<typeof readBookContentFacts>
 type AnnotationKey = Pick<AnnotationRecord, 'createdAt' | 'id'>
@@ -120,6 +122,26 @@ export function readSearchMarks(db: DatabaseSync, bookId: string): SearchMark[] 
 }
 
 export class SqliteAnnotationsRepository {
+  exportBook(bookId: string): BookExport {
+    return this.connection.transaction(db => {
+      const book = readChapterSnapshot(db, bookId)
+      requireTxt(book)
+      const metadata = db.prepare('SELECT title, author FROM books WHERE id = ?').get(bookId)
+      if (typeof metadata?.title !== 'string' || !(metadata.author === null || typeof metadata.author === 'string')) {
+        throw new StorageError('CORRUPT')
+      }
+      const chapters = book.state === 'ready' ? readStoredChapters(db, book, null, false, MAX_TXT_CHAPTERS) : []
+      const records = []
+      for (const row of db.prepare(ANNOTATION_SELECT).iterate(bookId)) {
+        const record = decodeAnnotationRow(row, book)
+        if (record.start.format !== 'txt') throw new StorageError('CORRUPT')
+        records.push({ record, offset: record.start.offset })
+      }
+      return { title: metadata.title, author: metadata.author?.trim() ? metadata.author : null,
+        entries: exportEntries(records, chapters, book.contentLength) }
+    }, 'deferred')
+  }
+
   searchMarks(bookId: string) {
     return this.connection.run(db => readSearchMarks(db, bookId))
   }
