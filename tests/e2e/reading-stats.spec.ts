@@ -60,6 +60,11 @@ test('在统计页切换期间并查看本地阅读汇总，返回书架后恢�
   try {
     expect(await reopened.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
     const page = await reopened.firstWindow()
+    const external: string[] = []
+    page.on('request', request => {
+      if (/^https?:/.test(request.url())) external.push(request.method())
+    })
+    page.on('websocket', () => external.push('websocket'))
     await expect(page.getByRole('heading', { name: '山行' })).toBeVisible()
     for (const [range, count] of [[7, 6], [30, 29], ['all', 31]] as const) {
       const result = await page.evaluate(value => window.congRead.stats.summary({ range: value }), range)
@@ -138,5 +143,6 @@ test('在统计页切换期间并查看本地阅读汇总，返回书架后恢�
     await expect(main.getByText('这段时间还没有阅读记录')).toBeVisible()
     await main.getByRole('button', { name: '返回书架' }).press('Enter')
     await expect(page.getByRole('button', { name: '打开《山行》' })).toBeVisible()
+    expect(external).toEqual([])
   } finally { await reopened.close() }
 })
