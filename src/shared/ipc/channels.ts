@@ -14,6 +14,7 @@ export const V1_IPC_CHANNELS = {
     listMarks: 'annotations:v1:list-marks',
     update: 'annotations:v1:update',
     deleteMark: 'annotations:v1:delete-mark',
+    exportBook: 'annotations:v1:export-book',
   },
   backup: {
     create: 'backup:v1:create',

@@ -62,6 +62,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.annotations.listMarks
   | typeof V1_IPC_CHANNELS.annotations.update
   | typeof V1_IPC_CHANNELS.annotations.deleteMark
+  | typeof V1_IPC_CHANNELS.annotations.exportBook
   | typeof V1_IPC_CHANNELS.backup.create
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
@@ -282,20 +283,22 @@ function isResult(value: unknown, isSuccessValue: (candidate: unknown) => boolea
   return hasExactKeys(value, ['ok', 'error']) && isIpcError(value.error)
 }
 
-export function isSearchBookId(value: unknown): value is string {
+function isCanonicalUuidV4(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
 }
+
+export { isCanonicalUuidV4 as isSearchBookId }
 
 /** IPC only exposes one canonical book; library aggregation is a separate feature. */
 export function parseBookSearchRequest(value: unknown): SearchQuery {
   const query = parseSearchQuery(value)
-  if (query.scope.kind !== 'book' || !isSearchBookId(query.scope.bookId)) throw new TypeError('Invalid search request')
+  if (query.scope.kind !== 'book' || !isCanonicalUuidV4(query.scope.bookId)) throw new TypeError('Invalid search request')
   return query
 }
 
 export function isSearchCancelRequest(value: unknown): value is SearchCancelRequest {
   return isRecord(value) && hasExactKeys(value, ['schemaVersion', 'clientId', 'requestId']) &&
-    value.schemaVersion === 1 && isSearchBookId(value.clientId) && typeof value.requestId === 'number' &&
+    value.schemaVersion === 1 && isCanonicalUuidV4(value.clientId) && typeof value.requestId === 'number' &&
     Number.isSafeInteger(value.requestId) && value.requestId > 0
 }
 
@@ -412,6 +415,9 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
         isAnnotationMutationTarget(value) && isAnnotationMarkKind(value.kind) && isMarkNote(value.kind, value.note)
     case V1_IPC_CHANNELS.annotations.deleteMark:
       return hasExactKeys(value, ['bookId', 'annotationId', 'expectedUpdatedAt']) && isAnnotationMutationTarget(value)
+    case V1_IPC_CHANNELS.annotations.exportBook:
+      return hasExactKeys(value, ['bookId', 'format']) && isCanonicalUuidV4(value.bookId) &&
+        (value.format === 'md' || value.format === 'txt')
     case V1_IPC_CHANNELS.backup.create:
       return hasExactKeys(value, ['destination']) && value.destination === 'file-dialog'
     case V1_IPC_CHANNELS.backup.restore:
@@ -424,7 +430,7 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       try { parseBookSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
       return hasExactKeys(value, ['schemaVersion', 'bookId'], ['retry']) && value.schemaVersion === 1 &&
-        isSearchBookId(value.bookId) && (!('retry' in value) || Object.getOwnPropertyDescriptor(value, 'retry')?.value === true)
+        isCanonicalUuidV4(value.bookId) && (!('retry' in value) || Object.getOwnPropertyDescriptor(value, 'retry')?.value === true)
     case V1_IPC_CHANNELS.search.queryCancellable:
       try { parseCancellableSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.cancel:
@@ -481,6 +487,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     }
     case V1_IPC_CHANNELS.annotations.deleteMark:
       return validateV1IpcRequest(channel, request) && isResult(value, isAnnotationDeleteResponse)
+    case V1_IPC_CHANNELS.annotations.exportBook:
+      return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['state']) &&
+        (candidate.state === 'saved' || candidate.state === 'cancelled'))
     case V1_IPC_CHANNELS.backup.create:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
         isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))

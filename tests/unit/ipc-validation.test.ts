@@ -155,6 +155,28 @@ describe('V1 IPC 运行时校验', () => {
     expect(validateV1IpcResponse(deleteMark, { ok: true, value: { deleted: true, annotationId: mark.id } }, deletion)).toBe(false)
   })
 
+  it('仅接受规范 UUID 和声明的导出格式，响应只包含导出状态', () => {
+    const { exportBook } = V1_IPC_CHANNELS.annotations
+    const bookId = 'af59a7fb-ff39-4ec1-aa2e-6b38a764dc90'
+    for (const format of ['md', 'txt']) expect(validateV1IpcRequest(exportBook, { bookId, format })).toBe(true)
+    for (const invalid of [
+      { bookId }, { bookId, format: 'pdf' }, { bookId, format: '.md' },
+      { bookId, format: 'md', filePath: '/private/library/export.md' },
+      { bookId: bookId.toUpperCase(), format: 'md' },
+      { bookId: bookId.replace('-4', '-3'), format: 'md' },
+      { bookId: bookId.replace('-a', '-7'), format: 'md' },
+      { bookId: `${bookId}\n`, format: 'md' },
+      { bookId: '../book', format: 'txt' },
+    ]) expect(validateV1IpcRequest(exportBook, invalid)).toBe(false)
+
+    const ok = (value: unknown) => ({ ok: true, value })
+    for (const state of ['saved', 'cancelled']) expect(validateV1IpcResponse(exportBook, ok({ state }))).toBe(true)
+    for (const invalid of [{}, { state: 'canceled' }, { state: 'saved', path: '/private/library/export.md' }]) {
+      expect(validateV1IpcResponse(exportBook, ok(invalid))).toBe(false)
+    }
+    expect(validateV1IpcResponse(exportBook, { ok: false, error: { code: 'STORAGE_FAILED', message: '无法保存文件。' } })).toBe(true)
+  })
+
   it('限制图片元数据编码大小并严格校验书架响应', () => {
     expect(isImageMetadata({
       mimeType: 'image/png', width: 100, height: 100, byteLength: 123, altText: '封面',

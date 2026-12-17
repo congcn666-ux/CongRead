@@ -113,6 +113,13 @@ export interface AnnotationUpdateRequest extends AnnotationDeleteRequest {
   note: string | null
 }
 
+export interface AnnotationExportRequest {
+  bookId: string
+  format: 'md' | 'txt'
+}
+
+export type AnnotationExportResponse = IpcResult<{ state: 'saved' | 'cancelled' }>
+
 export interface BackupCreateRequest {
   destination: 'file-dialog'
 }

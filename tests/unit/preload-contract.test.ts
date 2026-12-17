@@ -1,7 +1,12 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS, type CongReadApi } from '../../src/shared/ipc-contract'
-import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationUpdateRequest } from '../../src/shared/ipc'
+import {
+  V1_IPC_CHANNELS,
+  type AnnotationCreateRequest,
+  type AnnotationExportRequest,
+  type AnnotationUpdateRequest,
+} from '../../src/shared/ipc'
 import { createTaskSnapshot, transitionTask } from '../../src/main/services/tasks/state-machine'
 
 const electronMock = vi.hoisted(() => ({
@@ -48,7 +53,7 @@ describe('Preload 白名单契约', () => {
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
-    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'list', 'listMarks', 'update'])
+    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
     expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])
@@ -121,6 +126,22 @@ describe('Preload 白名单契约', () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('导出批注仅调用固定通道并拒绝请求或响应中的路径', async () => {
+    const api = exposedApi().annotations
+    const request: AnnotationExportRequest = { bookId: 'af59a7fb-ff39-4ec1-aa2e-6b38a764dc90', format: 'md' }
+    const withPath = { ...request, path: '/private/library/export.md' }
+    expect(await api.exportBook(withPath)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    const saved = { ok: true, value: { state: 'saved' } }
+    electronMock.invoke.mockResolvedValueOnce(saved)
+    expect(await api.exportBook(request)).toEqual(saved)
+    expect(electronMock.invoke).toHaveBeenLastCalledWith('annotations:v1:export-book', request)
+
+    electronMock.invoke.mockResolvedValueOnce({ ok: true, value: { state: 'saved', path: withPath.path } })
+    expect(await api.exportBook(request)).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
   })
 
   it('范围批注仅走固定通道，过滤无效请求和不匹配的主进程响应', async () => {

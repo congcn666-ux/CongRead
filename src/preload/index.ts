@@ -5,6 +5,8 @@ import {
   type AnnotationCreateRequest,
   type AnnotationCreateResponse,
   type AnnotationDeleteRequest,
+  type AnnotationExportRequest,
+  type AnnotationExportResponse,
   type AnnotationUpdateRequest,
   type AnnotationsListRequest,
   type AnnotationsListResponse,
@@ -177,6 +179,8 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<AnnotationCreateResponse>(V1_IPC_CHANNELS.annotations.update, request),
     deleteMark: (request: AnnotationDeleteRequest): Promise<BookmarkDeleteResponse> =>
       invokeV1<BookmarkDeleteResponse>(V1_IPC_CHANNELS.annotations.deleteMark, request),
+    exportBook: (request: AnnotationExportRequest): Promise<AnnotationExportResponse> =>
+      invokeV1<AnnotationExportResponse>(V1_IPC_CHANNELS.annotations.exportBook, request),
   }),
   backup: Object.freeze({
     create: (request: BackupCreateRequest): Promise<BackupCreateResponse> =>
