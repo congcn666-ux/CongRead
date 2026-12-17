@@ -13,7 +13,7 @@
 - [x] [F02 当前书籍全文搜索](./f02-book-search.md)（完成：`054df03`）
 - [x] [F03 书签](./f03-bookmarks.md)（完成：`a1ab237`）
 - [x] [F04 深色模式与阅读主题](./f04-themes.md)（完成：`26e7104`）
-- [ ] [F05 更多排版设置](./f05-typography.md)
+- [x] [F05 更多排版设置](./f05-typography.md)（完成：`3988ee3`）
 - [ ] [F06 键盘快捷键与阅读控制](./f06-shortcuts.md)
 - [ ] [F07 沉浸式阅读与全屏模式](./f07-immersive-fullscreen.md)
 - [ ] [F08 乱码修复与编码切换](./f08-encoding.md)
