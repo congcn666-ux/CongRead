@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AnnotationPanel } from '../../src/renderer/features/annotations/AnnotationPanel'
+import { markOffset } from '../../src/renderer/features/annotations/useReaderMarks'
+import type { BookContent } from '../../src/shared/models'
 import { createTxtLocator } from '../../src/shared/locator'
 import type { AnnotationRecord } from '../../src/shared/ipc/contracts'
 
@@ -10,6 +12,22 @@ const item: AnnotationRecord = {
 }
 const props = () => ({ reload: vi.fn(), onClose: vi.fn(), offsetFor: () => 1, onNavigate: vi.fn() })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('无上下文的旧定位也要核对原文，孤立摘录不因相同文字出现而恢复跳转', () => {
+  const content = { book: { id: item.bookId }, text: '甲原文乙' } as BookContent
+  expect(markOffset(content, item)).toBe(1)
+  expect(markOffset({ ...content, text: '甲错位乙' }, item)).toBeNull()
+  expect(markOffset({ ...content, text: '甲原' }, item)).toBeNull()
+  const orphan = { ...item, orphaned: true }
+  const handlers = props()
+  render(<AnnotationPanel {...handlers} page={{ items: [orphan] }} offsetFor={record => markOffset(content, record)} />)
+  expect(screen.getByText(/原文位置可能已变化/)).toBeTruthy()
+  expect(screen.getByText('原文')).toBeTruthy()
+  expect(screen.getByText('想法')).toBeTruthy()
+  fireEvent.click(screen.getByText('跳回原文'))
+  expect(handlers.onNavigate).not.toHaveBeenCalled()
+  expect(screen.getByText('编辑').hasAttribute('disabled')).toBe(false)
+})
 
 it('列表读取失败可重试，按需展示更多记录并跳转', () => {
   const handlers = props()

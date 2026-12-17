@@ -73,13 +73,20 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
       end: null, quote: null, note: null,
     }), book)
     expect(added.ok).toBe(true)
+    const quote = iconv.decode(raw, 'gb18030').slice(0, 3)
+    const mark = await page.evaluate(({ book, quote }) => window.congRead.annotations.create({
+      bookId: book.id, contentHash: book.contentHash, kind: 'note', note: '切换前的笔记', quote,
+      start: { schemaVersion: 1, format: 'txt', offset: 0 },
+      end: { schemaVersion: 1, format: 'txt', offset: quote.length },
+    }), { book, quote })
+    expect(mark.ok).toBe(true)
     const font = page.getByRole('textbox', { name: '字体' })
     await font.fill('宋体')
     const apply = async () => {
       await trigger.press('Enter')
       await select.selectOption('big5')
       await dialog.getByRole('button', { name: '切换到 BIG5' }).press('Enter')
-      await expect(dialog.getByRole('alert')).toContainText('未找到 1 处')
+      await expect(dialog.getByRole('alert')).toContainText('未找到 2 处')
     }
     await apply()
     await dialog.getByRole('button', { name: '取消', exact: true }).press('Enter')
@@ -102,6 +109,17 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
       .toMatchObject({ ok: true, value: { state: 'ready' } })
     expect(await readFile(source + '.moved')).toEqual(raw)
     expect(await readFile(path.join(profile, 'books', book.id, 'source.bin'))).toEqual(raw)
+    await page.getByRole('button', { name: '批注', exact: true }).press('Enter')
+    const marks = page.getByRole('region', { name: '批注列表' })
+    await expect(marks.getByText(quote, { exact: true })).toBeVisible()
+    await expect(marks.getByText(/原文位置可能已变化/)).toBeVisible()
+    await expect(marks.getByRole('button', { name: '跳回原文' })).toBeDisabled()
+    await marks.getByRole('button', { name: '编辑' }).click()
+    const editor = page.getByRole('textbox', { name: '笔记内容' })
+    await expect(editor).toHaveValue('切换前的笔记')
+    await editor.fill('切换后补充')
+    await page.getByRole('dialog', { name: '编辑批注' }).getByRole('button', { name: '保存' }).click()
+    await expect(marks.getByText('切换后补充')).toBeVisible()
   } finally { await app.close() }
 
   const reopened = await launch(profile, source)
@@ -113,6 +131,8 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
     if (!books.ok) throw new Error('重启后无法读取书库')
     const [book] = books.value
     expect(book.sourceEncoding).toBe('big5')
+    expect(await page.evaluate(id => window.congRead.annotations.listMarks({ bookId: id, pageSize: 10, cursor: null }), book.id))
+      .toMatchObject({ ok: true, value: { items: [{ orphaned: true, note: '切换后补充', quote: iconv.decode(raw, 'gb18030').slice(0, 3) }] } })
     expect(await page.evaluate(id => window.congRead.annotations.list({ bookId: id, pageSize: 10, cursor: null }), book.id))
       .toMatchObject({ ok: true, value: { items: [{ orphaned: true }] } })
     await expect.poll(() => page.evaluate(id => window.congRead.search.status({ schemaVersion: 1, bookId: id }), book.id))

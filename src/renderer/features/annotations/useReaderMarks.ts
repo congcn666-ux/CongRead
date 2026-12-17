@@ -6,13 +6,18 @@ import { isTxtMarkRecord, MAX_PAGE_SIZE } from '../../../shared/validation'
 
 interface Segment { kind: AnnotationMarkKind; start: number; end: number }
 
+export function markOffset(content: BookContent, mark: AnnotationRecord) {
+  if (mark.orphaned || mark.bookId !== content.book.id || !isTxtMarkRecord(mark)) return null
+  const { start, end, quote } = mark
+  return end.offset <= content.text.length && content.text.slice(start.offset, end.offset) === quote ? start.offset : null
+}
+
 export function indexMarkSegments(content: BookContent, blocks: TextBlock[], records: AnnotationRecord[]) {
   const rows = new Map<number, Segment[]>()
   for (const mark of records) {
-    if (mark.orphaned || mark.bookId !== content.book.id || !isTxtMarkRecord(mark)) continue
-    const from = mark.start.offset
+    const from = markOffset(content, mark)
+    if (from === null || mark.kind === 'bookmark' || mark.end?.format !== 'txt') continue
     const to = mark.end.offset
-    if (to > content.text.length || content.text.slice(from, to) !== mark.quote) continue
     for (let i = findBlockIndexForOffset(blocks, from); i < blocks.length && blocks[i].startOffset < to; i++) {
       const block = blocks[i]
       const segments = rows.get(i) ?? []

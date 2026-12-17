@@ -1,7 +1,7 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
 import { AnnotationPanel } from '../features/annotations/AnnotationPanel'
-import { useReaderMarks } from '../features/annotations/useReaderMarks'
+import { markOffset, useReaderMarks } from '../features/annotations/useReaderMarks'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
@@ -695,7 +695,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
       {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
-        page={marks.current} reload={marks.reload} offsetFor={bookmarkOffset} onClose={closeAnnotations}
+        page={marks.current} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
         onNavigate={offset => {
           closeAnnotations()
           scrollElementRef.current?.focus({ preventScroll: true })

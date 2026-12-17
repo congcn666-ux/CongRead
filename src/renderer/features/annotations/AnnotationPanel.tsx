@@ -85,7 +85,7 @@ export function AnnotationPanel({ page, reload, onClose, offsetFor, onNavigate }
           <strong>{labels[item.kind]}</strong> {item.chapterTitle}
           <blockquote>{item.quote}</blockquote>
           {item.note && <p>{item.note}</p>}
-          {offset === null && <p>位置可能已变化，保留原摘录。</p>}
+          {offset === null && <p className="book-search-status">原文位置可能已变化。摘录已保留，仍可编辑批注。</p>}
           <div>
             <button className="toolbar-button" disabled={offset === null}
               onClick={() => offset !== null && onNavigate(offset)}>跳回原文</button>
