@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import path from 'node:path'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 
 const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
@@ -115,4 +116,64 @@ test('从文件夹递归导入 TXT 并显示逐项结果，忽略隐藏目录和
     await expect(results).toBeHidden()
     await expect(page.getByRole('article')).toHaveCount(2)
   } finally { await app.close() }
+})
+
+test('首项发布后取消其余书籍，重启时核对未结算条目且不残留临时副本', async ({}, info) => {
+  const profile = info.outputPath('cancel-profile')
+  await mkdir(profile, { recursive: true })
+  const files = Array.from({ length: 16 }, (_, i) => info.outputPath('卷' + i + '.txt'))
+  await Promise.all(files.map((file, i) => writeFile(file, '第' + i + '卷。' + '山水'.repeat(32768))))
+  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root],
+    env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: '' } })
+  const app = await launch()
+  let published = 0
+  try {
+    const page = await app.firstWindow()
+    await app.evaluate(({ dialog }, filePaths) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths })
+    }, files)
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const region = document.querySelector('[aria-label="批量导入"]')
+        if (!region?.querySelector('li')) return
+        const button = Array.from(region.querySelectorAll('button')).find(node => node.textContent === '取消导入')
+        if (button) { observer.disconnect(); button.click() }
+      })
+      observer.observe(document.body, { subtree: true, childList: true })
+    })
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await expect(page.getByRole('button', { name: '关闭结果' })).toBeVisible()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error(books.error.message)
+    published = books.value.length
+    expect(published).toBeGreaterThan(0)
+    expect(published).toBeLessThan(files.length)
+    await expect(page.getByText('已取消', { exact: true })).toHaveCount(files.length - published)
+  } finally { await app.close() }
+
+  const filename = path.join(profile, 'congread.sqlite')
+  const db = new DatabaseSync(filename)
+  try {
+    // 模拟书籍已发布、任务尚未来得及回写时退出。
+    db.exec(`BEGIN;
+      UPDATE import_items SET state='running',book_id=NULL,content_hash=NULL WHERE item_index=0;
+      UPDATE import_items SET state='queued',error_code=NULL WHERE item_index=15;
+      UPDATE import_jobs SET state='running',completed_items=14,finished_at=NULL;
+      COMMIT;`)
+  } finally { db.close() }
+  const restarted = await launch()
+  try {
+    const page = await restarted.firstWindow()
+    await expect(page.getByRole('article')).toHaveCount(published)
+    expect((await readdir(path.join(profile, 'books'))).filter(name => name.endsWith('.tmp'))).toEqual([])
+    const check = new DatabaseSync(filename, { readOnly: true })
+    try {
+      expect(check.prepare('SELECT state,completed_items FROM import_jobs').get())
+        .toMatchObject({ state: 'cancelled', completed_items: files.length })
+      const items = check.prepare('SELECT state,id,book_id,error_code FROM import_items ORDER BY item_index').all()
+      expect(items[0]).toMatchObject({ state: 'success', book_id: items[0]!.id })
+      expect(items.at(-1)).toMatchObject({ state: 'cancelled', error_code: 'CANCELLED' })
+      expect(items.filter(item => item.state === 'success')).toHaveLength(published)
+    } finally { check.close() }
+  } finally { await restarted.close() }
 })
