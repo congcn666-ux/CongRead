@@ -1,5 +1,6 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
+import { useReaderMarks } from '../features/annotations/useReaderMarks'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
@@ -159,6 +160,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   })
   const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
   const virtualItems = visibleContent ? virtualizer.getVirtualItems() : []
+  const marks = useReaderMarks(scrollElementRef, visibleContent, blocks, virtualItems)
   const { stop: stopSearchHighlights, publish: publishSearchHighlights, schedule: scheduleSearchHighlights } =
     useReaderSearchHighlights(scrollElementRef, searchOpen ? visibleContent : null, blocks)
   useLayoutEffect(scheduleSearchHighlights, [
@@ -720,7 +722,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         </article>
       </div>
       <SelectionToolbar key={content.book.id + content.book.contentHash} scrollRef={scrollElementRef}
-        content={content} blocks={blocks} />
+        content={content} blocks={blocks} onCreated={marks.reload} />
       </div>
     </main>
   )

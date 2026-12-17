@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { captureAnnotationSelection } from '../../src/renderer/features/annotations/selection'
+import { indexMarkSegments } from '../../src/renderer/features/annotations/useReaderMarks'
 import type { BookContent } from '../../src/shared/models'
 import { splitTextIntoBlocks } from '../../src/shared/text'
 import { MAX_TEXT_SNIPPET_LENGTH, validateV1IpcRequest } from '../../src/shared/validation'
@@ -37,6 +38,19 @@ it('跨虚拟段落保留换行、空段、空格与 UTF-16 原文偏移，清�
     start: { offset: start, quote: { exact: quote, prefix: '未挂载段落\n ', suffix: '行  ' } },
     end: { offset: start + quote.length } })
   expect(validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, Object.assign({ kind: 'highlight', note: null }, captured))).toBe(true)
+  if (!captured || captured === 'too-long') throw new Error('缺少选区')
+  const { bookId, start: left, end } = captured
+  const timestamp = '2026-12-17T00:00:00.000Z'
+  const mark = { id: 'mark-1', bookId, start: left, end, quote, kind: 'highlight' as const, note: null,
+    createdAt: timestamp, updatedAt: timestamp }
+  const rows = indexMarkSegments(content, splitTextIntoBlocks(content.text), [
+    mark, { ...mark, orphaned: true }, { ...mark, bookId: 'other' }, { ...mark, quote: '失效' },
+  ])
+  expect([...rows]).toEqual([
+    [1, [{ kind: 'highlight', start: 1, end: '  第一行😀\n'.length }]],
+    [2, [{ kind: 'highlight', start: 0, end: 1 }]],
+    [3, [{ kind: 'highlight', start: 0, end: 2 }]],
+  ])
 })
 
 it('从块中间到块尾、元素边界和全文末尾都不加入排版换行', () => {

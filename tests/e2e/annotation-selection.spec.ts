@@ -66,6 +66,14 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
     await expect(dialog).toBeHidden()
     expect(await listMarks()).toEqual({ ok: true, value: { items: [], nextCursor: null } })
 
+    const originalRow = await row.evaluateHandle((element, quote) => {
+      const node = element.firstChild
+      if (!(node instanceof Text)) throw new Error('正文缺少原始文本节点')
+      const start = node.data.indexOf(quote)
+      if (start < 0) throw new Error('选区样书中缺少预期正文')
+      return { element, node, html: element.innerHTML, start, end: start + quote.length }
+    }, quote)
+
     await select()
     await highlight.click()
     await expect(group).toBeHidden()
@@ -90,5 +98,29 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
       { ...range, kind: 'note', note },
       { ...range, kind: 'underline', note: null },
     ])
+
+    // F09-04：三种标记共享同一段正文，按优先级绘制且保留原始 DOM。
+    const names = ['congread-highlight', 'congread-underline', 'congread-note']
+    await expect.poll(() => row.evaluate((element, { original, names }) => ({
+      domIntact: element === original.element && element.firstChild === original.node && element.innerHTML === original.html,
+      layers: names.map(name => {
+        const layer = CSS.highlights.get(name)
+        return {
+          name,
+          priority: layer?.priority,
+          ranges: layer ? [...layer.values()].map(range => ({
+            isStatic: range instanceof StaticRange,
+            hasOriginalBoundaries: range.startContainer === original.node && range.endContainer === original.node
+              && range.startOffset === original.start && range.endOffset === original.end,
+          })) : [],
+        }
+      }),
+    }), { original: originalRow, names })).toEqual({
+      domIntact: true,
+      layers: [-3, -2, -1].map((priority, index) => ({
+        name: names[index], priority, ranges: [{ isStatic: true, hasOriginalBoundaries: true }],
+      })),
+    })
+    await originalRow.dispose()
   } finally { await app.close() }
 })

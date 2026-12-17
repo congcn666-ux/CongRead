@@ -5,12 +5,13 @@ import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
 import { captureAnnotationSelection, type AnnotationSelection } from './selection'
 
 interface Props {
+  onCreated: () => void
   scrollRef: RefObject<HTMLDivElement | null>
   content: BookContent
   blocks: readonly TextBlock[]
 }
 
-export function SelectionToolbar({ scrollRef, content, blocks }: Props) {
+export function SelectionToolbar({ scrollRef, content, blocks, onCreated }: Props) {
   const [target, setTarget] = useState<{ selection: AnnotationSelection | 'too-long', rect: DOMRect } | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -83,7 +84,10 @@ export function SelectionToolbar({ scrollRef, content, blocks }: Props) {
     try {
       const result = await window.congRead.annotations.create({ ...target.selection, kind, note })
       if (!result.ok) return setError(result.error.message)
-      if (group.current?.isConnected) dismiss()
+      if (group.current?.isConnected) {
+        onCreated()
+        dismiss()
+      }
     } catch {
       setError('批注未保存，请重试')
     } finally {

@@ -614,6 +614,9 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   overflow-wrap: anywhere;
 }
 
+.text-block::highlight(congread-highlight) { background-color: rgb(239 184 36 / 36%); }
+.text-block::highlight(congread-underline) { text-decoration: underline solid currentColor; }
+.text-block::highlight(congread-note) { text-decoration: underline dotted var(--color-accent) 2px; }
 .text-block::highlight(congread-search-match) { color: var(--color-match-text); background-color: var(--color-match-surface); }
 .text-block::highlight(congread-search-current) { color: var(--color-current-match-text); background-color: var(--color-current-match-surface); }
 
