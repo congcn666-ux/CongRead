@@ -39,6 +39,44 @@ function legacyBook(overrides: Partial<Book> = {}): Book {
   }
 }
 
+describe('书架阅读状态', () => {
+  it.each([
+    [0, null, 'unread'], [0, now, 'reading'], [2, null, 'reading'], [10, now, 'finished'],
+  ] as const)('旧记录偏移 %s、最近阅读 %s 初始化为 %s', async (anchorOffset, lastReadAt, expected) => {
+    const { context } = setup()
+    const book = legacyBook({ lastReadAt, progress: { anchorOffset, percentage: anchorOffset * 10, updatedAt: lastReadAt } })
+    await context.library.add(book)
+    expect((await context.books.get(book.id)).book.status).toBe(expected)
+  })
+
+  it('切换三种状态只改变分类，保存进度和重启后仍沿用手动选择', async () => {
+    const { context, fixture } = setup()
+    const book = legacyBook()
+    await context.library.add(book)
+    const before = await context.books.get(book.id)
+    for (const status of ['reading', 'finished', 'unread', 'finished'] as const) {
+      expect(context.books.setStatus(book.id, status)).toBe(status)
+      expect(await context.books.get(book.id)).toEqual({ ...before, book: { ...before.book, status } })
+      expect((await context.library.getSearchSnapshot(book.id)).book.status).toBe(status)
+    }
+    await context.library.updateProgress(book.id, 3)
+    context.close()
+    const reopened = createSqliteRepositoryContext(fixture.connection.open())
+    expect(await reopened.books.get(book.id)).toMatchObject({ book: { status: 'finished' }, progress: { percentage: 30 } })
+  })
+
+  it('拒绝无效值、不存在或已删除书籍，不改变原记录', async () => {
+    const { context } = setup()
+    const book = legacyBook()
+    await context.library.add(book)
+    expect(() => context.books.setStatus(book.id, 'read' as never)).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
+    expect(() => context.books.setStatus('missing', 'reading')).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+    await context.books.softDelete(book.id)
+    expect(() => context.books.setStatus(book.id, 'reading')).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+    expect((await context.books.get(book.id, true)).book.status).toBe('unread')
+  })
+})
+
 describe('搜索事实摘要', () => {
   it('真实非 TXT/回收站书籍仍可读取摘要，不经过旧 TXT 模型转换', async () => {
     const { context } = setup(), input = storedBook({ format: 'pdf', deletedAt: now })

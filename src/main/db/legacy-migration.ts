@@ -14,6 +14,7 @@ import path from 'node:path'
 import type { Stats } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { LOCATOR_SCHEMA_VERSION } from '../../shared/locator'
+import { initialBookStatus } from './initial-book-status'
 import { DEFAULT_THEME_MODE, type ThemeMode } from '../../shared/models'
 import { AppError } from '../services/errors'
 import { DatabaseConnection } from './connection'
@@ -305,11 +306,6 @@ function snapshotBytes(captured: Readonly<CapturedLegacyData>, runId: string, cr
   }), 'utf8')
 }
 
-function bookStatus(anchorOffset: number, percentage: number, lastReadAt: string | null): 'unread' | 'reading' | 'finished' {
-  if (percentage >= 100) return 'finished'
-  return anchorOffset > 0 || lastReadAt !== null ? 'reading' : 'unread'
-}
-
 function importLegacyData(
   database: DatabaseSync,
   captured: Readonly<CapturedLegacyData>,
@@ -338,7 +334,7 @@ function importLegacyData(
       metadata.originalFileName,
       metadata.originalPath,
       metadata.contentLength,
-      bookStatus(metadata.progress.anchorOffset, metadata.progress.percentage, metadata.lastReadAt),
+      initialBookStatus(metadata.progress.anchorOffset, metadata.progress.percentage, metadata.lastReadAt),
       metadata.importedAt,
       metadata.lastReadAt,
     )
@@ -401,7 +397,7 @@ function validateImportedData(
     originalPath: metadata.originalPath,
     contentLength: metadata.contentLength,
     coverAssetId: null,
-    status: bookStatus(metadata.progress.anchorOffset, metadata.progress.percentage, metadata.lastReadAt),
+    status: initialBookStatus(metadata.progress.anchorOffset, metadata.progress.percentage, metadata.lastReadAt),
     importedAt: metadata.importedAt,
     lastReadAt: metadata.lastReadAt,
     deletedAt: null,

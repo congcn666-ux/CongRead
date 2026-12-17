@@ -1,6 +1,7 @@
 import type { BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
-import { isBookRecord } from '../../shared/domain'
+import { isBookRecord, isBookStatus, type BookStatus } from '../../shared/domain'
+import { initialBookStatus } from './initial-book-status'
 import {
   LOCATOR_SCHEMA_VERSION,
   isEpubLocator,
@@ -260,8 +261,7 @@ function toLegacyBook(stored: StoredBook): Book {
 }
 
 function bookStatus(book: Book): BookRecord['status'] {
-  if (book.progress.percentage >= 100) return 'finished'
-  return book.progress.anchorOffset > 0 || book.lastReadAt !== null ? 'reading' : 'unread'
+  return initialBookStatus(book.progress.anchorOffset, book.progress.percentage, book.lastReadAt)
 }
 
 function legacyCreateInput(book: Book): CreateStoredBookInput {
@@ -389,6 +389,14 @@ export class SqliteBookRepository {
       if (database.prepare('SELECT 1 FROM books WHERE id = ?').get(input.book.id)) return
       insertStoredBook(database, input)
     })
+  }
+
+  setStatus(bookId: string, status: BookStatus): BookStatus {
+    if (!isBookStatus(status)) throw new AppError('INVALID_REQUEST', '阅读状态无效。')
+    const changed = this.connection.run(db => db.prepare('UPDATE books SET status = ? WHERE id = ? AND deleted_at IS NULL')
+      .run(status, bookId).changes)
+    if (!changed) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+    return status
   }
 
   async update(record: BookRecord): Promise<BookRecord> {
