@@ -14,6 +14,7 @@ import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycl
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 import { recoverImports } from './services/import/recovery'
+import { recoverEncodingSwitches } from './services/encoding-switch'
 import { LibraryRepository } from './services/library-repository'
 import { SettingsRepository } from './services/settings-repository'
 import type { SettingsRepositoryContract } from './services/repository-contracts'
@@ -163,6 +164,7 @@ app.whenReady().then(async () => {
   try {
     const { library } = repositories
     await recoverImports(app.getPath('userData'), library)
+    if (storage.backend === 'sqlite') await recoverEncodingSwitches(app.getPath('userData'), storage.repositories)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters) : undefined
     let chaptersCommitted = (_bookId: string): void => undefined

@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { normalizeImportPath } from '../import/source'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
 import type { TxtChapterOutline } from './outline'
@@ -8,6 +9,7 @@ export const MAX_CHAPTER_CANONICAL_BYTES = 4 * MAX_BOOK_BYTES
 export interface ChapterWorkerInput {
   readonly schemaVersion: 1; readonly userData: string; readonly bookId: string; readonly contentHash: string
   readonly contentLength: number; readonly cancellation: SharedArrayBuffer
+  readonly stagedFile?: string
 }
 export interface ChapterSourceIdentity {
   readonly dev: string; readonly ino: string; readonly size: number; readonly mtimeNs: string; readonly ctimeNs: string
@@ -25,13 +27,29 @@ function invalid(): never { throw new AppError('INVALID_REQUEST', '章节线程�
 function identityPart(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 30 && value.trim() === value && /^(0|[1-9][0-9]*)$/.test(value)
 }
+/** The stage belongs to the candidate book and uses the same internal filename as its canonical copy. */
+export function chapterStageUserData(filename: string, bookId: string): string {
+  if (normalizeImportPath(filename) !== filename || !isChapterGeneration(bookId)) invalid()
+  const directory = path.dirname(filename), book = path.dirname(directory), books = path.dirname(book)
+  if (path.basename(filename) !== 'content.txt' || !/^\.encoding-[a-zA-Z0-9]{6}$/.test(path.basename(directory)) ||
+    path.basename(book) !== bookId || path.basename(books) !== 'books') invalid()
+  return path.dirname(books)
+}
 export function parseChapterWorkerInput(value: unknown): ChapterWorkerInput {
-  if (!chapterRecord(value) || !chapterKeys(value, ['schemaVersion', 'userData', 'bookId', 'contentHash', 'contentLength', 'cancellation']) ||
+  if (!chapterRecord(value) ||
     value.schemaVersion !== 1 || typeof value.userData !== 'string' || normalizeImportPath(value.userData) !== value.userData ||
     !isChapterGeneration(value.bookId) || !isChapterHash(value.contentHash) || !chapterInteger(value.contentLength, MAX_BOOK_BYTES * 2) ||
     !(value.cancellation instanceof SharedArrayBuffer) || value.cancellation.byteLength !== 4) invalid()
-  return Object.freeze({ schemaVersion: 1, userData: value.userData, bookId: value.bookId, contentHash: value.contentHash,
-    contentLength: value.contentLength, cancellation: value.cancellation })
+  const keys = ['schemaVersion', 'userData', 'bookId', 'contentHash', 'contentLength', 'cancellation']
+  const input = { schemaVersion: 1 as const, userData: value.userData, bookId: value.bookId, contentHash: value.contentHash,
+    contentLength: value.contentLength, cancellation: value.cancellation }
+  if (!Object.hasOwn(value, 'stagedFile')) {
+    if (!chapterKeys(value, keys)) invalid()
+    return Object.freeze(input)
+  }
+  if (!chapterKeys(value, [...keys, 'stagedFile']) || typeof value.stagedFile !== 'string' ||
+    chapterStageUserData(value.stagedFile, value.bookId) !== value.userData) invalid()
+  return Object.freeze({ ...input, stagedFile: value.stagedFile })
 }
 export function parseChapterWorkerMessage(value: unknown): ChapterWorkerMessage {
   if (!chapterRecord(value)) invalid()

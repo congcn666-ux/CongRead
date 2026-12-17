@@ -3,7 +3,7 @@ import path from 'node:path'
 import { normalizeImportPath } from '../import/source'
 import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../import/workspace'
 import { isChapterGeneration } from './outline-validation'
-import { MAX_CHAPTER_CANONICAL_BYTES, type ChapterSourceIdentity } from './worker-protocol'
+import { chapterStageUserData, MAX_CHAPTER_CANONICAL_BYTES, type ChapterSourceIdentity } from './worker-protocol'
 
 function same(a: BigIntStats, b: BigIntStats): boolean {
   return (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'] as const).every((key) => a[key] === b[key])
@@ -48,8 +48,19 @@ export function openChapterCanonical(userData: string, bookId: string): ChapterC
 /** Pin an imported (or migrated) TXT by file identity until its reader commits. */
 export function openBookCanonical(userData: string, bookId: string): ChapterCanonicalCapability {
   if (normalizeImportPath(userData) !== userData || !isChapterGeneration(bookId.toLowerCase())) throw new Error('Invalid canonical capability')
-  const directory = path.join(userData, 'books', bookId), filename = path.join(directory, 'content.txt')
-  const folder = inspect(directory, 'directory'); settled(directory)
+  const directory = path.join(userData, 'books', bookId)
+  return openChapterContent(path.join(directory, 'content.txt'), directory)
+}
+
+/** Only the private staged file is opened; the currently published content remains untouched. */
+export function openChapterStage(filename: string, bookId: string): ChapterCanonicalCapability {
+  const userData = chapterStageUserData(filename, bookId)
+  return openChapterContent(filename, path.join(userData, 'books', bookId))
+}
+
+function openChapterContent(filename: string, bookDirectory: string): ChapterCanonicalCapability {
+  const directory = path.dirname(filename)
+  const folder = inspect(directory, 'directory'); settled(bookDirectory)
   const before = inspect(filename, 'file')
   if (before.size > BigInt(MAX_CHAPTER_CANONICAL_BYTES)) throw new Error('Canonical limit')
   const handle = openSync(filename, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK))
@@ -60,7 +71,7 @@ export function openBookCanonical(userData: string, bookId: string): ChapterCano
       mtimeNs: String(before.mtimeNs), ctimeNs: String(before.ctimeNs), folderDev: String(folder.dev), folderIno: String(folder.ino) }),
     assertCurrent: () => {
       if (closed) throw new Error('Canonical closed')
-      settled(directory)
+      settled(bookDirectory)
       const currentFolder = inspect(directory, 'directory')
       if (folder.dev !== currentFolder.dev || folder.ino !== currentFolder.ino ||
         !same(before, inspect(filename, 'file')) || !same(before, fstatSync(handle, { bigint: true }))) throw new Error('Canonical changed')

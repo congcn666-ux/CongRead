@@ -6,7 +6,7 @@ import { AppError } from '../errors'
 import { analyzeTxtChapters } from './outline'
 import { assertChapterAnalysisNotCancelled } from './candidates'
 import { parseChapterWorkerInput, type ChapterWorkerMessage, type ChapterWorkerResult } from './worker-protocol'
-import { openChapterCanonical } from './canonical-capability'
+import { openChapterCanonical, openChapterStage } from './canonical-capability'
 
 function post(message: ChapterWorkerMessage): void { parentPort?.postMessage(message) }
 function run(value: unknown): ChapterWorkerResult {
@@ -22,7 +22,9 @@ function run(value: unknown): ChapterWorkerResult {
     }
   }
   progress(0, true)
-  const capability = openChapterCanonical(input.userData, input.bookId), { handle, source } = capability
+  const capability = input.stagedFile === undefined ? openChapterCanonical(input.userData, input.bookId)
+    : openChapterStage(input.stagedFile, input.bookId)
+  const { handle, source } = capability
   try {
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), hash = createHash('sha256')
     const buffer = Buffer.allocUnsafe(64 * 1024), parts: string[] = []

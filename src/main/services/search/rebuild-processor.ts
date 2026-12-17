@@ -2,7 +2,8 @@ import { AppError } from '../errors'
 import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { PostImportProcessor } from '../import/post-processing-queue'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
-import { SearchCacheFiles } from './cache-files'
+import { SearchCacheFiles, type SearchCacheWorkspace } from './cache-files'
+import type { Book } from '../../../shared/models'
 import { readCanonical } from './index-processor'
 import { runIndexWorker } from './worker-client'
 import type { IndexWorkerInput } from './worker-protocol'
@@ -40,22 +41,7 @@ export function createRebuildIndexProcessor(userData: string,
     current(); progress(1)
     const workspace = await cache.create(book.id, book.contentHash)
     try {
-      const reserved = await workspace.assertOwned()
-      const capability = { schemaVersion: 1 as const, filename: workspace.filename, dev: String(reserved.dev), ino: String(reserved.ino),
-        bookId: facts.id, contentHash: facts.contentHash }
-      const documents: IndexWorkerInput['documents'] = [
-        { field: 'body', source: { id: `${facts.id}:body`, bookId: facts.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
-        { field: 'title', source: { id: `${facts.id}:title`, bookId: facts.id, text: facts.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
-        ...(chapters?.documents ?? []),
-      ]
-      await runWorker(workerFile, { ...capability, ...(chapters ? { chapterRevision: chapters.revision } : {}), documents }, context.signal, () => progress(1))
-      current(); progress(2)
-      await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [],
-        expectedFacts: { title: facts.title, contentLength: facts.contentLength,
-          ...(chapters ? { chapterRevision: chapters.revision, chapters: chapters.documents.map(({ source }) => ({
-            id: source.id, title: source.text, offset: source.locator.offset })) } : {}) } },
-      context.signal, (phase) => progress(2 + phase))
-      current()
+      await buildVerifiedSearchCache(workspace, workerFile, book, text, chapters, context.signal, runWorker, current, progress)
       await workspace.publishRepair(() => {
         current()
         if (!context.enterCommit()) return false
@@ -68,4 +54,25 @@ export function createRebuildIndexProcessor(userData: string,
       current()
     } finally { await workspace.cleanup() }
   }
+}
+
+export async function buildVerifiedSearchCache(workspace: SearchCacheWorkspace, workerFile: string, book: Book, text: string,
+  chapters: ChapterSearchSources | undefined, signal: AbortSignal, runWorker = runIndexWorker,
+  current: () => void = () => undefined, progress: (units: number) => void = () => undefined): Promise<void> {
+  const reserved = await workspace.assertOwned()
+  const capability = { schemaVersion: 1 as const, filename: workspace.filename, dev: String(reserved.dev), ino: String(reserved.ino),
+    bookId: book.id, contentHash: book.contentHash }
+  const documents: IndexWorkerInput['documents'] = [
+    { field: 'body', source: { id: `${book.id}:body`, bookId: book.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
+    { field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
+    ...(chapters?.documents ?? []),
+  ]
+  await runWorker(workerFile, { ...capability, ...(chapters ? { chapterRevision: chapters.revision } : {}), documents }, signal, () => progress(1))
+  current(); progress(2)
+  await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [],
+    expectedFacts: { title: book.title, contentLength: book.contentLength,
+      ...(chapters ? { chapterRevision: chapters.revision, chapters: chapters.documents.map(({ source }) => ({
+        id: source.id, title: source.text, offset: source.locator.offset })) } : {}) } },
+  signal, (phase) => progress(2 + phase))
+  current()
 }

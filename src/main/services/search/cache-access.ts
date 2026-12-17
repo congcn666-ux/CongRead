@@ -46,7 +46,7 @@ class CacheAccess {
     }
   }
 
-  async write(filename: string, signal: AbortSignal | undefined, action: () => Promise<void>): Promise<void> {
+  async write<T>(filename: string, signal: AbortSignal | undefined, action: () => Promise<T>): Promise<T> {
     if (signal?.aborted) throw cancelled()
     const { key, state } = this.access(filename)
     if (state.readers || state.writing) {
@@ -59,7 +59,7 @@ class CacheAccess {
     } else state.writing = true
     try {
       if (signal?.aborted) throw cancelled()
-      await action()
+      return await action()
     } finally {
       state.writing = false
       this.advance(key, state)

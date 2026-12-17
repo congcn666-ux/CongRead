@@ -331,6 +331,10 @@ export class SqliteChaptersRepository {
 
   /** Synchronous Main transaction: no await, worker work, body reads, or partial publication. */
   replace(input: ReplaceTxtChaptersInput, assertSourceCurrent?: () => void): ChapterAnalysisState {
+    return this.connection.transaction(this.prepareReplacement(input, assertSourceCurrent))
+  }
+
+  prepareReplacement(input: ReplaceTxtChaptersInput, assertSourceCurrent?: () => void): (db: DatabaseSync) => ChapterAnalysisState {
     if (!chapterRecord(input) || !chapterKeys(input, ['bookId', 'contentHash', 'expectedGeneration', 'generation', 'outline']) ||
       !identifier(input.bookId) || !isChapterHash(input.contentHash) || !nullableGeneration(input.expectedGeneration) ||
       !isChapterGeneration(input.generation) || input.generation === input.expectedGeneration ||
@@ -341,7 +345,8 @@ export class SqliteChaptersRepository {
     // A synchronous capability probe may be supplied by the Main processor. Reject an
     // accidentally async probe: its result could arrive after the transaction commits.
     const assertSource = () => { if (assertSourceCurrent && assertSourceCurrent() !== undefined) invalid() }
-    return this.connection.transaction((db) => {
+    return (db) => {
+      if (!db.isTransaction) invalid()
       const book = snapshot(db, bookId)
       if (book.format !== 'txt' || book.deletedAt !== null || book.contentHash !== contentHash || book.contentLength !== outline.contentLength ||
         (book.analysis?.generation ?? null) !== expectedGeneration || (book.analysis && book.analysis.ruleVersion > outline.ruleVersion)) conflict()
@@ -385,6 +390,6 @@ export class SqliteChaptersRepository {
       assertSource()
       return Object.freeze({ contentHash, contentLength: outline.contentLength, ruleVersion: outline.ruleVersion,
         generation, chapterCount: outline.chapters.length, updatedAt })
-    })
+    }
   }
 }

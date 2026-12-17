@@ -26,7 +26,11 @@ export async function readCanonical(userDataPath: string, book: Book, signal: Ab
     }
     throw new AppError('STORAGE_FAILED', '书籍导入尚未完成。')
   }
-  const source = await openCanonicalTextSource(path.join(directory, 'content.txt'), directory)
+  return readCanonicalFile(path.join(directory, 'content.txt'), directory, book, signal)
+}
+
+export async function readCanonicalFile(filename: string, directory: string, book: Book, signal: AbortSignal): Promise<string> {
+  const source = await openCanonicalTextSource(filename, directory)
   try {
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), parts: string[] = []
     for await (const bytes of source.readChunks(signal)) parts.push(decoder.decode(bytes, { stream: true }))

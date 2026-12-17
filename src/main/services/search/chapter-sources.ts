@@ -4,7 +4,7 @@ import { isSearchIdentifier } from '../../../shared/search'
 import { createTxtChapterId, MAX_CHAPTER_PAGE_SIZE, type SqliteChaptersRepository } from '../../db/chapters-repository'
 import { AppError } from '../errors'
 import { chapterInteger, isChapterGeneration, isChapterHash, isChapterLocator, isChapterTitle } from '../chapters/outline-validation'
-import { MAX_TXT_CHAPTERS } from '../chapters/outline'
+import { MAX_TXT_CHAPTERS, type TxtChapterOutline } from '../chapters/outline'
 import { TXT_CHAPTER_RULE_VERSION } from '../chapters/scoring'
 import type { IndexWorkerInput } from './worker-protocol'
 
@@ -69,9 +69,26 @@ function capture(repository: ChapterRepository, bookId: string): ChapterSearchSo
     after.contentLength !== before.contentLength || after.format !== before.format ||
     after.deletedAt !== before.deletedAt || after.state !== before.state ||
     (after.analysis?.generation ?? null) !== (before.analysis?.generation ?? null)) changed()
-  const generation = analysis?.generation ?? null
-  const revision = digest([bookId, before.contentHash, before.contentLength, generation,
-    analysis?.ruleVersion ?? null, documents.map(({ source }) => [source.id, source.text, source.locator.offset])])
-  return Object.freeze({ bookId, contentHash: before.contentHash, contentLength: before.contentLength,
-    state: analysis ? 'ready' : 'pending', generation, revision, documents: Object.freeze(documents) })
+  return sources(bookId, before.contentHash, before.contentLength, analysis?.generation ?? null, documents)
+}
+
+/** Match replace()'s stable IDs and hidden-choice projection before the write transaction. */
+export function stagedChapterSearchSources(bookId: string, contentHash: string, outline: TxtChapterOutline,
+  generation: string, hiddenOffsets?: ReadonlySet<number>): ChapterSearchSources {
+  if (!isChapterGeneration(generation) || outline.ruleVersion !== TXT_CHAPTER_RULE_VERSION) invalid()
+  const documents: ChapterDocument[] = []
+  for (const { start, title } of outline.chapters) {
+    if (hiddenOffsets?.has(start.offset)) continue
+    documents.push({ field: 'chapter', source: { id: createTxtChapterId(bookId, contentHash, start.offset),
+      bookId, text: title, locator: start } })
+  }
+  return sources(bookId, contentHash, outline.contentLength, generation, documents)
+}
+
+function sources(bookId: string, contentHash: string, contentLength: number, generation: string | null,
+  documents: ChapterDocument[]): ChapterSearchSources {
+  const revision = digest([bookId, contentHash, contentLength, generation,
+    generation ? TXT_CHAPTER_RULE_VERSION : null, documents.map(({ source }) => [source.id, source.text, source.locator.offset])])
+  return Object.freeze({ bookId, contentHash, contentLength,
+    state: generation ? 'ready' : 'pending', generation, revision, documents: Object.freeze(documents) })
 }

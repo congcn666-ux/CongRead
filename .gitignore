@@ -38,6 +38,8 @@ secrets.json
 /settings.json
 *.sqlite
 *.sqlite-*
+*.sqlite.encoding
+*.sqlite.previous
 *.sqlite3
 *.sqlite3-*
 *.db

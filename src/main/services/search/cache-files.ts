@@ -221,7 +221,7 @@ export class SearchCacheWorkspace {
     })
   }
 
-  private async preparedPublication(): Promise<BigIntStats> {
+  async preparedPublication(): Promise<BigIntStats> {
     const prepared = await this.assertOwned()
     const inspected = await header(this.filename)
     if (!unchanged(prepared, inspected) || JSON.stringify((await readdir(this.directory)).sort()) !== '["index.sqlite"]') reject()

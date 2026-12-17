@@ -138,8 +138,15 @@ export class BookImportService {
     const book = await this.library.get(bookId)
     try {
       const text = await readFile(path.join(this.booksRoot, book.id, 'content.txt'), 'utf8')
+      if (this.library.importBackend === 'sqlite') {
+        const latest = await this.library.get(bookId)
+        if (latest.contentHash !== book.contentHash || latest.sourceEncoding !== book.sourceEncoding) {
+          throw new AppError('CANCELLED', '阅读期间编码已切换，请重新打开。')
+        }
+      }
       return { book, text }
     } catch (error) {
+      if (error instanceof AppError) throw error
       throw new AppError('STORAGE_FAILED', '书籍内容已丢失或损坏，无法打开。', { cause: error })
     }
   }
