@@ -423,7 +423,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.search.query:
       try { parseBookSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
-      return hasExactKeys(value, ['schemaVersion', 'bookId']) && value.schemaVersion === 1 && isSearchBookId(value.bookId)
+      return hasExactKeys(value, ['schemaVersion', 'bookId'], ['retry']) && value.schemaVersion === 1 &&
+        isSearchBookId(value.bookId) && (!('retry' in value) || Object.getOwnPropertyDescriptor(value, 'retry')?.value === true)
     case V1_IPC_CHANNELS.search.queryCancellable:
       try { parseCancellableSearchRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.cancel:

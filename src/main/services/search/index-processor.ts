@@ -11,7 +11,7 @@ import { IMPORT_DIRECTORY_ID, IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../i
 import { SearchCacheFiles, type SearchCacheWorkspace } from './cache-files'
 import { SearchRepository } from './repository'
 import { runIndexWorker } from './worker-client'
-import type { IndexWorkerInput } from './worker-protocol'
+import { indexExpectedFacts, type IndexWorkerInput } from './worker-protocol'
 import type { ChapterSearchSources } from './chapter-sources'
 
 function cancelled(signal: AbortSignal): void {
@@ -96,6 +96,7 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
       documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title,
         locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
       if (chapters) documents.push(...chapters.documents)
+      if (chapters?.marks) documents.push(...chapters.marks)
       cancelled(context.signal)
       current()
       workspace = await cache.create(book.id, book.contentHash)
@@ -112,8 +113,7 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
       if (chapters) {
         await runWorker(workerFile, { schemaVersion: 1, mode: 'integrity', filename: workspace.filename,
           dev: String(reserved.dev), ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents: [],
-          expectedFacts: { title: book.title, contentLength: book.contentLength, chapterRevision: chapters.revision,
-            chapters: chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })) } },
+          expectedFacts: indexExpectedFacts(book.title, book.contentLength, chapters) },
         context.signal, (phase) => {
           if (!context.reportProgress({ completedUnits: buildUnits + phase, totalUnits })) throw new AppError('CANCELLED', '索引任务已取消。')
         })

@@ -158,6 +158,7 @@ export type SearchQueryResponse = IpcResult<SearchPage>
 export interface SearchStatusRequest {
   readonly schemaVersion: 1
   readonly bookId: string
+  readonly retry?: true
 }
 export type SearchStatusResponse = IpcResult<SearchIndexStatus>
 

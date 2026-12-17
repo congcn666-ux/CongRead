@@ -1,11 +1,13 @@
 import type { SqliteChaptersRepository } from '../../db/chapters-repository'
 import { captureChapterSearchSources, type ChapterSearchSources } from './chapter-sources'
+import type { SearchMark } from './annotation-sources'
 
 const MAX_RETAINED_BOOKS = 4
 
 /** Main-only bounded immutable snapshots. No token is derived from search-cache metadata. */
 export function createChapterSearchSourceReader(repository: Pick<SqliteChaptersRepository,
-  'getReadRevision' | 'getSnapshot' | 'getPage' | 'withReadSnapshot'>): (bookId: string) => ChapterSearchSources {
+  'getReadRevision' | 'getSnapshot' | 'getPage' | 'withReadSnapshot'>,
+  marks?: (bookId: string) => readonly SearchMark[]): (bookId: string) => ChapterSearchSources {
   const retained = new Map<string, ChapterSearchSources>()
   let revision: string | undefined
   return (bookId) => {
@@ -16,7 +18,7 @@ export function createChapterSearchSourceReader(repository: Pick<SqliteChaptersR
       retained.delete(bookId); retained.set(bookId, existing)
       return existing
     }
-    const captured = captureChapterSearchSources(repository, bookId)
+    const captured = captureChapterSearchSources(repository, bookId, marks)
     const after = repository.getReadRevision()
     if (after === before) {
       retained.set(bookId, captured)

@@ -1,15 +1,92 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AnnotationMarkKind, AnnotationRecord } from '../../../shared/ipc/contracts'
+import type { SearchIndexState } from '../../../shared/search'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
+import { requestSearchIndexStatus } from '../../services/search-index-status'
 
 const labels = { highlight: '高亮', underline: '下划线', note: '笔记' }
 
 interface Props {
   page?: { items: AnnotationRecord[]; error?: string }
+  book?: { id: string; contentHash: string }
   reload: () => void
   onClose: () => void
   offsetFor: (item: AnnotationRecord) => number | null
   onNavigate: (offset: number) => void
+}
+
+const INDEX_REFRESH_DELAY_MS = 150
+const indexMessages = {
+  failed: '搜索索引更新失败。', stale: '搜索索引有待更新。', unindexed: '搜索索引尚未建立。',
+  queued: '搜索索引更新已排队。', indexing: '正在更新搜索索引…', unavailable: '暂时无法读取搜索索引状态。',
+} as const
+
+function AnnotationIndexStatus({ bookId, contentHash, page }: { bookId: string; contentHash: string; page: Props['page'] }) {
+  const [state, setState] = useState<SearchIndexState | 'unavailable'>()
+  const [retrying, setRetrying] = useState(false)
+  const controls = useRef<{ refresh(): void; retry(rebuild: boolean): void }>(null)
+
+  useEffect(() => {
+    let active = true, running = false
+    let pending: boolean | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = () => {
+      if (timer !== undefined) return
+      timer = setTimeout(() => { timer = undefined; void request(false) }, INDEX_REFRESH_DELAY_MS)
+    }
+    async function readStatus(retry: boolean) {
+      if (!retry) return requestSearchIndexStatus(bookId, () => active)
+      const response = await window.congRead.search.status({ schemaVersion: 1, bookId, retry: true })
+      return response.ok ? response.value : null
+    }
+    async function request(retry: boolean) {
+      if (!active) return
+      if (running) { pending = retry || pending === true; return }
+      running = true
+      try {
+        const status = await readStatus(retry)
+        if (active) setState(status?.bookId === bookId && status.contentHash === contentHash ? status.state : 'unavailable')
+      } catch { if (active) setState('unavailable') }
+      finally {
+        running = false
+        if (active && retry) {
+          setRetrying(false)
+          refresh()
+        }
+        if (pending !== null) {
+          const next = pending
+          pending = null
+          void request(next)
+        }
+      }
+    }
+    controls.current = { refresh, retry: rebuild => { setRetrying(rebuild); void request(rebuild) } }
+    let taskStates: string | undefined, unsubscribe: (() => void) | undefined
+    try {
+      unsubscribe = window.congRead.tasks?.subscribe(snapshots => {
+        const next = JSON.stringify(snapshots.filter(task => task.type === 'index').map(task => [task.id, task.state]))
+        if (next !== taskStates) { taskStates = next; refresh() }
+      })
+    } catch { /* The user can still read and retry the index status through IPC. */ }
+    void request(false)
+    return () => {
+      active = false
+      controls.current = null
+      clearTimeout(timer)
+      unsubscribe?.()
+    }
+  }, [bookId, contentHash])
+
+  useEffect(() => { if (page) controls.current?.refresh() }, [page])
+  if (!state || state === 'ready' || state === 'unsupported') return null
+  const unavailable = state === 'unavailable'
+  const canRetry = state !== 'queued' && state !== 'indexing'
+  return <div className="book-search-status">
+    <p role="status">{retrying ? '正在请求重试搜索索引…' : indexMessages[state]}</p>
+    {canRetry && <button className="secondary-button" disabled={retrying} onClick={() => controls.current?.retry(!unavailable)}>
+      {unavailable ? '重查索引状态' : '重试搜索索引'}
+    </button>}
+  </div>
 }
 
 function MarkDialog({ item, removing, onClose, reload }: {
@@ -64,7 +141,7 @@ function MarkDialog({ item, removing, onClose, reload }: {
   </dialog>
 }
 
-export function AnnotationPanel({ page, reload, onClose, offsetFor, onNavigate }: Props) {
+export function AnnotationPanel({ page, book, reload, onClose, offsetFor, onNavigate }: Props) {
   const close = useRef<HTMLButtonElement>(null)
   const [action, setAction] = useState<{ item: AnnotationRecord; removing: boolean }>()
   const [limit, setLimit] = useState(30)
@@ -74,6 +151,7 @@ export function AnnotationPanel({ page, reload, onClose, offsetFor, onNavigate }
       <h2>批注</h2>
       <button className="toolbar-button" ref={close} aria-label="关闭批注" onClick={onClose}>×</button>
     </div>
+    {book && <AnnotationIndexStatus key={`${book.id}:${book.contentHash}`} bookId={book.id} contentHash={book.contentHash} page={page} />}
     {!page ? <p role="status">正在读取批注…</p> : page.error ?
       <div role="alert">{page.error} <button className="secondary-button" onClick={reload}>重试</button></div> :
       !page.items.length && <p className="book-search-status">还没有批注。</p>}

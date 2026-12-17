@@ -52,7 +52,7 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
 }
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
-  runEncodingSwitch?: RunEncodingSwitch) {
+  runEncodingSwitch?: RunEncodingSwitch, onMarksCommitted?: (bookId: string) => void) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
@@ -137,7 +137,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed)
+  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onMarksCommitted)
   register(V1_IPC_CHANNELS.annotations.create, annotations.create)
   register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
   register(V1_IPC_CHANNELS.annotations.update, annotations.update)

@@ -141,7 +141,8 @@ export class SearchMaintenance {
             finally { reader.close() }
             current()
             await this.refreshChapters({ bookId: job.bookId, contentHash: facts.contentHash,
-              expectedContentHash: facts.contentHash, expectedGeneration: generation, fields: ['chapter'] }, {
+              expectedContentHash: facts.contentHash, expectedGeneration: generation,
+              fields: chapters?.marks ? ['chapter', 'note'] : ['chapter'] }, {
               signal: context.signal,
               reportProgress: () => context.reportProgress({ completedUnits: 3, totalUnits: 9 }),
               enterCommit: () => { enteredCommit = true; current(); return context.enterCommit() },

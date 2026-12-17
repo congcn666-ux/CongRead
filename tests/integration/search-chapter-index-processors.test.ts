@@ -9,12 +9,14 @@ import { DatabaseConnection } from '../../src/main/db/connection'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
+import { withAnnotationSources } from '../../src/main/services/search/annotation-sources'
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { captureChapterSearchSources } from '../../src/main/services/search/chapter-sources'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
 import { assertSearchCacheIntegrity } from '../../src/main/services/search/integrity'
 import { createRebuildIndexProcessor } from '../../src/main/services/search/rebuild-processor'
 import { SearchRepository } from '../../src/main/services/search/repository'
+import { verifyPublishedSearchCache } from '../../src/main/services/search/verify-cache'
 import { runIndexWorker } from '../../src/main/services/search/worker-client'
 import type { TaskExecutionContext } from '../../src/main/services/tasks/coordinator'
 
@@ -71,6 +73,31 @@ it('真实 SQLite 目录经初建和全量重建进入 Worker，隐藏后旧缓�
   expect(inspect(after.filename, f.book, hidden)).toHaveLength(16)
   expect((await files.readFile(f.source, 'utf8'))).toBe(f.text)
   expect((await new BookImportService(userData, f.context.library).read(f.book.id)).text).toBe(f.text)
+})
+
+it('初建和重建分别收录摘录与笔记，检查能区分未提供批注和明确清空', async () => {
+  const f = await fixture(), job = { bookId: f.book.id, contentHash: f.book.contentHash }
+  const mark = { id: randomUUID(), offset: 0, orphaned: false, quote: f.text.slice(0, 6), note: '🚀'.repeat(500) }
+  const chapters = () => withAnnotationSources(f.chapters(f.book.id), [mark])
+  const verify = (sources: ReturnType<typeof chapters>) =>
+    verifyPublishedSearchCache(userData, workerFile, f.book, immediate().signal, undefined, sources)
+  await createIndexProcessor(userData, f.context.library, workerFile, { chapters })(job, immediate())
+  const initial = chapters()
+  expect(initial.marks).toHaveLength(2)
+  expect(await verify(initial)).not.toBeNull()
+  expect(await verify({ ...initial, marks: undefined })).not.toBeNull()
+  await expect(verify({ ...initial, marks: [] })).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+  mark.note = '新笔记'
+  await createRebuildIndexProcessor(userData, f.context.library, workerFile, { chapters })(job, immediate())
+  const updated = chapters()
+  expect(await verify(updated)).not.toBeNull()
+  await expect(verify({ ...updated, marks: initial.marks })).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+  const reader = new DatabaseConnection((await f.cache.inspectPublished(f.book.id))!.filename, 1000, 'DELETE').open()
+  try {
+    const rows = reader.database.prepare("SELECT source_id, body FROM search_chunks WHERE field='note' ORDER BY source_id").all()
+    expect(rows).toEqual([{ source_id: initial.marks![1]!.source.id, body: mark.note },
+      { source_id: initial.marks![0]!.source.id, body: mark.quote }])
+  } finally { reader.close() }
 })
 
 it('目录在初建发布前变化，拒绝旧来源而不生成可见缓存', async () => {

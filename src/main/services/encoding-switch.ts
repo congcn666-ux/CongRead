@@ -145,11 +145,18 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
     return await withEncodingStage<EncodingSwitchResult>(userData, current, encoding, signal, async ({ file, book }) => {
       const staged = openChapterStage(file, id)
       try {
-        const migration = await planEncodingMigration(userData, workers, current, book, file, repositories.encoding.anchors(id), signal)
+        const { anchors, marks } = repositories.encoding.migrationSource(id)
+        const migration = await planEncodingMigration(userData, workers, current, book, file, anchors, signal)
         const { impact, revision } = migration
         if ((impact.lowConfidence || impact.ambiguous || impact.missing || confirmedRevision) && confirmedRevision !== revision) {
           return { state: 'confirmation', impact, revision }
         }
+        const relocatedOffsets = new Map(migration.matches.map(({ id, start }) => [id, start]))
+        const stagedMarks = marks.map(mark => {
+          const offset = relocatedOffsets.get(mark.id)
+          if (offset === undefined) throw new AppError('STORAGE_FAILED', '无法核实编码切换的批注迁移结果。')
+          return { ...mark, offset: offset ?? mark.offset, orphaned: offset === null }
+        })
         const prepared = await prepareRebuiltChapters(path.join(workers, 'chapter-worker.js'), file, book, signal)
         const hidden = repositories.encoding.hidden(book)
         original.assertCurrent()
@@ -157,9 +164,10 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
         await backup.prepare()
         try {
           await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
-            filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets, signal,
+            filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets,
+            marks: stagedMarks, signal,
           }, publishIndex => backup.commit(() => {
-            repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, () => {
+            repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, stagedMarks, () => {
               if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
               original.assertCurrent()
               staged.assertCurrent()

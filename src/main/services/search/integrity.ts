@@ -3,16 +3,17 @@ import type { DatabaseConnection } from '../../db/connection'
 import { StorageError } from '../../db/connection'
 import { MAX_CANONICAL_TEXT_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
+import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation/ipc'
 import { MAX_TXT_CHAPTERS } from '../chapters/outline'
 import { isSearchDocument, SEARCH_CHUNK_LENGTH, SEARCH_CHUNK_OVERLAP, type SearchDocument } from './contracts'
 import { MAX_SEARCH_CHUNKS_PER_BOOK, MAX_SEARCH_TEXT_UNITS_PER_BOOK, SearchRepository } from './repository'
+import type { IndexExpectedFacts } from './worker-protocol'
 
 function corrupt(): never { throw new StorageError('CORRUPT') }
 
 /** Only for an owned writable copy. FTS integrity-check is an INSERT command; never run on a published file. */
 export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 'run' | 'transaction'>,
-  book: { readonly id: string; readonly contentHash: string; readonly title?: string; readonly contentLength?: number;
-    readonly chapterRevision?: string; readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[] },
+  book: { readonly id: string; readonly contentHash: string } & Partial<IndexExpectedFacts>,
   check: () => void = () => undefined,
   progress: (phase: number) => void = () => undefined): void {
   const expectedChapters = new Map<string, { readonly title: string; readonly offset: number }>()
@@ -24,6 +25,18 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
         chapter.title.length > 64 || !isSearchText(chapter.title) || !Number.isSafeInteger(chapter.offset) ||
         chapter.offset < 0 || chapter.offset > book.contentLength! || expectedChapters.has(chapter.id)) corrupt()
       expectedChapters.set(chapter.id, { title: chapter.title, offset: chapter.offset })
+    }
+  }
+  const expectedMarks = new Map<string, { readonly text: string; readonly offset: number }>()
+  if (book.marks !== undefined) {
+    if (book.chapterRevision === undefined || !Array.isArray(book.marks) ||
+      book.marks.length + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
+    for (const mark of book.marks) {
+      if (!mark || Object.keys(mark).length !== 3 || !isSearchIdentifier(mark.id) || expectedMarks.has(mark.id) ||
+        typeof mark.text !== 'string' || mark.text.length > MAX_TEXT_SNIPPET_LENGTH || !mark.text.trim() ||
+        mark.text.includes('\0') || !isSearchText(mark.text) || !Number.isSafeInteger(mark.offset) ||
+        mark.offset < 0 || mark.offset > book.contentLength!) corrupt()
+      expectedMarks.set(mark.id, mark)
     }
   }
   check(); progress(0)
@@ -89,11 +102,19 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
             chunk.text !== expected.title || chunk.locator.offset !== expected.offset) corrupt()
           expectedChapters.delete(chunk.sourceId); chapterCount++
         }
+        if (book.marks !== undefined && chunk.field === 'note') {
+          const expected = expectedMarks.get(chunk.sourceId)
+          // Each excerpt and note owns one complete chunk with the stable key from chunkTxtDocument.
+          if (!expected || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength ||
+            chunk.text !== expected.text || chunk.locator.offset !== expected.offset ||
+            chunk.id !== createHash('sha256').update(JSON.stringify([book.id, 'note', chunk.sourceId, 0])).digest('hex')) corrupt()
+          expectedMarks.delete(chunk.sourceId)
+        }
         previous = chunk
       }
       if ((previous && previous.text.length !== previous.ownedLength) || count !== books[0]!.chunk_count ||
         (book.chapterRevision !== undefined && (expectedChapters.size !== 0 || chapterCount !== book.chapters!.length)) ||
-        maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
+        expectedMarks.size !== 0 || maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
         (book.title !== undefined && title !== book.title) || (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
       check(); progress(2)
       // rank=1 also compares external content, detecting silently missing or stale postings.

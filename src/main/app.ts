@@ -166,7 +166,8 @@ app.whenReady().then(async () => {
     await recoverImports(app.getPath('userData'), library)
     if (storage.backend === 'sqlite') await recoverEncodingSwitches(app.getPath('userData'), storage.repositories)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
-    const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters) : undefined
+    const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters,
+      id => storage.repositories.annotations.searchMarks(id)) : undefined
     let chaptersCommitted = (_bookId: string): void => undefined
     postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js'), { chapters }))
     if (storage.backend === 'sqlite') {
@@ -195,7 +196,7 @@ app.whenReady().then(async () => {
       ? (id, encoding, signal, confirmedRevision) => switchEncoding(
         userData, storage.repositories, __dirname, id, encoding, signal, confirmedRevision,
       )
-      : undefined)
+      : undefined, bookId => chaptersCommitted(bookId))
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
@@ -207,7 +208,7 @@ app.whenReady().then(async () => {
         })
         chaptersCommitted = search.chaptersCommitted
         try {
-          const disposeSearchIpc = registerSearchIpc(search.service)
+          const disposeSearchIpc = registerSearchIpc(search.service, search.chaptersCommitted)
           closeSearch = () => { disposeChapters(); closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }
           startSearchMaintenance = search.start
         } catch (error) { search.dispose(); throw error }

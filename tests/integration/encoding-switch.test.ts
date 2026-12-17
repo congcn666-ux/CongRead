@@ -6,11 +6,13 @@ import path from 'node:path'
 import iconv from 'iconv-lite'
 import { build } from 'vite'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { readSearchMarks } from '../../src/main/db/annotations-repository'
 import { DatabaseConnection } from '../../src/main/db/connection'
-import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
+import { createSqliteRepositoryContext, type SqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { recoverEncodingSwitches, switchEncoding } from '../../src/main/services/encoding-switch'
 import { POST_IMPORT_FILE } from '../../src/main/services/import/post-processing'
+import { withAnnotationSources } from '../../src/main/services/search/annotation-sources'
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { captureChapterSearchSources } from '../../src/main/services/search/chapter-sources'
 import { assertSearchCacheIntegrity } from '../../src/main/services/search/integrity'
@@ -140,6 +142,19 @@ async function locatedBook(before: string) {
   return { db, books, id, mark, rows, run }
 }
 
+async function indexedMarks(db: SqliteRepositoryContext, id: string) {
+  const sources = withAnnotationSources(captureChapterSearchSources(db.chapters, id), readSearchMarks(connection.database, id))
+  const published = await (await SearchCacheFiles.open(root)).inspectPublished(id)
+  expect(published).not.toBeNull()
+  const reader = new DatabaseConnection(published!.filename, 1000, 'DELETE').open()
+  try {
+    expect(reader.database.prepare('SELECT chapter_revision FROM search_books WHERE book_id = ?').get(id))
+      .toEqual({ chapter_revision: sources.revision })
+    return reader.database.prepare(`SELECT body, source_id AS sourceId, json_extract(locator_json, '$.offset') AS offset
+      FROM search_chunks WHERE book_id = ? AND field = 'note'`).all(id)
+  } finally { reader.close() }
+}
+
 it('变长编码迁移进度、相邻书签、范围及笔记，提交故障后保留原定位', async () => {
   const before = '你好\n0123456789abcdef unique reading position 1234567890abcdef\n世界'
   const { db, id, mark, rows, run } = await locatedBook(before)
@@ -167,26 +182,52 @@ it('变长编码迁移进度、相邻书签、范围及笔记，提交故障后�
     ...['c', 'd', 'e'].map(key => ({ id: key, orphaned: 0, start: start + 1, end: start + 7,
       quote: 'unique', note: key === 'c' ? '我的笔记' : null })),
   ])
+  const notes = await indexedMarks(db, id)
+  expect(notes).toContainEqual({ body: '我的笔记', sourceId: expect.stringMatching(/^mark:note:/), offset: start + 1 })
+  expect(notes).toContainEqual({ body: 'unique', sourceId: expect.stringMatching(/^mark:quote:/), offset: start + 1 })
+  expect(notes.every(row => row.offset === start + 1)).toBe(true)
 })
 
 it('原文缺失或重复时先停止，旧确认不能覆盖新批注，明确确认后保留孤立记录', async () => {
   const segment = '1234567890abcdef repeat passage abcdef1234567890\n'
-  const before = '你好\n' + segment.repeat(2) + '世界'
+  const before = '!你好\n' + segment.repeat(2) + '世界'
   const { db, books, id, mark, rows, run } = await locatedBook(before)
-  await db.library.updateProgress(id, 1)
+  await db.library.updateProgress(id, 2)
   mark('a', before.indexOf('repeat'))
   const first = await run()
   if (first.state !== 'confirmation') throw new Error('需要确认')
   expect(first.impact).toMatchObject({ missing: 1, ambiguous: 1, progress: 'reset' })
   expect((await books.read(id)).text).toBe(before)
-  mark('b', 0, 'note', 2)
+  mark('b', 1, 'note', 3)
   const second = await run(first.revision)
   if (second.state !== 'confirmation') throw new Error('需要重新确认')
   expect(second.revision).not.toBe(first.revision)
   expect(second.impact.missing).toBe(2)
   expect(rows().every(row => row.orphaned === 0)).toBe(true)
   expect(await run(second.revision)).toMatchObject({ state: 'applied', book: { progress: { anchorOffset: 0 } } })
-  expect(rows()).toMatchObject([{ id: 'a', orphaned: 1 }, { id: 'b', orphaned: 1, note: '我的笔记', quote: '你好' }])
+  expect(rows()).toMatchObject([{ id: 'a', orphaned: 1 }, { id: 'b', orphaned: 1, start: 1, end: 3, note: '我的笔记', quote: '你好' }])
+  const notes = await indexedMarks(db, id)
+  expect(notes).toContainEqual({ body: '我的笔记', sourceId: expect.stringMatching(/^orphan:note:/), offset: 0 })
+  expect(notes).toContainEqual({ body: '你好', sourceId: expect.stringMatching(/^orphan:quote:/), offset: 0 })
+})
+
+it('暂存索引生成后修改笔记时拒绝发布，重试包含已保存的笔记', async () => {
+  const before = '你好\n0123456789abcdef unique reading position 1234567890abcdef\n世界'
+  const { db, books, id, mark, rows, run } = await locatedBook(before)
+  const start = before.indexOf('unique')
+  mark('n', start, 'note', start + 6)
+  const commit = db.encoding.commit.bind(db.encoding)
+  vi.spyOn(db.encoding, 'commit').mockImplementationOnce((...args) => {
+    connection.database.prepare('UPDATE annotations SET note = ? WHERE book_id = ? AND id = ?')
+      .run('并发保存的笔记', id, 'n')
+    commit(...args)
+  })
+  await expect(run()).rejects.toMatchObject({ code: 'CANCELLED' })
+  expect((await books.read(id)).text).toBe(before)
+  expect(rows()).toMatchObject([{ start, end: start + 6, note: '并发保存的笔记' }])
+  expect(await (await SearchCacheFiles.open(root)).inspectPublished(id)).toBeNull()
+  expect(await run()).toMatchObject({ state: 'applied' })
+  expect(await indexedMarks(db, id)).toContainEqual({ body: '并发保存的笔记', sourceId: expect.stringMatching(/^mark:note:/), offset: start + 1 })
 })
 
 it('候选与已有图书重复时保留原书，取消后可再次请求', async () => {

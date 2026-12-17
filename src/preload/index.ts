@@ -80,7 +80,8 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
       const { sort: _sort, ...normalized } = parseBookSearchRequest(request)
       request = normalized
     } else if (channel === V1_IPC_CHANNELS.search.status) {
-      request = { schemaVersion: 1, bookId: (request as SearchStatusRequest).bookId }
+      const { bookId, retry } = request as SearchStatusRequest
+      request = { schemaVersion: 1, bookId, ...(retry === true ? { retry } : {}) }
     } else if (channel === V1_IPC_CHANNELS.search.queryCancellable) {
       request = parseCancellableSearchRequest(request)
     } else if (channel === V1_IPC_CHANNELS.search.cancel) {

@@ -1,6 +1,7 @@
 import { AppError } from '../errors'
 import { SearchCacheFiles, type CacheFile } from './cache-files'
 import { runIndexWorker } from './worker-client'
+import { indexExpectedFacts } from './worker-protocol'
 import type { ChapterSearchSources } from './chapter-sources'
 
 /** Deep verification happens off Main, on a private copy, with the original physical snapshot pinned. */
@@ -21,11 +22,9 @@ export async function verifyPublishedSearchCache(userData: string, workerFile: s
     const reserved = await workspace.assertOwned()
     await runIndexWorker(workerFile, { schemaVersion: 1, mode: 'integrity', filename: workspace.filename,
       dev: String(reserved.dev), ino: String(reserved.ino), bookId: book.id, contentHash: book.contentHash, documents: [],
-      ...(book.title === undefined || book.contentLength === undefined ? {} : { expectedFacts: {
-        title: book.title, contentLength: book.contentLength,
-        ...(chapters ? { chapterRevision: chapters.revision,
-          chapters: chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })) } : {}),
-      } }) }, signal, reportProgress)
+      ...(book.title === undefined || book.contentLength === undefined ? {} : {
+        expectedFacts: indexExpectedFacts(book.title, book.contentLength, chapters),
+      }) }, signal, reportProgress)
     const after = await cache.inspectPublished(book.id)
     if (!after || (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'] as const).some((key) => after.identity[key] !== previous.identity[key])) {
       throw new AppError('STORAGE_FAILED', '索引快照已变化，请重试检查。')

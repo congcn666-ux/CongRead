@@ -7,7 +7,7 @@ import type { TaskExecutionContext } from '../tasks/coordinator'
 import { SearchCacheFiles } from './cache-files'
 import { parseSearchFieldUpdate, type SearchFieldUpdate } from './contracts'
 import { runIndexWorker } from './worker-client'
-import type { IndexWorkerInput } from './worker-protocol'
+import { indexExpectedFacts, type IndexWorkerInput } from './worker-protocol'
 import type { ChapterSearchSources } from './chapter-sources'
 
 export interface IncrementalFactStamp {
@@ -33,7 +33,7 @@ export interface IncrementalIndexSource {
 function invalid(): never { throw new AppError('INVALID_REQUEST', '搜索增量请求无效。') }
 function cancelled(): never { throw new AppError('CANCELLED', '索引任务已取消或书籍事实已变化。') }
 
-/** Main-only adapter: chapter rows come from the committed SQLite outline, including empty and pending outlines. */
+/** Replace only requested fields backed by committed SQLite sources, including explicitly empty lists. */
 export function withSqliteChapterIncrementalSources(source: IncrementalIndexSource,
   library: Pick<LibraryRepositoryContract, 'getIndexFactSnapshot'>,
   chapters: (bookId: string) => ChapterSearchSources): IncrementalIndexSource {
@@ -46,11 +46,14 @@ export function withSqliteChapterIncrementalSources(source: IncrementalIndexSour
         captured.facts.bookId !== book.id || captured.facts.contentHash !== book.contentHash ||
         captured.facts.contentLength !== book.contentLength || chapter.contentHash !== book.contentHash ||
         chapter.contentLength !== book.contentLength) cancelled()
+      const outline = update.fields.includes('chapter') ? chapter.documents : undefined
+      const marks = update.fields.includes('note') ? chapter.marks : undefined
+      const documents = captured.documents.filter(({ field }) =>
+        !(field === 'chapter' && outline) && !(field === 'note' && marks))
+      if (outline) documents.push(...outline)
+      if (marks) documents.push(...marks)
       return { facts: { ...captured.facts, title: book.title, bookRevision: book.revision, chapterRevision: chapter.revision },
-        documents: update.fields.includes('chapter')
-          ? [...captured.documents.filter((document) => document.field !== 'chapter'), ...chapter.documents]
-          : captured.documents,
-        chapters: chapter }
+        documents, chapters: chapter }
     },
     isCurrent(stamp) {
       if (source.isCurrent(stamp) !== true) return false
@@ -65,7 +68,7 @@ export function withSqliteChapterIncrementalSources(source: IncrementalIndexSour
   }
 }
 
-/** Chapter-only maintenance source: book facts are read synchronously; the adapter supplies committed chapter rows. */
+/** Maintenance source for committed chapter and annotation rows. */
 export function createChapterOnlyIncrementalIndexSource(
   library: Pick<LibraryRepositoryContract, 'getIndexFactSnapshot'>,
   chapters: (bookId: string) => ChapterSearchSources): IncrementalIndexSource {
@@ -99,7 +102,7 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 || !isSearchText(facts.title) ||
       chapters.bookId !== facts.bookId || chapters.contentHash !== facts.contentHash ||
       chapters.contentLength !== facts.contentLength || chapters.revision !== facts.chapterRevision ||
-      !Array.isArray(chapters.documents))) invalid()
+      !Array.isArray(chapters.documents) || (chapters.marks !== undefined && !Array.isArray(chapters.marks)))) invalid()
     const stamp: IncrementalFactStamp = Object.freeze({ bookId: facts.bookId, contentHash: facts.contentHash,
       contentLength: facts.contentLength, format: 'txt', revision: facts.revision,
       ...(chapters ? { title: facts.title, bookRevision: facts.bookRevision, chapterRevision: facts.chapterRevision } : {}) })
@@ -122,10 +125,14 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       return document
     }))
     if (bodies !== (update.fields.includes('body') ? 1 : 0)) invalid()
-    if (chapters && update.fields.includes('chapter')) {
-      const expected = chapters.documents.map(({ source }) => [source.id, source.text, source.locator.offset])
-      const actual = documents.filter(({ field }) => field === 'chapter').map(({ source }) => [source.id, source.text, source.locator.offset])
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) invalid()
+    for (const field of ['chapter', 'note'] as const) {
+      const expected = field === 'chapter' ? chapters?.documents : chapters?.marks
+      if (!expected || !update.fields.includes(field)) continue
+      const actual = documents.filter((document) => document.field === field)
+      if (actual.length !== expected.length || actual.some(({ source }, index) => {
+        const target = expected[index]!.source
+        return source.id !== target.id || source.text !== target.text || source.locator.offset !== target.locator.offset
+      })) invalid()
     }
     const current = () => {
       if (context.signal.aborted || source.isCurrent(stamp) !== true) cancelled()
@@ -148,10 +155,8 @@ export function createIncrementalIndexProcessor(userData: string, workerFile: st
       if (chapters) {
         await runWorker(workerFile, { schemaVersion: 1, mode: 'integrity', filename: workspace.filename,
           dev: String(reserved.dev), ino: String(reserved.ino), bookId: update.bookId,
-          contentHash: update.contentHash, documents: [], expectedFacts: {
-            title: stamp.title!, contentLength: stamp.contentLength, chapterRevision: chapters.revision,
-            chapters: chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })),
-          } }, context.signal, () => undefined)
+          contentHash: update.contentHash, documents: [],
+          expectedFacts: indexExpectedFacts(stamp.title!, stamp.contentLength, chapters) }, context.signal, () => undefined)
         current()
       }
       const gate = () => { current(); if (!context.enterCommit()) return false; current(); return true }

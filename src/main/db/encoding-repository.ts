@@ -5,9 +5,10 @@ import { createTxtLocator, deserializeTxtLocator, serializeTxtLocator } from '..
 import { calculatePercentage, type Book } from '../../shared/models'
 import type { EncodingMigration } from '../services/encoding-migration'
 import { AppError } from '../services/errors'
+import type { SearchMark } from '../services/search/annotation-sources'
 import { hiddenState } from './chapter-hidden-facts'
 import { readChapterSnapshot, type ReplaceTxtChaptersInput, type SqliteChaptersRepository } from './chapters-repository'
-import { currentChapter } from './annotations-repository'
+import { currentChapter, readSearchMarks } from './annotations-repository'
 import type { DatabaseConnection } from './connection'
 
 function readAnchors(db: DatabaseSync, id: string): EncodingAnchor[] {
@@ -65,12 +66,12 @@ export class SqliteEncodingRepository {
     }, 'deferred')
   }
 
-  anchors(id: string) {
-    return this.connection.transaction(db => readAnchors(db, id), 'deferred')
+  migrationSource(id: string) {
+    return this.connection.transaction(db => ({ anchors: readAnchors(db, id), marks: readSearchMarks(db, id) }), 'deferred')
   }
 
   commit(current: Book, next: Book, chapters: ReplaceTxtChaptersInput, hiddenRevision: number,
-    migration: EncodingMigration, publish: () => void) {
+    migration: EncodingMigration, stagedMarks: readonly SearchMark[], publish: () => void) {
     const replace = this.chapters.prepareReplacement(chapters)
     const id = current.id
     this.connection.transaction(db => {
@@ -88,6 +89,9 @@ export class SqliteEncodingRepository {
       if (updated.changes !== 1) throw new AppError('CANCELLED', '书籍已变化，请重试。')
       replace(db)
       applyMigration(db, next, migration)
+      if (!isDeepStrictEqual(readSearchMarks(db, id), stagedMarks)) {
+        throw new AppError('CANCELLED', '批注已变化，请重新切换编码。')
+      }
       publish()
     })
   }

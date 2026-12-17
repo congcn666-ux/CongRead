@@ -9,7 +9,7 @@ import { DatabaseConnection } from '../../db/connection'
 import { AppError } from '../errors'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
-import { SearchRepository } from './repository'
+import { MAX_SEARCH_CHUNKS_PER_BOOK, SearchRepository } from './repository'
 import { parseSearchFieldUpdate } from './contracts'
 import { MAX_TXT_CHAPTERS } from '../chapters/outline'
 import { assertSearchCacheIntegrity } from './integrity'
@@ -40,14 +40,18 @@ function run(input: IndexWorkerInput): void {
   if (input?.mode !== undefined && input.mode !== 'build' && input.mode !== 'integrity') throw new Error('Invalid worker mode')
   const verifying = input?.mode === 'integrity'
   const facts = input?.expectedFacts
-  const expectedKeys = facts === undefined ? [] : Object.keys(facts)
+  const expectedKeys = facts?.chapterRevision === undefined
+    ? ['title', 'contentLength']
+    : ['title', 'contentLength', 'chapterRevision', 'chapters', ...(facts.marks === undefined ? [] : ['marks'])]
   if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
-    !(expectedKeys.length === 2 && expectedKeys.includes('title') && expectedKeys.includes('contentLength') ||
-      expectedKeys.length === 4 && ['title', 'contentLength', 'chapterRevision', 'chapters'].every((key) => expectedKeys.includes(key))) ||
+    Object.keys(facts).length !== expectedKeys.length || !expectedKeys.every((key) => Object.hasOwn(facts, key)) ||
     typeof facts.title !== 'string' || !facts.title.trim() || facts.title.length > 1000 ||
     !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     (facts.chapterRevision !== undefined && (!isSearchHash(facts.chapterRevision) || !Array.isArray(facts.chapters) ||
-      facts.chapters.length > MAX_TXT_CHAPTERS || new Set(facts.chapters.map((chapter) => chapter?.id)).size !== facts.chapters.length ||
+      facts.chapters.length > MAX_TXT_CHAPTERS ||
+      (facts.marks !== undefined && (!Array.isArray(facts.marks) ||
+        facts.marks.length + facts.chapters.length > MAX_SEARCH_CHUNKS_PER_BOOK)) ||
+      new Set(facts.chapters.map((chapter) => chapter?.id)).size !== facts.chapters.length ||
       facts.chapters.some((chapter) => !chapter || !isSearchIdentifier(chapter.id) || typeof chapter.title !== 'string' ||
         !chapter.title.trim() || chapter.title.length > 64 || !isSearchText(chapter.title) ||
         !Number.isSafeInteger(chapter.offset) || chapter.offset < 0 || chapter.offset > facts.contentLength ||
@@ -58,7 +62,7 @@ function run(input: IndexWorkerInput): void {
   if (!input || input.schemaVersion !== 1 || !IMPORT_DIRECTORY_ID.test(input.bookId) || !isSearchHash(input.contentHash) ||
     (input.chapterRevision !== undefined && !isSearchHash(input.chapterRevision)) ||
     !(input.cancellation instanceof SharedArrayBuffer) || input.cancellation.byteLength !== 4 ||
-    !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > 65_536 ||
+    !Array.isArray(input.documents) || input.documents.length < (update || verifying ? 0 : 1) || input.documents.length > MAX_SEARCH_CHUNKS_PER_BOOK ||
     (verifying && (update !== undefined || input.documents.length !== 0)) ||
     (update && (update.bookId !== input.bookId || update.contentHash !== input.contentHash))) throw new Error('Invalid worker input')
   const flag = new Int32Array(input.cancellation)

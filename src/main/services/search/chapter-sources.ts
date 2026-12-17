@@ -7,6 +7,7 @@ import { chapterInteger, isChapterGeneration, isChapterHash, isChapterLocator, i
 import { MAX_TXT_CHAPTERS, type TxtChapterOutline } from '../chapters/outline'
 import { TXT_CHAPTER_RULE_VERSION } from '../chapters/scoring'
 import type { IndexWorkerInput } from './worker-protocol'
+import { withAnnotationSources, type SearchMark } from './annotation-sources'
 
 type ChapterRepository = Pick<SqliteChaptersRepository, 'getSnapshot' | 'getPage'> &
   Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot'>>
@@ -21,15 +22,20 @@ export interface ChapterSearchSources {
   /** Includes the actual visible source IDs, titles and offsets, not just row count. */
   readonly revision: string
   readonly documents: readonly ChapterDocument[]
+  readonly marks?: readonly ChapterDocument[]
 }
 function changed(): never { throw new AppError('CANCELLED', '章节搜索来源已变化，请重试。') }
 function invalid(): never { throw new AppError('STORAGE_FAILED', '章节搜索来源无效。') }
 function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
 
 /** Main-only bounded capture. Never reads body bytes, never manufactures an empty completed outline. */
-export function captureChapterSearchSources(repository: ChapterRepository, bookId: string): ChapterSearchSources {
-  if (repository.withReadSnapshot) return repository.withReadSnapshot(() => capture(repository, bookId))
-  return capture(repository, bookId)
+export function captureChapterSearchSources(repository: ChapterRepository, bookId: string,
+  marks?: (bookId: string) => readonly SearchMark[]): ChapterSearchSources {
+  const read = () => {
+    const chapters = capture(repository, bookId)
+    return marks ? withAnnotationSources(chapters, marks(bookId)) : chapters
+  }
+  return repository.withReadSnapshot ? repository.withReadSnapshot(read) : read()
 }
 function capture(repository: ChapterRepository, bookId: string): ChapterSearchSources {
   if (!isSearchIdentifier(bookId)) invalid()

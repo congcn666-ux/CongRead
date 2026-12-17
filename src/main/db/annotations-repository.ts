@@ -10,6 +10,7 @@ import { openBookCanonical } from '../services/chapters/canonical-capability'
 import { AppError } from '../services/errors'
 import { readBookContentFacts, readChapterSnapshot, readStoredChapters, type ChapterBookSnapshot } from './chapters-repository'
 import { DatabaseConnection, StorageError } from './connection'
+import type { SearchMark } from '../services/search/annotation-sources'
 
 type BookContentFacts = ReturnType<typeof readBookContentFacts>
 type AnnotationKey = Pick<AnnotationRecord, 'createdAt' | 'id'>
@@ -107,7 +108,22 @@ function invalidList(): never {
   throw new AppError('INVALID_REQUEST', '批注分页请求无效或游标已过期，请重新从首页加载。')
 }
 
+export function readSearchMarks(db: DatabaseSync, bookId: string): SearchMark[] {
+  const book = readBookContentFacts(db, bookId)
+  const marks: SearchMark[] = []
+  for (const row of db.prepare(MARK_SELECT + ' ORDER BY a.id').iterate(bookId)) {
+    const mark = decodeAnnotationRow(row, book)
+    if (mark.start.format !== 'txt' || mark.quote === null) throw new StorageError('CORRUPT')
+    marks.push({ id: mark.id, quote: mark.quote, note: mark.note, offset: mark.start.offset, orphaned: !!mark.orphaned })
+  }
+  return marks
+}
+
 export class SqliteAnnotationsRepository {
+  searchMarks(bookId: string) {
+    return this.connection.run(db => readSearchMarks(db, bookId))
+  }
+
   private readonly cursorSecret = randomBytes(32)
 
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}

@@ -1,5 +1,6 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { V1_IPC_CHANNELS, type IpcResult, type SearchStatusRequest, type SearchCancelRequest } from '../../shared/ipc'
+import { isSearchIndexStatus } from '../../shared/search'
 import { parseBookSearchRequest, parseCancellableSearchRequest, validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { AppError } from '../services/errors'
 import type { SearchService } from '../services/search/service'
@@ -15,7 +16,8 @@ const failure = (code: 'INVALID_REQUEST' | 'NOT_FOUND' | 'CANCELLED' | 'STORAGE_
   }[code] },
 })
 
-export function registerSearchIpc(service: Pick<SearchService, 'query' | 'getStatus'>): () => void {
+export function registerSearchIpc(service: Pick<SearchService, 'query' | 'getStatus'>,
+  retryIndex?: (bookId: string) => void): () => void {
   if (registered) throw new Error('Search IPC already registered')
   registered = true
   let disposed = false
@@ -36,7 +38,10 @@ export function registerSearchIpc(service: Pick<SearchService, 'query' | 'getSta
       } else if (channel === V1_IPC_CHANNELS.search.cancel) {
         const { clientId, requestId } = input as SearchCancelRequest
         request = { schemaVersion: 1, clientId, requestId }
-      } else { request = { schemaVersion: 1, bookId: (input as SearchStatusRequest).bookId } }
+      } else {
+        const { bookId, retry } = input as SearchStatusRequest
+        request = { schemaVersion: 1, bookId, ...(retry === true ? { retry } : {}) }
+      }
     } catch { return failure('INVALID_REQUEST') }
     try {
       let value: unknown
@@ -55,7 +60,13 @@ export function registerSearchIpc(service: Pick<SearchService, 'query' | 'getSta
       try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }
       if (disposed || (record && !sessions.current(record))) return failure('CANCELLED')
       const response = { ok: true as const, value }
-      return validateV1IpcResponse(channel, response, request) ? response : failure('INTERNAL_ERROR')
+      if (!validateV1IpcResponse(channel, response, request)) return failure('INTERNAL_ERROR')
+      if (channel === V1_IPC_CHANNELS.search.status && (request as SearchStatusRequest).retry && isSearchIndexStatus(value) &&
+        (value.state === 'failed' || value.state === 'stale' || value.state === 'unindexed')) {
+        if (!retryIndex) return failure('STORAGE_FAILED')
+        retryIndex(value.bookId)
+      }
+      return response
     } catch (error) {
       if (record) {
         try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }

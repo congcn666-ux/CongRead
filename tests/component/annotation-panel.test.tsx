@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AnnotationPanel } from '../../src/renderer/features/annotations/AnnotationPanel'
 import { markOffset } from '../../src/renderer/features/annotations/useReaderMarks'
 import type { BookContent } from '../../src/shared/models'
 import { createTxtLocator } from '../../src/shared/locator'
-import type { AnnotationRecord } from '../../src/shared/ipc/contracts'
+import type { AnnotationRecord, SearchStatusRequest } from '../../src/shared/ipc/contracts'
+import type { TaskSnapshot } from '../../src/shared/domain'
+import type { SearchIndexStatus } from '../../src/shared/search'
 
 const item: AnnotationRecord = {
   id: 'mark', bookId: 'book', kind: 'note', start: createTxtLocator(1, 4), end: createTxtLocator(3, 4),
@@ -41,6 +43,45 @@ it('列表读取失败可重试，按需展示更多记录并跳转', () => {
   expect(screen.getByText('记录30')).toBeTruthy()
   fireEvent.click(screen.getAllByText('跳回原文')[30])
   expect(handlers.onNavigate).toHaveBeenCalledWith(1)
+})
+
+it('索引失败时仍显示批注，只在用户请求时重试并跟随索引状态', async () => {
+  const book = { id: '11111111-1111-4111-8111-111111111111', contentHash: 'a'.repeat(64) }
+  const failed: SearchIndexStatus = { schemaVersion: 1, bookId: book.id, contentHash: book.contentHash,
+    state: 'failed', indexedContentHash: null, indexVersion: null, updatedAt: null, staleReason: null,
+    taskId: null, errorCode: 'WORKER_FAILED' }
+  let value = failed
+  const status = vi.fn(async (_request: SearchStatusRequest) => ({ ok: true as const, value }))
+  let resolveRetry!: (value: { ok: true; value: SearchIndexStatus }) => void
+  let listener!: (snapshots: readonly TaskSnapshot[]) => void
+  const unsubscribe = vi.fn()
+  vi.stubGlobal('congRead', { search: { status }, tasks: { subscribe: (callback: typeof listener) => {
+    listener = callback
+    return unsubscribe
+  } } })
+  const { unmount } = render(<AnnotationPanel {...props()} book={book} page={{ items: [{ ...item, bookId: book.id }] }} />)
+  const retry = await screen.findByRole('button', { name: '重试搜索索引' })
+  expect(screen.getByText('想法')).toBeTruthy()
+  expect(status).toHaveBeenLastCalledWith({ schemaVersion: 1, bookId: book.id })
+  status.mockImplementationOnce(() => new Promise(done => { resolveRetry = done }))
+  fireEvent.click(retry)
+  expect(status).toHaveBeenLastCalledWith({ schemaVersion: 1, bookId: book.id, retry: true })
+  expect(retry).toBeDisabled()
+  value = { ...failed, state: 'indexing', taskId: 'index-1', errorCode: null }
+  await act(async () => {
+    listener([{ type: 'index', state: 'running', id: 'index-1' } as TaskSnapshot])
+    resolveRetry({ ok: true, value: failed })
+  })
+  await screen.findByText('正在更新搜索索引…')
+  expect(screen.queryByRole('button', { name: '重试搜索索引' })).toBeNull()
+  value = { ...failed, state: 'ready', taskId: null, errorCode: null, indexedContentHash: book.contentHash,
+    indexVersion: 1, updatedAt: item.updatedAt }
+  act(() => listener([{ type: 'index', state: 'succeeded', id: 'index-1' } as TaskSnapshot]))
+  await waitFor(() => expect(screen.queryByText('正在更新搜索索引…')).toBeNull())
+  expect(screen.getByText('想法')).toBeTruthy()
+  expect(status.mock.calls.filter(([request]) => request.retry)).toHaveLength(1)
+  unmount()
+  expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
 it('暂时保存失败时保留草稿，重试携带原版本；切换高亮将清空笔记', async () => {

@@ -6,7 +6,7 @@ import { SearchCacheFiles, type SearchCacheWorkspace } from './cache-files'
 import type { Book } from '../../../shared/models'
 import { readCanonical } from './index-processor'
 import { runIndexWorker } from './worker-client'
-import type { IndexWorkerInput } from './worker-protocol'
+import { indexExpectedFacts, type IndexWorkerInput } from './worker-protocol'
 import type { ChapterSearchSources } from './chapter-sources'
 
 /** Rebuild current TXT facts in a private cache, with optional committed chapter sources. */
@@ -66,13 +66,12 @@ export async function buildVerifiedSearchCache(workspace: SearchCacheWorkspace, 
     { field: 'body', source: { id: `${book.id}:body`, bookId: book.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
     { field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
     ...(chapters?.documents ?? []),
+    ...(chapters?.marks ?? []),
   ]
   await runWorker(workerFile, { ...capability, ...(chapters ? { chapterRevision: chapters.revision } : {}), documents }, signal, () => progress(1))
   current(); progress(2)
   await runWorker(workerFile, { ...capability, mode: 'integrity', documents: [],
-    expectedFacts: { title: book.title, contentLength: book.contentLength,
-      ...(chapters ? { chapterRevision: chapters.revision, chapters: chapters.documents.map(({ source }) => ({
-        id: source.id, title: source.text, offset: source.locator.offset })) } : {}) } },
+    expectedFacts: indexExpectedFacts(book.title, book.contentLength, chapters) },
   signal, (phase) => progress(2 + phase))
   current()
 }

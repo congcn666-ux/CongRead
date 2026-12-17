@@ -11,6 +11,8 @@ import { BookImportService } from '../../src/main/services/book-import-service'
 import { analyzeTxtChapters } from '../../src/main/services/chapters/outline'
 import { SearchCacheFiles } from '../../src/main/services/search/cache-files'
 import { captureChapterSearchSources } from '../../src/main/services/search/chapter-sources'
+import { createChapterSearchSourceReader } from '../../src/main/services/search/chapter-source-reader'
+import { createTxtLocator } from '../../src/shared/locator'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
 import { createIncrementalIndexProcessor, withSqliteChapterIncrementalSources,
   type IncrementalIndexSource } from '../../src/main/services/search/incremental-processor'
@@ -73,6 +75,42 @@ async function fixture() {
   }
   return { context, book, text, chapters, cache, adapted, current, request, rows, published }
 }
+
+it('批注维护不重建正文，Worker 失败保留事实，重试恢复摘录和笔记，删除后无旧命中', async () => {
+  const f = await fixture()
+  const bookId = f.book.id
+  const chapters = createChapterSearchSourceReader(f.context.chapters, id => f.context.annotations.searchMarks(id))
+  const initial = chapters(bookId)
+  const before = f.rows()
+  const start = f.text.indexOf('正文一')
+  const mark = await f.context.annotations.create(userData, {
+    bookId, contentHash: f.book.contentHash, kind: 'note', quote: '正文一', note: '私有笔记',
+    start: createTxtLocator(start, f.text.length), end: createTxtLocator(start + 3, f.text.length),
+  }, () => {})
+  expect(chapters(bookId).revision).not.toBe(initial.revision)
+  async function check(worker: string) {
+    const tasks = new TaskCoordinator()
+    const maintenance = new SearchMaintenance(userData, f.context.library, worker, tasks,
+      { chapters, rebuild: async () => { throw new Error('不应全量重建') } })
+    try { return await maintenance.startAll('check').done }
+    finally { maintenance.dispose(); await tasks.beginShutdown() }
+  }
+  expect(await check(path.join(root, 'missing-worker.cjs'))).toMatchObject({ failed: 1 })
+  expect(f.rows()).toEqual(before)
+  expect((await f.context.annotations.listMarks({ bookId, cursor: null, pageSize: 10 })).items).toEqual([mark])
+  expect(await check(workerFile)).toMatchObject({ succeeded: 1 })
+  const notes = () => f.rows().filter(row => row.field === 'note').map(row => row.body).sort()
+  expect(notes()).toEqual(['正文一', '私有笔记'].sort())
+  expect(f.rows().filter(row => row.field !== 'note')).toEqual(before)
+  const updated = f.context.annotations.update({ bookId, annotationId: mark.id, expectedUpdatedAt: mark.updatedAt,
+    kind: 'note', note: '修改后' })
+  expect(await check(workerFile)).toMatchObject({ succeeded: 1 })
+  expect(notes()).toEqual(['修改后', '正文一'].sort())
+  expect(f.context.annotations.deleteMark({ bookId, annotationId: mark.id, expectedUpdatedAt: updated.updatedAt })).toBe(true)
+  expect(await check(workerFile)).toMatchObject({ succeeded: 1 })
+  expect(f.rows()).toEqual(before)
+  expect(chapters(bookId).revision).toBe(initial.revision)
+}, 30_000)
 
 it('SQLite 章节增量替换隐藏来源，修订和文档一起发布，正文与书名保持原样', async () => {
   const f = await fixture(), before = f.rows(), initial = f.chapters()

@@ -78,15 +78,31 @@ function annotationHandler<Request, Value>(
   }
 }
 
-export function annotationHandlers(userData: string, annotations: RepositoryContext['annotations'], isDisposed: () => boolean) {
+export function annotationHandlers(userData: string, annotations: RepositoryContext['annotations'], isDisposed: () => boolean,
+  onMarksCommitted?: (bookId: string) => void) {
+  function committed(bookId: string) {
+    try { onMarksCommitted?.(bookId) } catch { /* Startup rechecks published caches against SQLite. */ }
+  }
   return {
     create: annotationHandler(channels.create, annotations, isDisposed,
-      (repo, input: AnnotationCreateRequest, guard) => repo.create(userData, input, guard)),
+      async (repo, input: AnnotationCreateRequest, guard) => {
+        const mark = await repo.create(userData, input, guard)
+        if (mark.kind !== 'bookmark') committed(mark.bookId)
+        return mark
+      }),
     listMarks: annotationHandler(channels.listMarks, annotations, isDisposed,
       (repo, input: AnnotationsListRequest) => repo.listMarks(input)),
     update: annotationHandler(channels.update, annotations, isDisposed,
-      (repo, input: AnnotationUpdateRequest) => repo.update(input)),
+      (repo, input: AnnotationUpdateRequest) => {
+        const mark = repo.update(input)
+        committed(mark.bookId)
+        return mark
+      }),
     deleteMark: annotationHandler(channels.deleteMark, annotations, isDisposed,
-      (repo, input: AnnotationDeleteRequest) => ({ deleted: repo.deleteMark(input) })),
+      (repo, input: AnnotationDeleteRequest) => {
+        const deleted = repo.deleteMark(input)
+        if (deleted) committed(input.bookId)
+        return { deleted }
+      }),
   }
 }

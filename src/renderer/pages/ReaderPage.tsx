@@ -695,7 +695,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
       {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
-        page={marks.current} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
+        book={content.book} page={marks.current} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
         onNavigate={offset => {
           closeAnnotations()
           scrollElementRef.current?.focus({ preventScroll: true })

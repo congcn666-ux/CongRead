@@ -41,7 +41,7 @@ async function fixture() {
   await mkdir(directory)
   await writeFile(filename, text)
   const cache = await SearchCacheFiles.open(root), destination = path.join(cache.directory, book.id + '.sqlite')
-  const input = { filename, book, outline: analyzeTxtChapters(text), generation: randomUUID(), signal }
+  const input = { filename, book, outline: analyzeTxtChapters(text), generation: randomUUID(), marks: [], signal }
   const publish = () => withEncodingIndex(root, worker, input, swap => swap())
   return { context, input, cache, destination, publish }
 }

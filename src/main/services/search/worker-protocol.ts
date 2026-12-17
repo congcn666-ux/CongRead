@@ -2,6 +2,25 @@ import type { SearchDocument as LogicalDocument } from '../../formats/contracts'
 import type { SearchField } from '../../../shared/search'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
 import type { SearchFieldUpdate } from './contracts'
+import type { ChapterSearchSources } from './chapter-sources'
+
+export interface IndexExpectedFacts {
+  readonly title: string
+  readonly contentLength: number
+  readonly chapterRevision?: string
+  readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[]
+  /** Absent for legacy sources. An empty list requires the note field to be empty. */
+  readonly marks?: readonly { readonly id: string; readonly text: string; readonly offset: number }[]
+}
+
+export function indexExpectedFacts(title: string, contentLength: number, sources?: ChapterSearchSources): IndexExpectedFacts {
+  if (!sources) return { title, contentLength }
+  return { title, contentLength, chapterRevision: sources.revision,
+    chapters: sources.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })),
+    ...(sources.marks === undefined ? {} : {
+      marks: sources.marks.map(({ source }) => ({ id: source.id, text: source.text, offset: source.locator.offset })),
+    }) }
+}
 
 export interface IndexWorkerInput {
   readonly schemaVersion: 1
@@ -10,15 +29,13 @@ export interface IndexWorkerInput {
   readonly ino: string
   readonly bookId: string
   readonly contentHash: string
-  /** Revision of committed visible chapter sources; absent only for legacy/body-only callers. */
+  /** Revision of committed chapter and annotation sources, absent for legacy/body-only callers. */
   readonly chapterRevision?: string
   readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }[]
   readonly cancellation: SharedArrayBuffer
   readonly update?: SearchFieldUpdate
   readonly mode?: 'build' | 'integrity'
-  readonly expectedFacts?: { readonly title: string; readonly contentLength: number;
-    readonly chapterRevision?: string
-    readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[] }
+  readonly expectedFacts?: IndexExpectedFacts
 }
 export type IndexWorkerMessage =
   | { readonly type: 'progress'; readonly completedUnits: number; readonly totalUnits: number }

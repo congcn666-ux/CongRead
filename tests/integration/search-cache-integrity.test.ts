@@ -53,6 +53,37 @@ async function fixture(text = '阅读星河🚀' + 'x'.repeat(4090) + '跨块文
 }
 
 describe('SEARCH-CORE-06A 私有副本深度检查', () => {
+  it('批注来源逐条匹配稳定 ID、起点和完整文本，并独立限制每条摘录和笔记的长度', async () => {
+    const text = '阅读星河', book = { id: randomUUID(), contentHash: hash(text), chapterRevision: hash('批注') }
+    const cache = await SearchCacheFiles.open(userData), working = await cache.create(book.id, book.contentHash)
+    const writer = new DatabaseConnection(working.filename, 1000, 'DELETE').open()
+    try {
+      const repository = new SearchRepository(writer)
+      const mark = { id: 'mark:quote:1', text: '星河', offset: 2 }
+      const expected = { ...book, contentLength: text.length, chapters: [], marks: [mark] }
+      function write(note: string) {
+        const locator = { schemaVersion: 1 as const, format: 'txt' as const, offset: 0 }
+        repository.replaceBook(book, [
+          ...chunkTxtDocument({ id: 'body', bookId: book.id, text, locator }, book.contentHash),
+          ...chunkTxtDocument({ id: mark.id, bookId: book.id, text: note, locator: { ...locator, offset: mark.offset } },
+            book.contentHash, { field: 'note' }),
+        ])
+      }
+      write(mark.text)
+      assertSearchCacheIntegrity(writer, expected)
+      for (const marks of [[], [mark, mark], [{ ...mark, id: 'other' }], [{ ...mark, offset: 1 }],
+        [{ ...mark, text: '篡改' }], [mark, { ...mark, id: 'missing' }]]) {
+        expect(() => assertSearchCacheIntegrity(writer, { ...expected, marks })).toThrow()
+      }
+      writer.database.exec("UPDATE search_chunks SET chunk_key='other' WHERE field='note'")
+      expect(() => assertSearchCacheIntegrity(writer, expected)).toThrow()
+      const oversized = '🚀'.repeat(500) + '字'
+      write(oversized)
+      assertSearchCacheIntegrity(writer, { ...expected, marks: undefined })
+      expect(() => assertSearchCacheIntegrity(writer, { ...expected, marks: [{ ...mark, text: oversized }] })).toThrow()
+    } finally { writer.close(); await working.cleanup() }
+  })
+
   it('真实索引线程接受正文、标题和超过 16 个章节来源', async () => {
     const text = '山河'.repeat(100), book = { id: randomUUID(), contentHash: hash(text) }
     const chapterRevision = '3'.repeat(64)

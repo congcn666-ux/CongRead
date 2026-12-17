@@ -43,7 +43,7 @@ afterEach(() => {
   expect(transport.handlers.size).toBe(0)
   transport.failChannel = ''; transport.invoke.mockReset()
 })
-function setup() {
+function setup(retryIndex = vi.fn()) {
   const mainBundleDirectory = path.resolve('C:/congread/.vite/build')
   const frame = { url: pathToFileURL(path.join(mainBundleDirectory, '../renderer/main_window/index.html')).href }
   const contents = { mainFrame: frame }
@@ -51,13 +51,13 @@ function setup() {
   transport.event = event
   cleanups.push(trustIpcWebContents(contents as never, { mainBundleDirectory, rendererName: 'main_window' }))
   const service = { query: vi.fn(async () => structuredClone(page)), getStatus: vi.fn(async () => structuredClone(status)) }
-  const dispose = registerSearchIpc(service); cleanups.push(dispose)
+  const dispose = registerSearchIpc(service, retryIndex); cleanups.push(dispose)
   transport.invoke.mockImplementation(async (channel, input) => {
     const handler = transport.handlers.get(channel)
     if (!handler) throw new Error('missing handler')
     return structuredClone(await handler(transport.event, structuredClone(input)))
   })
-  return { service, event, contents, frame, dispose, handler: transport.handlers.get(V1_IPC_CHANNELS.search.query)! }
+  return { service, retryIndex, event, contents, frame, dispose, handler: transport.handlers.get(V1_IPC_CHANNELS.search.query)! }
 }
 
 describe('搜索 Main / Preload 安全边界', () => {
@@ -87,14 +87,56 @@ describe('搜索 Main / Preload 安全边界', () => {
     expect(service.query).not.toHaveBeenCalled()
   })
   it('状态请求拒绝未知键/伪造 ID；恶意 getter 不泄露异常', async () => {
-    const { service, event } = setup()
+    const { service, event, retryIndex } = setup()
     const handler = transport.handlers.get(V1_IPC_CHANNELS.search.status)!
+    const valid = { schemaVersion: 1, bookId }
     for (const invalid of [{ schemaVersion: 2, bookId }, { schemaVersion: 1, bookId: otherId, path: 'secret' },
-      { schemaVersion: 1, bookId: 'book-1' }, Object.defineProperty({}, 'bookId', { get() { throw new Error('secret') } })]) {
+      { schemaVersion: 1, bookId: 'book-1' }, Object.defineProperty({}, 'bookId', { get() { throw new Error('secret') } }),
+      { ...valid, retry: false }, { ...valid, retry: undefined }, { ...valid, retry: 'true' },
+      Object.assign(Object.create({ retry: true }), valid),
+      Object.defineProperty(valid, 'retry', { get() { throw new Error('secret') }, enumerable: true })]) {
       await expect(api.search.status(invalid as never)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
       await expect(handler(event, invalid)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
     }
     expect(service.getStatus).not.toHaveBeenCalled()
+    expect(retryIndex).not.toHaveBeenCalled()
+  })
+  it('只有显式重试本书且状态允许时才提交重查', async () => {
+    const { service, retryIndex } = setup()
+    const read = { schemaVersion: 1 as const, bookId }
+    const retry = { ...read, retry: true as const }
+    const failed = { ...status, state: 'failed', errorCode: 'WORKER_FAILED' } as const
+    const stale = { ...status, state: 'stale', staleReason: 'facts-changed' } as const
+    const empty = { ...status, indexedContentHash: null, indexVersion: null, updatedAt: null }
+    const unindexed = { ...empty, state: 'unindexed' } as const
+    const queued = { ...status, state: 'queued', taskId: 'task-1' } as const
+    service.getStatus.mockResolvedValueOnce(failed)
+    await expect(api.search.status(read)).resolves.toEqual({ ok: true, value: failed })
+    for (const value of [status, queued, { ...queued, state: 'indexing' }, { ...empty, state: 'unsupported' }] as const) {
+      service.getStatus.mockResolvedValueOnce(value)
+      await expect(api.search.status(retry)).resolves.toEqual({ ok: true, value })
+      expect(retryIndex).not.toHaveBeenCalled()
+    }
+    for (const value of [failed, stale, unindexed]) {
+      service.getStatus.mockResolvedValueOnce(value)
+      await expect(api.search.status(retry)).resolves.toEqual({ ok: true, value })
+      expect(retryIndex).toHaveBeenLastCalledWith(bookId)
+    }
+    expect(retryIndex).toHaveBeenCalledTimes(3)
+    expect(transport.invoke).toHaveBeenLastCalledWith(V1_IPC_CHANNELS.search.status, retry)
+    service.getStatus.mockResolvedValueOnce({ ...failed, bookId: otherId })
+    await expect(api.search.status(retry)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+    expect(retryIndex).toHaveBeenCalledTimes(3)
+  })
+  it('等待状态时导航撤销信任，禁止迟到的重查请求', async () => {
+    const { service, frame, retryIndex } = setup()
+    let resolve!: (value: SearchIndexStatus) => void
+    service.getStatus.mockImplementationOnce(() => new Promise<SearchIndexStatus>(done => { resolve = done }))
+    const pending = api.search.status({ schemaVersion: 1, bookId, retry: true })
+    frame.url = 'https://example.invalid/'
+    resolve({ ...status, state: 'failed', errorCode: 'WORKER_FAILED' })
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+    expect(retryIndex).not.toHaveBeenCalled()
   })
   it('未注册窗口、外部页面和子 frame 不触碰事实或 worker', async () => {
     const { handler, event, frame, service } = setup()
