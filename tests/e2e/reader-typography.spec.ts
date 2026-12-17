@@ -1,0 +1,143 @@
+import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
+
+const root = path.resolve(__dirname, '../..')
+const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
+const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
+const title = '排版预览样书'
+const selections = {
+  fontFamily: 'Arial', fontSize: 24, lineHeight: 2.2, paragraphSpacing: 0.75, contentWidth: 620, textAlign: 'justify',
+} as const
+
+async function setSize(app: ElectronApplication, width: number, height: number) {
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h),
+    [width, height] as const)
+}
+
+test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复', async ({}, info) => {
+  const data = info.outputPath('user-data')
+  const source = info.outputPath(title + '.txt')
+  await mkdir(path.dirname(source), { recursive: true })
+  await writeFile(source, Array.from({ length: 22 }, (_, index) =>
+    `第${index + 1}段　微光沿着纸页移向窗边，远处的火车经过城市。 The light crossed the page as the train rolled past the city.\n`)
+    .join('\n'), 'utf8')
+  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: data, CONGREAD_E2E_IMPORT_PATH: source,
+  } })
+
+  const first = await launch()
+  try {
+    expect(await first.evaluate(({ app }) => ({
+      packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar'),
+    }))).toEqual({ packaged, asar: packaged })
+    const page = await first.firstWindow()
+    await setSize(first, 1180, 800)
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
+    await page.getByRole('button', { name: '主题', exact: true }).press('Enter')
+    const theme = page.getByRole('dialog', { name: '阅读主题' })
+    await theme.getByRole('radio', { name: '护眼' }).click()
+    await expect.poll(() => page.evaluate(() => window.congRead.getSettings()))
+      .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' } })
+    await theme.getByRole('button', { name: '关闭', exact: true }).press('Enter')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
+
+    const trigger = page.getByRole('button', { name: '排版', exact: true })
+    await trigger.press('Enter')
+    const panel = page.getByRole('region', { name: '正文排版' })
+    const font = panel.getByRole('textbox', { name: '字体' })
+    await expect(font).toBeFocused()
+    await font.fill(selections.fontFamily)
+    await page.keyboard.press('Tab')
+    const size = panel.getByRole('spinbutton', { name: '字号' })
+    await expect(size).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(size).toHaveValue('21')
+    await size.fill('999')
+    await expect(size).toHaveAttribute('aria-invalid', 'true')
+    await page.keyboard.press('Enter')
+    await expect(size).toBeFocused()
+    await size.fill(String(selections.fontSize))
+    await expect(size).not.toHaveAttribute('aria-invalid', 'true')
+    await panel.getByRole('spinbutton', { name: '行高' }).fill(String(selections.lineHeight))
+    await panel.getByRole('spinbutton', { name: '段距' }).fill(String(selections.paragraphSpacing))
+    await panel.getByRole('spinbutton', { name: '正文宽度' }).fill(String(selections.contentWidth))
+    await panel.getByRole('combobox', { name: '对齐方式' }).selectOption('justify')
+
+    const article = page.locator('.reader-content')
+    const paragraph = article.locator('[data-paragraph-end]').first()
+    await expect(paragraph).toHaveCSS('font-family', /^"?Arial"?, Georgia, /)
+    await expect(paragraph).toHaveCSS('font-size', '24px')
+    await expect(paragraph).toHaveCSS('line-height', '52.8px')
+    await expect(paragraph).toHaveCSS('padding-block-end', '18px')
+    await expect(paragraph).toHaveCSS('text-align', 'justify')
+    await expect(article).toHaveCSS('width', '620px')
+    expect(await page.evaluate(() => window.congRead.getSettings()))
+      .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' } })
+    await page.screenshot({ path: info.outputPath('typography-panel-wide.png') })
+
+    await setSize(first, 760, 560)
+    await expect(page.getByRole('region', { name: '后台任务' })).toBeVisible()
+    await expect.poll(() => panel.evaluate((side) => {
+      const scroll = document.querySelector('.reader-scroll')!
+      const title = document.querySelector('.reader-toolbar h1')!
+      const content = scroll.querySelector('.reader-content')!
+      const sideBox = side.getBoundingClientRect()
+      const actions = Array.from(side.querySelectorAll('.typography-actions button'))
+      return {
+        adjacent: Math.abs(sideBox.right - scroll.getBoundingClientRect().left) < 1,
+        readableWidth: content.getBoundingClientRect().width >= 320,
+        titleVisible: title.getBoundingClientRect().width > 40,
+        actionsVisible: actions.length === 2 && actions.every((button) => {
+          const box = button.getBoundingClientRect()
+          return box.top >= sideBox.top && box.bottom <= sideBox.bottom &&
+            button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        }),
+      }
+    })).toEqual({ adjacent: true, readableWidth: true, titleVisible: true, actionsVisible: true })
+    await page.screenshot({ path: info.outputPath('typography-panel-narrow.png') })
+
+    await panel.getByRole('spinbutton', { name: '正文宽度' }).focus()
+    await page.keyboard.press('Tab')
+    const alignment = panel.getByRole('combobox', { name: '对齐方式' })
+    await expect(alignment).toBeFocused()
+    await expect.poll(() => alignment.evaluate((field) => {
+      const box = field.getBoundingClientRect()
+      return field.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })).toBe(true)
+    await page.keyboard.press('Tab')
+    await expect(panel.getByRole('button', { name: '恢复默认' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(panel.getByRole('button', { name: '保存', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(panel).not.toBeVisible()
+    await expect(trigger).toBeFocused()
+    await expect.poll(() => page.evaluate(() => window.congRead.getSettings()))
+      .toEqual({ ok: true, value: { ...selections, themeMode: 'sepia' } })
+
+    await trigger.press('Enter')
+    await expect(font).toHaveValue('Arial')
+    await font.press('Escape')
+    await expect(panel).not.toBeVisible()
+    await expect(trigger).toBeFocused()
+  } finally { await first.close() }
+
+  const reopened = await launch()
+  try {
+    const page = await reopened.firstWindow()
+    await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
+    await expect(page.locator('.reader-content')).toHaveCSS('font-size', '24px')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
+    expect(await page.evaluate(() => window.congRead.getSettings()))
+      .toEqual({ ok: true, value: { ...selections, themeMode: 'sepia' } })
+    await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+    const panel = page.getByRole('region', { name: '正文排版' })
+    await panel.getByRole('button', { name: '恢复默认' }).press('Enter')
+    await expect(page.locator('.reader-content')).toHaveCSS('font-size', '20px')
+    await panel.getByRole('button', { name: '保存', exact: true }).press('Enter')
+    await expect.poll(() => page.evaluate(() => window.congRead.getSettings()))
+      .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' } })
+  } finally { await reopened.close() }
+})

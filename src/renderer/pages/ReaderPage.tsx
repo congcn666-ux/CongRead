@@ -13,6 +13,8 @@ import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
+import { TypographyPanel } from '../features/typography/TypographyPanel'
+import { resolveTypographyDraft, type TypographyDraft } from '../features/typography/typography-draft'
 import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
@@ -36,6 +38,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     textAlign,
     error,
     setFontSize,
+    saveTypography,
     returnToLibrary,
     updateBook,
     setError,
@@ -49,6 +52,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     textAlign: state.textAlign,
     error: state.error,
     setFontSize: state.setFontSize,
+    saveTypography: state.saveTypography,
     returnToLibrary: state.returnToLibrary,
     updateBook: state.updateBook,
     setError: state.setError,
@@ -56,13 +60,19 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const [content, setContent] = useState<BookContent | null>(null)
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
-  const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | null>(null)
+  const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'typography' | null>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
+  const [typographyDraft, setTypographyDraft] = useState<TypographyDraft>({})
+  const [typographyPreview, setTypographyPreview] = useState(true)
   const chaptersOpen = panel === 'chapters', searchOpen = panel === 'search', bookmarksOpen = panel === 'bookmarks'
+  const savedTypography = { fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign }
+  const typographyForm = panel === 'typography' ? resolveTypographyDraft(savedTypography, typographyDraft) : null
+  const typography = typographyForm && typographyPreview ? { ...savedTypography, ...typographyForm.changes } : savedTypography
   const searchSessionRef = useRef(0)
   const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const chapterTriggerRef = useRef<HTMLButtonElement>(null)
   const bookmarkTriggerRef = useRef<HTMLButtonElement>(null)
+  const typographyTriggerRef = useRef<HTMLButtonElement>(null)
   const scrollElementRef = useRef<HTMLDivElement>(null)
   const pendingAnchorRef = useRef(0)
   const scrollRevisionRef = useRef(0)
@@ -98,7 +108,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const virtualizer = useVirtualizer({
     count: blocks.length,
     getScrollElement: () => scrollElementRef.current,
-    estimateSize: () => fontSize * 4.5,
+    estimateSize: () => typography.fontSize * 4.5,
     overscan: 8,
     getItemKey: (index) => blocks[index]?.id ?? index,
     scrollToFn: (offset, options, instance) => {
@@ -111,7 +121,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const { stop: stopSearchHighlights, publish: publishSearchHighlights, schedule: scheduleSearchHighlights } =
     useReaderSearchHighlights(scrollElementRef, searchOpen ? visibleContent : null, blocks)
   useLayoutEffect(scheduleSearchHighlights, [
-    fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign, virtualItems, scheduleSearchHighlights,
+    typography.fontFamily, typography.fontSize, typography.lineHeight, typography.paragraphSpacing,
+    typography.contentWidth, typography.textAlign, virtualItems, scheduleSearchHighlights,
   ])
 
   const saveProgress = useCallback(async () => {
@@ -341,10 +352,19 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     bookmarkTriggerRef.current?.focus({ preventScroll: true })
   }
 
+  const closeTypography = () => {
+    setPanel(null)
+    typographyTriggerRef.current?.focus({ preventScroll: true })
+  }
+
   const openPanel = (next: NonNullable<typeof panel>) => {
     if (searchOpen) {
       ++searchSessionRef.current
       stopSearchHighlights()
+    }
+    if (next === 'typography') {
+      setTypographyDraft({})
+      setTypographyPreview(true)
     }
     setPanel(next)
   }
@@ -418,12 +438,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
 
   const contentStyle = {
     height: `${virtualizer.getTotalSize()}px`,
-    '--reader-font-family': fontFamily === null ? undefined : `${quoteFontFamily(fontFamily)}, var(--reader-default-font-family)`,
-    '--reader-font-size': `${fontSize}px`,
-    '--reader-line-height': String(lineHeight),
-    '--reader-paragraph-spacing': `${paragraphSpacing}em`,
-    '--reader-content-width': `${contentWidth}px`,
-    '--reader-text-align': textAlign,
+    '--reader-font-family': typography.fontFamily === null
+      ? undefined : `${quoteFontFamily(typography.fontFamily)}, var(--reader-default-font-family)`,
+    '--reader-font-size': `${typography.fontSize}px`,
+    '--reader-line-height': String(typography.lineHeight),
+    '--reader-paragraph-spacing': `${typography.paragraphSpacing}em`,
+    '--reader-content-width': `${typography.contentWidth}px`,
+    '--reader-text-align': typography.textAlign,
   } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
 
   return (
@@ -455,20 +476,23 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
           <ThemeButton className="toolbar-button theme-trigger" onOpen={onOpenTheme} />
+          <button ref={typographyTriggerRef} className="toolbar-button typography-trigger" type="button"
+            aria-expanded={panel === 'typography'} aria-controls="reader-typography"
+            onClick={() => panel === 'typography' ? closeTypography() : openPanel('typography')}>排版</button>
           <div className="font-controls" aria-label="字号设置">
             <button
               className="toolbar-button font-small"
               type="button"
               aria-label="减小字号"
-              disabled={fontSize <= MIN_FONT_SIZE}
+              disabled={Boolean(typographyForm) || fontSize <= MIN_FONT_SIZE}
               onClick={() => void changeFontSize(fontSize - 2)}
             >A</button>
-            <span aria-live="polite">{fontSize}</span>
+            <span aria-live="polite">{typography.fontSize}</span>
             <button
               className="toolbar-button font-large"
               type="button"
               aria-label="增大字号"
-              disabled={fontSize >= MAX_FONT_SIZE}
+              disabled={Boolean(typographyForm) || fontSize >= MAX_FONT_SIZE}
               onClick={() => void changeFontSize(fontSize + 2)}
             >A</button>
           </div>
@@ -485,6 +509,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       {bookmarksOpen && <BookmarkPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
+      {typographyForm && <TypographyPanel saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
+        onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}
         onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) manualInput() }}>

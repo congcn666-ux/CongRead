@@ -386,7 +386,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .back-button { justify-self: start; padding: 8px 10px; }
 
 .reader-tools { display: flex; justify-self: end; align-items: center; gap: 12px; }
-.theme-trigger { padding: 8px; white-space: nowrap; }
+.theme-trigger, .typography-trigger { padding: 8px; white-space: nowrap; }
 .font-controls { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11px; }
 .font-controls button { width: 34px; height: 34px; }
 .font-controls span { min-width: 26px; text-align: center; }
@@ -409,7 +409,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .reader-navigation { display: flex; align-items: center; gap: 8px; }
 .reader-navigation { flex-shrink: 0; white-space: nowrap; }
 .chapter-trigger, .search-trigger, .bookmark-trigger { padding: 8px 12px; }
-.chapter-trigger[aria-expanded="true"], .search-trigger[aria-expanded="true"], .bookmark-trigger[aria-expanded="true"] { color: var(--color-accent); background: var(--color-active); }
+.chapter-trigger[aria-expanded="true"], .search-trigger[aria-expanded="true"], .bookmark-trigger[aria-expanded="true"],
+.typography-trigger[aria-expanded="true"] { color: var(--color-accent); background: var(--color-active); }
 .search-trigger:focus-visible, .bookmark-trigger:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .bookmark-control { display: flex; align-items: center; gap: 4px; }
 .bookmark-trigger[aria-disabled="true"] { cursor: wait; }
@@ -444,6 +445,44 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .book-search-panel .book-search-hit:focus-visible { outline-offset: -2px; }
 .book-search-number { font-weight: 600; color: var(--color-accent); }
 .book-search-snippets mark { color: var(--color-match-text); background: var(--color-match-surface); }
+.typography-panel { overflow: hidden; }
+.typography-panel > .book-search-heading { flex: none; }
+.typography-form { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; margin: 8px 4px 4px; }
+.typography-form fieldset {
+  display: grid;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scrollbar) transparent;
+  border: 0;
+}
+.typography-numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.typography-field { display: grid; gap: 4px; align-content: start; font-size: 13px; }
+.typography-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-control-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+.typography-field input[aria-invalid="true"] { border-color: var(--color-error); }
+.typography-range { color: var(--color-muted); font-size: 11px; }
+.typography-field input[aria-invalid="true"] + .typography-range, .typography-error { color: var(--color-error); }
+.typography-error { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.typography-actions { display: flex; flex: none; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--color-divider); }
+.typography-actions button { min-height: 36px; padding: 6px 12px; font-size: 13px; white-space: nowrap; }
+.typography-actions button[aria-disabled="true"], .typography-actions button:disabled { cursor: default; opacity: .55; }
+.typography-actions .primary-button[aria-disabled="true"]:hover { transform: none; background: var(--color-accent); }
 .reader-body { position: relative; display: flex; grid-row: 3; min-height: 0; min-width: 0; }
 .reader-body > .reader-scroll { flex: 1; min-width: 0; }
 .reader-scroll:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import type { Book, ReaderSettings, ThemeMode } from '../../shared/models'
+import type { Book, ReaderSettings, Result, ThemeMode } from '../../shared/models'
 import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
+import type { ReaderTypography } from '../../shared/reader-typography'
 
 type Page = 'library' | 'reader'
 
@@ -17,13 +18,39 @@ interface AppState extends ReaderSettings {
   returnToLibrary(): Promise<void>
   deleteBook(bookId: string): Promise<void>
   setFontSize(fontSize: number): Promise<void>
+  saveTypography(update: Partial<ReaderTypography>): Promise<string | null>
   setThemeMode(themeMode: ThemeMode): Promise<string | null>
   updateBook(book: Book): void
   setError(message: string | null): void
 }
 
 const startupTheme = document.documentElement.dataset.theme
-let pendingFontSizeSave: Promise<number> | null = null
+type TypographySave = { fontSize: number; error: string | null }
+let pendingTypographySave: Promise<TypographySave> | null = null
+
+async function queueTypographySave(
+  currentFontSize: number,
+  update: Partial<ReaderTypography>,
+  fallbackMessage: string,
+  apply: (saved: TypographySave, isLast: boolean) => void,
+): Promise<string | null> {
+  const previous = pendingTypographySave ?? Promise.resolve({ fontSize: currentFontSize, error: null })
+  const save: Promise<TypographySave> = previous.then(async (confirmed) => {
+    const result: Result<ReaderSettings> = await window.congRead.updateSettings(update).catch(() => ({
+      ok: false, error: { code: 'STORAGE_FAILED', message: fallbackMessage },
+    }))
+    const next = {
+      fontSize: result.ok && update.fontSize !== undefined ? result.value.fontSize : confirmed.fontSize,
+      error: result.ok ? null : result.error.message,
+    }
+    apply(next, pendingTypographySave === save)
+    return next
+  })
+  pendingTypographySave = save
+  const { error } = await save
+  if (pendingTypographySave === save) pendingTypographySave = null
+  return error
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   page: 'library',
@@ -93,27 +120,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async setFontSize(fontSize) {
-    const previous = pendingFontSizeSave ?? Promise.resolve(get().fontSize)
+    const previous = get().fontSize
     set({ fontSize, error: null })
-
-    const save = previous.then(async (savedFontSize) => {
-      let confirmedFontSize = savedFontSize
-      let error: string | null = null
-      try {
-        const result = await window.congRead.updateSettings({ fontSize })
-        if (result.ok) confirmedFontSize = result.value.fontSize
-        else error = result.error.message
-      } catch {
-        error = '字号保存失败，请重试。'
-      }
-      if (pendingFontSizeSave === save) set({ fontSize: confirmedFontSize, error })
-      return confirmedFontSize
+    await queueTypographySave(previous, { fontSize }, '字号保存失败，请重试。', (saved, isLast) => {
+      if (isLast) set(saved)
     })
-    pendingFontSizeSave = save
-    await save
-    if (pendingFontSizeSave === save) {
-      pendingFontSizeSave = null
-    }
+  },
+
+  saveTypography(update) {
+    return queueTypographySave(get().fontSize, update, '排版保存失败，请重试。', (saved, isLast) => {
+      const { fontSize, ...otherFields } = update
+      if (saved.error === null || isLast) set({
+        ...(saved.error === null ? otherFields : {}),
+        ...(isLast ? { fontSize: saved.fontSize } : {}),
+      })
+    })
   },
 
   async setThemeMode(themeMode) {
