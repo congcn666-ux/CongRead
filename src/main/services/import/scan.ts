@@ -30,6 +30,28 @@ function check(signal: AbortSignal) {
   if (signal.aborted) throw new ImportError('CANCELLED')
 }
 
+export async function collectDrop(paths: readonly string[], formats: readonly BookFormat[], signal: AbortSignal) {
+  const candidates: ImportCandidate[] = []
+  for (const filePath of paths) {
+    check(signal)
+    try {
+      const { canonical, stats } = await inspectImportPath(normalizeImportPath(filePath), 'either')
+      if (stats.isDirectory()) {
+        for (const item of await collectFolder(canonical, formats, signal)) candidates.push(item)
+      } else {
+        const format = importFormat(canonical)
+        candidates.push(format && formats.includes(format)
+          ? { filePath: canonical } : { filePath: canonical, errorCode: 'UNSUPPORTED_FORMAT' })
+      }
+    } catch (error) {
+      check(signal)
+      candidates.push({ filePath, errorCode: sourceError(error).code })
+    }
+  }
+  check(signal)
+  return candidates
+}
+
 export async function collectFolder(root: string, formats: readonly BookFormat[], signal: AbortSignal) {
   const candidates: ImportCandidate[] = []
   for await (const item of scanFolder(root, signal)) {

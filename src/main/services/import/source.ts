@@ -72,7 +72,7 @@ export function sourceError(error: unknown): ImportError {
   return new ImportError('FILE_NOT_READABLE')
 }
 
-export async function inspectImportPath(candidate: string, kind: 'file' | 'directory'): Promise<{ stats: Stats; canonical: string }> {
+export async function inspectImportPath(candidate: string, kind: 'file' | 'directory' | 'either'): Promise<{ stats: Stats; canonical: string }> {
   const root = path.parse(candidate).root
   const parts = candidate.slice(root.length).split(path.sep).filter(Boolean)
   let current = root, stats = await lstat(root)
@@ -83,7 +83,8 @@ export async function inspectImportPath(candidate: string, kind: 'file' | 'direc
     if (stats.isSymbolicLink()) throw new ImportError('PATH_NOT_ALLOWED')
     if (index < parts.length - 1 && !stats.isDirectory()) throw new ImportError('PATH_NOT_ALLOWED')
   }
-  if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) throw new ImportError('FILE_NOT_READABLE')
+  const allowed = (kind !== 'directory' && stats.isFile()) || (kind !== 'file' && stats.isDirectory())
+  if (!allowed) throw new ImportError('FILE_NOT_READABLE')
   const canonical = await realpath(candidate)
   if (!samePath(candidate, canonical)) throw new ImportError('PATH_NOT_ALLOWED')
   return { stats, canonical }

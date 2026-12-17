@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { access } from 'node:fs/promises'
-import { collectFolder, scanFolder, type ImportCandidate } from '../../src/main/services/import/scan'
+import { collectDrop, collectFolder, scanFolder, type ImportCandidate } from '../../src/main/services/import/scan'
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -96,4 +96,24 @@ it('开始前和读取中可取消，取消关闭目录后可以立即清理', a
   await expect(stream.next()).rejects.toMatchObject({ code: 'CANCELLED' })
   await expect(scan(root, controller)).rejects.toMatchObject({ code: 'CANCELLED' })
   await rm(root, { recursive: true })
+})
+
+it('混合拖入时按原顺序展开多个目录，单个异常不影响其余项', async () => {
+  const first = path.join(root, '甲')
+  const second = path.join(root, '乙')
+  const nested = path.join(first, '第一卷')
+  await mkdir(nested, { recursive: true })
+  await mkdir(second)
+  const files = ['独立.TXT', '甲/第一卷/2.txt', '甲/第一卷/10.txt', '乙/end.txt', 'other.md'].map(name => path.join(root, name))
+  for (const file of files) await writeFile(file, '内容')
+  const missing = path.join(root, 'missing.txt')
+  const paths = [files[0]!, first, missing, files[4]!, second]
+  const controller = new AbortController()
+  expect(await collectDrop(paths, ['txt'], controller.signal)).toEqual([
+    { filePath: files[0] }, { filePath: files[1], allowedRoot: first }, { filePath: files[2], allowedRoot: first },
+    { filePath: missing, errorCode: 'FILE_NOT_FOUND' }, { filePath: files[4], errorCode: 'UNSUPPORTED_FORMAT' },
+    { filePath: files[3], allowedRoot: second },
+  ])
+  controller.abort()
+  await expect(collectDrop(paths, ['txt'], controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
 })
