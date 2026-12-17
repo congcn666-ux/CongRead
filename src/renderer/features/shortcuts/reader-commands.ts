@@ -23,6 +23,9 @@ for (const command of readerCommands) {
 }
 
 export function readerCommandFor(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const target = event.target
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], dialog')) return
   const key = event.key === ' ' ? 'Space' : event.key.length === 1 ? event.key.toUpperCase() : event.key
   const chord = (event.ctrlKey ? 'Ctrl+' : '') + (event.altKey ? 'Alt+' : '') +
     (event.shiftKey ? 'Shift+' : '') + (event.metaKey ? 'Meta+' : '') + key

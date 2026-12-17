@@ -110,6 +110,37 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it.each(['input', 'textarea', 'select', 'contenteditable', 'dialog'])('%s 内不抢占快捷键或原生编辑操作', async (tag) => {
+    const reader = await open()
+    const host = document.createElement(tag === 'contenteditable' ? 'div' : tag)
+    if (tag === 'contenteditable') host.setAttribute('contenteditable', 'plaintext-only')
+    const target = tag === 'contenteditable' || tag === 'dialog'
+      ? host.appendChild(document.createElement('span')) : host
+    reader.appendChild(host)
+    const toggle = vi.fn()
+    window.congRead.toggleFullscreen = toggle
+    expect(fireEvent.keyDown(target, { key: 'F11' })).toBe(true)
+    expect(fireEvent.keyDown(target, { key: 'f', ctrlKey: true })).toBe(true)
+    expect(fireEvent.keyDown(target, { key: ' ' })).toBe(true)
+    expect(toggle).not.toHaveBeenCalled()
+    expect(reader.scrollTop).toBe(0)
+    expect(screen.queryByRole('region', { name: '书内搜索' })).toBeNull()
+  })
+
+  it('组合输入和输入法处理键不触发阅读操作，结束后立即恢复', async () => {
+    const reader = await open()
+    const toggle = vi.fn()
+    window.congRead.toggleFullscreen = toggle
+    for (const input of [{ isComposing: true }, { keyCode: 229 }]) {
+      expect(fireEvent.keyDown(reader, { key: 'F11', ...input })).toBe(true)
+      expect(fireEvent.keyDown(reader, { key: 'PageDown', ...input })).toBe(true)
+    }
+    expect(toggle).not.toHaveBeenCalled()
+    expect(reader.scrollTop).toBe(0)
+    fireEvent.keyDown(reader, { key: 'PageDown' })
+    expect(reader.scrollTop).toBe(164)
+  })
+
   it('长按全屏只切换一次，按键释放后可再次切换', async () => {
     const reader = await open()
     const toggle = vi.fn()

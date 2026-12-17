@@ -55,6 +55,26 @@ test('阅读移动只滚动一次，原生按钮保留空格操作', async ({ re
   expect(await top()).toBe(beforeDialog)
 })
 
+test('中文组合输入保留候选文本，搜索框不触发全屏或切换侧栏', async ({ readerApp: { app, page } }) => {
+  const reader = page.getByTestId('reader-scroll')
+  await reader.press('Control+f')
+  const input = page.getByRole('region', { name: '书内搜索' }).locator('input')
+  await expect(input).toBeFocused()
+  const session = await page.context().newCDPSession(page)
+  await session.send('Input.imeSetComposition', { text: '海岸', selectionStart: 2, selectionEnd: 2 })
+  await expect(input).toHaveValue('海岸')
+  await session.send('Input.insertText', { text: '海岸线' })
+  await session.detach()
+  await expect(input).toHaveValue('海岸线')
+  await page.keyboard.press('Control+b')
+  await page.keyboard.press('F11')
+  await page.keyboard.press('Space')
+  await expect(input).toHaveValue('海岸线 ')
+  await expect(input).toBeFocused()
+  expect(await reader.evaluate(el => el.scrollTop)).toBe(0)
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())).toBe(false)
+})
+
 test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏', async ({ readerApp: { app, page } }) => {
   const reader = page.getByTestId('reader-scroll')
   await reader.press('Control+j')

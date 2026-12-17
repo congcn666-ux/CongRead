@@ -379,11 +379,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
 
   const handleReaderKey = (event: KeyboardEvent) => {
     const scroll = scrollElementRef.current
-    if (!scroll || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (!scroll) return
     const command = readerCommandFor(event)
     if (!command || command.id === 'help') return
     if (command.focus === 'outside-input') {
-      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable], dialog')) return
       event.preventDefault()
       if (event.repeat && !command.repeat) return
       switch (command.id) {
