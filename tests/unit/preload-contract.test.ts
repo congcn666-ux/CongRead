@@ -44,7 +44,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
       'getSettings', 'library', 'listBooks', 'onBeforeClose', 'readBook', 'reader',
-      'tasks', 'search', 'updateProgress', 'updateSettings', 'updates',
+      'tasks', 'search', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
@@ -64,6 +64,11 @@ describe('Preload 白名单契约', () => {
     for (const forbidden of ['fs', 'readFile', 'writeFile', 'openPath', 'require', 'invoke', 'send']) {
       expect(api).not.toHaveProperty(forbidden)
     }
+  })
+
+  it('全屏切换只发送固定通道，不转发窗口参数', () => {
+    Reflect.apply(exposedApi().toggleFullscreen, undefined, [42])
+    expect(electronMock.send.mock.calls).toEqual([[IPC_CHANNELS.toggleFullscreen]])
   })
 
   it('V1 方法只调用固定 channel，并在进入 Main 前拒绝非法请求', async () => {

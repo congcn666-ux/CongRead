@@ -1,5 +1,5 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
@@ -377,22 +377,37 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     publishChapterPosition()
   }
 
-  const handleReaderKey = useEffectEvent((event: KeyboardEvent) => {
+  const handleReaderKey = (event: KeyboardEvent) => {
     const scroll = scrollElementRef.current
     if (!scroll || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-    if (event.target !== scroll && event.target !== document.body) return
     const command = readerCommandFor(event)
-    if (command?.focus !== 'reading') return
+    if (!command || command.id === 'help') return
+    if (command.focus === 'outside-input') {
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable], dialog')) return
+      event.preventDefault()
+      if (event.repeat && !command.repeat) return
+      switch (command.id) {
+        case 'search':
+        case 'chapters':
+        case 'bookmarks': return togglePanel(command.id)
+        case 'smaller': return changeSize(-2)
+        case 'larger': return changeSize(2)
+        case 'fullscreen': return window.congRead.toggleFullscreen()
+      }
+    }
+    if (event.target !== scroll && event.target !== document.body) return
     event.preventDefault()
     manualInput()
     const line = typography.fontSize * typography.lineHeight
     const page = Math.max(line, scroll.clientHeight - line)
     const distance = { lineUp: -line, lineDown: line, previousPage: -page, nextPage: page }[command.id]
     scroll.scrollTop = Math.max(0, Math.min(scroll.scrollTop + distance, scroll.scrollHeight - scroll.clientHeight))
-  })
+  }
 
+  const keyHandler = useRef(handleReaderKey)
+  useLayoutEffect(() => { keyHandler.current = handleReaderKey })
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => handleReaderKey(event)
+    const onKeyDown = (event: KeyboardEvent) => keyHandler.current(event)
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
@@ -429,6 +444,17 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       setTypographyPreview(true)
     }
     setPanel(next)
+  }
+
+  const togglePanel = (next: 'chapters' | 'search' | 'bookmarks') => {
+    if (panel !== next) return openPanel(next)
+    const close = { chapters: closeChapters, search: closeSearch, bookmarks: closeBookmarks }
+    close[next]()
+  }
+
+  const changeSize = (step: number) => {
+    const next = clampFontSize(fontSize + step)
+    if (!typographyForm && next !== fontSize) void setFontSize(next)
   }
 
   const moveToOffset = (offset: number, textLength: number) => {
@@ -527,11 +553,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           <span aria-hidden="true">←</span> 书架
         </button>
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
-          aria-controls="book-chapters" onClick={() => chaptersOpen ? closeChapters() : openPanel('chapters')}>目录</button>
+          aria-controls="book-chapters" onClick={() => togglePanel('chapters')}>目录</button>
         <button ref={searchTriggerRef} className="toolbar-button search-trigger" type="button" aria-expanded={searchOpen}
-          aria-controls="book-search" onClick={() => searchOpen ? closeSearch() : openPanel('search')}>搜索</button>
+          aria-controls="book-search" onClick={() => togglePanel('search')}>搜索</button>
         <button ref={bookmarkTriggerRef} className="toolbar-button bookmark-trigger" type="button" aria-expanded={bookmarksOpen}
-          aria-controls="book-bookmarks" onClick={() => bookmarksOpen ? closeBookmarks() : openPanel('bookmarks')}>书签</button>
+          aria-controls="book-bookmarks" onClick={() => togglePanel('bookmarks')}>书签</button>
         <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource}
           onAdded={() => setBookmarkRefresh((version) => version + 1)} />
         </div>
@@ -547,7 +573,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
               type="button"
               aria-label="减小字号"
               disabled={Boolean(typographyForm) || fontSize <= MIN_FONT_SIZE}
-              onClick={() => void setFontSize(clampFontSize(fontSize - 2))}
+              onClick={() => changeSize(-2)}
             >A</button>
             <span aria-live="polite">{typography.fontSize}</span>
             <button
@@ -555,7 +581,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
               type="button"
               aria-label="增大字号"
               disabled={Boolean(typographyForm) || fontSize >= MAX_FONT_SIZE}
-              onClick={() => void setFontSize(clampFontSize(fontSize + 2))}
+              onClick={() => changeSize(2)}
             >A</button>
           </div>
           <span className="reading-progress-label">{Math.round(readingPercentage)}%</span>

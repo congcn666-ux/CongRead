@@ -4,6 +4,7 @@ import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
+import { registerFullscreenIpc } from './ipc/register-fullscreen-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
 import { registerSearchIpc } from './ipc/register-search-ipc'
 import { registerChapterIpc } from './ipc/register-chapter-ipc'
@@ -70,6 +71,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
       : { devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL }),
   })
 
+  registerFullscreenIpc(mainWindow)
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }

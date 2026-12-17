@@ -70,6 +70,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     updateSettings: vi.fn<CongReadApi['updateSettings']>().mockImplementation(async (settings) => ({
       ok: true, value: { ...DEFAULT_READER_SETTINGS, ...settings },
     })),
+    toggleFullscreen: vi.fn(),
     onBeforeClose: vi.fn(() => () => undefined),
     confirmClose: vi.fn(),
     ...overrides,

@@ -214,6 +214,7 @@ const api: CongReadApi = Object.freeze({
   updateProgress: (input: UpdateProgressInput) => ipcRenderer.invoke(IPC_CHANNELS.updateProgress, input),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),
   updateSettings: (settings: ReaderSettingsUpdate) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),
+  toggleFullscreen: () => ipcRenderer.send(IPC_CHANNELS.toggleFullscreen),
   onBeforeClose: (callback: () => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC_CHANNELS.beforeClose, listener)

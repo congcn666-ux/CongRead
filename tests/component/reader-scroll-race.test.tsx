@@ -109,6 +109,35 @@ describe('正文键盘移动', () => {
   })
 })
 
+describe('阅读操作快捷键', () => {
+  it('长按全屏只切换一次，按键释放后可再次切换', async () => {
+    const reader = await open()
+    const toggle = vi.fn()
+    window.congRead.toggleFullscreen = toggle
+    expect(fireEvent.keyDown(reader, { key: 'F11' })).toBe(false)
+    expect(fireEvent.keyDown(reader, { key: 'F11', repeat: true })).toBe(false)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(reader, { key: 'F11' })
+    fireEvent.keyDown(reader, { key: 'F11' })
+    expect(toggle).toHaveBeenCalledTimes(2)
+  })
+
+  it('字号快捷键复用按钮边界，预览中不会写入字号', async () => {
+    const reader = await open()
+    const save = vi.fn().mockResolvedValue(undefined)
+    await act(async () => { useAppStore.setState({ setFontSize: save, fontSize: 34 }) })
+    expect(screen.getByRole('button', { name: '增大字号' })).toBeDisabled()
+    expect(fireEvent.keyDown(reader, { key: '=', altKey: true })).toBe(false)
+    expect(save).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(reader, { key: '-', altKey: true })).toBe(false)
+    fireEvent.keyDown(reader, { key: '-', altKey: true, repeat: true })
+    expect(save).toHaveBeenCalledExactlyOnceWith(32)
+    fireEvent.click(screen.getByRole('button', { name: '排版' }))
+    fireEvent.keyDown(reader, { key: '-', altKey: true })
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('阅读排版重排', () => {
   it('普通滚动记录长段可见行而非块首，六项预览和取消均恢复同一 UTF-16 字符', async () => {
     const { reader, layout } = await openWrappedText()

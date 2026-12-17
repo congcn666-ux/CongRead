@@ -1,4 +1,4 @@
-import { _electron as electron, expect, test } from '@playwright/test'
+import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -6,45 +6,76 @@ const root = path.resolve(__dirname, '../..')
 const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
 
-test('阅读移动只滚动一次，原生按钮保留空格操作', async ({}, info) => {
-  const source = info.outputPath('快捷键样书.txt')
-  await mkdir(path.dirname(source), { recursive: true })
-  await writeFile(source, '沿着长长的海岸线行走，直到远处的灯塔亮起。'.repeat(600))
-  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
-    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
-    CONGREAD_E2E_IMPORT_PATH: source,
-  } })
-  try {
-    const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
-    await page.getByRole('button', { name: '打开《快捷键样书》' }).press('Enter')
-    const reader = page.getByTestId('reader-scroll')
-    await expect(reader.locator('.text-block').first()).toBeVisible()
-    await reader.focus()
-    // The task panel can change height while the imported book is indexed.
-    await reader.evaluate(el => el.addEventListener('keydown', () => {
-      el.dataset.before = String(el.scrollTop)
-      el.dataset.height = String(el.clientHeight)
-    }))
-    const top = () => reader.evaluate(async el => {
-      await new Promise(requestAnimationFrame)
-      await new Promise(requestAnimationFrame)
-      return el.scrollTop
-    })
-    await top()
-    for (const [key, direction] of [
-      ['ArrowUp', -1], ['ArrowDown', 1], ['PageDown', 1], ['PageUp', -1],
-      ['ArrowRight', 1], ['ArrowLeft', -1], ['Space', 1], ['Shift+Space', -1],
-    ] as const) {
-      await page.keyboard.press(key)
-      const { before, height } = await reader.evaluate(el => ({ ...el.dataset }))
-      const step = key === 'ArrowDown' || key === 'ArrowUp' ? 36 : Number(height) - 36
-      const expected = Math.max(0, Number(before) + direction * step)
-      expect(Math.abs(await top() - expected), key).toBeLessThan(1)
-    }
-    const beforeDialog = await top()
-    await page.getByRole('button', { name: '主题', exact: true }).press('Space')
-    await expect(page.getByRole('dialog', { name: '阅读主题' })).toBeVisible()
-    expect(await top()).toBe(beforeDialog)
-  } finally { await app.close() }
+const test = base.extend<{ readerApp: { app: ElectronApplication, page: Page } }>({
+  readerApp: async ({}, use, info) => {
+    const source = info.outputPath('快捷键样书.txt')
+    await mkdir(path.dirname(source), { recursive: true })
+    await writeFile(source, '沿着长长的海岸线行走，直到远处的灯塔亮起。'.repeat(600))
+    const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+      ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
+      CONGREAD_E2E_IMPORT_PATH: source,
+    } })
+    try {
+      const page = await app.firstWindow()
+      await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+      await page.getByRole('button', { name: '打开《快捷键样书》' }).press('Enter')
+      await expect(page.locator('.text-block').first()).toBeVisible()
+      await use({ app, page })
+    } finally { await app.close() }
+  },
+})
+
+test('阅读移动只滚动一次，原生按钮保留空格操作', async ({ readerApp: { page } }) => {
+  const reader = page.getByTestId('reader-scroll')
+  await reader.focus()
+  // The task panel can change height while the imported book is indexed.
+  await reader.evaluate(el => el.addEventListener('keydown', () => {
+    el.dataset.before = String(el.scrollTop)
+    el.dataset.height = String(el.clientHeight)
+  }))
+  const top = () => reader.evaluate(async el => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    return el.scrollTop
+  })
+  await top()
+  for (const [key, direction] of [
+    ['ArrowUp', -1], ['ArrowDown', 1], ['PageDown', 1], ['PageUp', -1],
+    ['ArrowRight', 1], ['ArrowLeft', -1], ['Space', 1], ['Shift+Space', -1],
+  ] as const) {
+    await page.keyboard.press(key)
+    const { before, height } = await reader.evaluate(el => ({ ...el.dataset }))
+    const step = key === 'ArrowDown' || key === 'ArrowUp' ? 36 : Number(height) - 36
+    const expected = Math.max(0, Number(before) + direction * step)
+    expect(Math.abs(await top() - expected), key).toBeLessThan(1)
+  }
+  const beforeDialog = await top()
+  await page.getByRole('button', { name: '主题', exact: true }).press('Space')
+  await expect(page.getByRole('dialog', { name: '阅读主题' })).toBeVisible()
+  expect(await top()).toBe(beforeDialog)
+})
+
+test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏', async ({ readerApp: { app, page } }) => {
+  const reader = page.getByTestId('reader-scroll')
+  await reader.press('Control+j')
+  await expect(page.getByRole('navigation', { name: '书籍目录' })).toBeVisible()
+  await page.keyboard.press('Control+b')
+  await expect(page.getByRole('region', { name: '书签列表' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '书籍目录' })).toHaveCount(0)
+  await page.keyboard.press('Control+f')
+  await expect(page.getByRole('region', { name: '书内搜索' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '搜索', exact: true })).toBeFocused()
+  await page.keyboard.press('Alt+=')
+  await expect(reader.locator('article')).toHaveCSS('font-size', '22px')
+  await page.keyboard.press('Alt+-')
+  await expect(reader.locator('article')).toHaveCSS('font-size', '20px')
+  const state = () => app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    return { fullscreen: win.isFullScreen(), focused: win.isFocused(), zoom: win.webContents.getZoomFactor() }
+  })
+  for (const fullscreen of [true, false]) {
+    await page.keyboard.press('F11')
+    await expect.poll(state).toEqual({ fullscreen, focused: false, zoom: 1 })
+  }
 })
