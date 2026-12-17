@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
+import { ShelfFilters } from '../features/library/ShelfFilters'
 import type { Book } from '../../shared/models'
 import { OrganizeDialog, statusLabels } from '../features/library/OrganizeDialog'
 import { useShelf } from '../features/library/useShelf'
@@ -20,6 +22,17 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const current = editing && data?.books.get(editing)
+  const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
+  const [limit, setLimit] = useState(36)
+  const changeQuery = (next: ShelfQuery) => {
+    setQuery(next)
+    setLimit(36)
+  }
+  const visible = useMemo(() => {
+    if (!data || !books.every(book => data.books.has(book.id))) return books
+    const byId = new Map(books.map(book => [book.id, book]))
+    return queryShelf(books.map(book => data.books.get(book.id)!), query).map(row => byId.get(row.id)!)
+  }, [books, data, query])
 
   const confirmDelete = async (book: Book) => {
     if (window.confirm(`从书架删除《${book.title}》？\n\n原始 TXT 文件不会被删除。`)) {
@@ -64,11 +77,13 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
         <section aria-label="我的书架">
           <div className="section-heading">
             <h2>我的书架</h2>
-            <span>{books.length} 本</span>
+            <span aria-live="polite">{visible.length === books.length ? '' : visible.length + ' / '}{books.length} 本</span>
           </div>
           {failed && <div className="shelf-error" role="alert">未能读取书架分类。<button className="secondary-button" onClick={reload}>重试</button></div>}
+          {data && <ShelfFilters query={query} tags={data.tags} onChange={changeQuery} />}
+          {!visible.length && <p className="shelf-empty" role="status">没有符合条件的书籍</p>}
           <div className="book-grid">
-            {books.map((book, index) => {
+            {visible.slice(0, limit).map((book, index) => {
               const record = data?.books.get(book.id)
               const names = record?.tagIds.map(id => data?.tags.get(id)?.name).filter(Boolean).join(' · ')
               return (
@@ -84,7 +99,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                     </div>
                     <div className="book-details">
                       <h3>{book.title}</h3>
-                      <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%` : '尚未开始'}</p>
+                      <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%`
+                        : record && record.status !== 'unread' ? '阅读进度 0%' : '尚未开始'}</p>
                       <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
                         <span style={{ width: `${book.progress.percentage}%` }} />
                       </div>
@@ -110,7 +126,13 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
               )
             })}
           </div>
-          {data && current && <OrganizeDialog key={current.id} book={current} data={data} onChange={setData} onClose={() => setEditing(null)} />}
+          {visible.length > limit && <button className="secondary-button shelf-more" onClick={() => setLimit(limit + 36)}>显示更多</button>}
+          {data && current && <OrganizeDialog key={current.id} book={current} data={data} onChange={next => {
+            setData(next)
+            if (query.tags !== 'untagged' && query.tags.some(id => !next.tags.has(id))) {
+              changeQuery({ ...query, tags: query.tags.filter(id => next.tags.has(id)) })
+            }
+          }} onClose={() => setEditing(null)} />}
         </section>
       )}
       <footer className="privacy-note">书籍与阅读记录只保存在这台设备上</footer>

@@ -116,6 +116,33 @@ describe('应用关键组件流程', () => {
     vi.stubGlobal('confirm', vi.fn(() => true))
   })
 
+  it('先查询整个书架再分批显示，清除条件恢复最近阅读排序', async () => {
+    const books = Array.from({ length: 40 }, (_, i) => ({ ...book, id: String(i), title: '卷' + (i + 1) }))
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: books }) })
+    const rows = books.map((item, i) => ({
+      ...item, author: null, percentage: i, status: i === 39 ? 'finished' as const : 'reading' as const,
+      tagIds: [], lastReadAt: null,
+    }))
+    vi.mocked(api.library.shelfPage).mockResolvedValueOnce({ ok: true, value: { items: rows.slice(0, 20), nextCursor: 'next' } })
+      .mockResolvedValue({ ok: true, value: { items: rows.slice(20), nextCursor: null } })
+    window.congRead = api
+    render(<App />)
+    const sort = await screen.findByLabelText('排序依据')
+    expect(screen.getAllByRole('article')).toHaveLength(36)
+    fireEvent.click(screen.getByText('显示更多'))
+    expect(screen.getAllByRole('article')).toHaveLength(40)
+    fireEvent.change(sort, { target: { value: 'percentage' } })
+    expect(screen.getAllByRole('article')[0]).toHaveTextContent('卷40')
+    fireEvent.click(screen.getByText('降序'))
+    expect(screen.getAllByRole('article')[0]).toHaveTextContent('卷1')
+    fireEvent.click(screen.getByRole('button', { name: '已读' }))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByRole('article')).toHaveTextContent('卷40')
+    fireEvent.click(screen.getByText('清除条件'))
+    expect(sort).toHaveValue('lastReadAt')
+    expect(screen.getAllByRole('article')).toHaveLength(36)
+  })
+
   it('依次保存快捷字号，迟到结果只更新自己的字段且连续失败恢复已保存字号', async () => {
     type SaveResult = Awaited<ReturnType<CongReadApi['updateSettings']>>
     let resolveFirst!: (result: SaveResult) => void

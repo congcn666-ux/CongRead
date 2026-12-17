@@ -8,7 +8,7 @@ const executablePath = packaged
   ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe')
   : require('electron') as string
 
-test('在窄窗整理书籍，重启后保留状态和多个标签，删除标签后书签仍可跳转', async ({}, info) => {
+test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除标签后书签仍可跳转', async ({}, info) => {
   test.setTimeout(60_000)
   const title = '书架整理样书'
   const line = '晨雾散开后，远处的桥显露在眼前。'
@@ -70,6 +70,7 @@ test('在窄窗整理书籍，重启后保留状态和多个标签，删除标�
   const reopened = await launch()
   try {
     const page = await reopened.firstWindow()
+    await reopened.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
     const organizer = await openOrganizer(page)
     const tag = (name: string) => organizer.getByRole('checkbox', { name, exact: true })
     await expect(organizer.getByRole('combobox', { name: '阅读状态', exact: true })).toHaveValue('finished')
@@ -91,6 +92,58 @@ test('在窄窗整理书籍，重启后保留状态和多个标签，删除标�
     await page.keyboard.press('Escape')
     await expect(organizer).toBeHidden()
 
+    const filters = page.getByRole('group', { name: '书架筛选', exact: true })
+    const unread = filters.getByRole('button', { name: '未读', exact: true })
+    const finished = filters.getByRole('button', { name: '已读', exact: true })
+    const withoutTags = filters.getByRole('button', { name: '无标签', exact: true })
+    const withLongTag = filters.getByRole('button', { name: longTag, exact: true })
+    const clear = filters.getByRole('button', { name: '清除条件', exact: true })
+    const emptyResults = page.getByText('没有符合条件的书籍', { exact: false })
+
+    await unread.press('Enter')
+    await expect(unread).toHaveAttribute('aria-pressed', 'true')
+    await expect(emptyResults).toBeVisible()
+    await expect(openBook(page)).toBeHidden()
+    await clear.press('Enter')
+    await expect(unread).toHaveAttribute('aria-pressed', 'false')
+    await expect(openBook(page)).toBeVisible()
+
+    await finished.press('Enter')
+    await withLongTag.press('Enter')
+    await expect(finished).toHaveAttribute('aria-pressed', 'true')
+    await expect(withLongTag).toHaveAttribute('aria-pressed', 'true')
+    await expect(openBook(page)).toBeVisible()
+
+    await withoutTags.press('Enter')
+    await expect(withoutTags).toHaveAttribute('aria-pressed', 'true')
+    await expect(withLongTag).toHaveAttribute('aria-pressed', 'false')
+    await expect(emptyResults).toBeVisible()
+    await withLongTag.press('Enter')
+    await expect(withoutTags).toHaveAttribute('aria-pressed', 'false')
+    await expect(withLongTag).toHaveAttribute('aria-pressed', 'true')
+    await expect(openBook(page)).toBeVisible()
+
+    const sort = filters.getByRole('combobox', { name: '排序依据', exact: true })
+    await sort.selectOption('title')
+    await expect(sort).toHaveValue('title')
+    const ascending = filters.getByRole('button', { name: '升序', exact: true })
+    const descending = filters.getByRole('button', { name: '降序', exact: true })
+    if (await ascending.isVisible()) {
+      await ascending.press('Enter')
+      await expect(descending).toBeVisible()
+    } else {
+      await descending.press('Enter')
+      await expect(ascending).toBeVisible()
+    }
+    await expect(withLongTag).toBeInViewport({ ratio: 1 })
+    await expect(openBook(page)).not.toContainText('尚未开始')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('filters.png') })
+
+    await clear.press('Enter')
+    await expect(finished).toHaveAttribute('aria-pressed', 'false')
+    await expect(withLongTag).toHaveAttribute('aria-pressed', 'false')
     await openBook(page).press('Enter')
     await page.getByRole('button', { name: '书签', exact: true }).press('Enter')
     const bookmarks = page.getByRole('region', { name: '书签列表', exact: true })
