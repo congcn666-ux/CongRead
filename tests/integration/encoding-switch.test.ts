@@ -190,3 +190,20 @@ it('候选与已有图书重复时保留原书，取消后可再次请求', asyn
   expect(await books.read(book.id)).toEqual(original)
   expect(await (await SearchCacheFiles.open(root)).inspectPublished(book.id)).toBeNull()
 })
+
+it('只接受已完成的导入清单，提交失败时还原，成功后不留下旧正文摘要', async () => {
+  const { book, directory, run } = await fixture()
+  const file = path.join(directory, POST_IMPORT_FILE)
+  const pending = { schemaVersion: 1, bookId: book.id, contentHash: book.contentHash, pending: ['index'] }
+  await writeFile(file, JSON.stringify(pending))
+  await expect(run('big5')).rejects.toMatchObject({ code: 'CANCELLED' })
+  const completed = JSON.stringify({ ...pending, pending: [] })
+  await writeFile(file, completed)
+  connection.database.exec(`CREATE TRIGGER fail_manifest AFTER UPDATE OF source_encoding ON books
+    BEGIN UPDATE books SET cover_asset_id = 'absent' WHERE id = NEW.id; END`)
+  await expect(run('big5')).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
+  expect(await readFile(file, 'utf8')).toBe(completed)
+  connection.database.exec('DROP TRIGGER fail_manifest')
+  expect((await run('big5')).sourceEncoding).toBe('big5')
+  expect(await readdir(directory)).not.toContain(POST_IMPORT_FILE)
+})

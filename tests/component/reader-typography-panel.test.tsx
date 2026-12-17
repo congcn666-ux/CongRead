@@ -63,6 +63,57 @@ async function openTypography() {
   return { user, panel: within(panel), trigger, article }
 }
 
+async function chooseBig5() {
+  const { user, panel } = await openTypography()
+  const dialog = document.querySelector<HTMLDialogElement>('.encoding-dialog')!
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => { dialog.open = false; fireEvent(dialog, new Event('close')) }
+  window.congRead.previewEncoding = vi.fn().mockImplementation(async (_id, encoding) => ({
+    ok: true, value: { state: 'available', encoding, text, truncated: false },
+  }))
+  await user.click(panel.getByRole('button', { name: '编码 · UTF-8' }))
+  await user.selectOptions(within(dialog).getByLabelText('候选编码'), 'big5')
+  const apply = await within(dialog).findByRole('button', { name: '切换到 BIG5' })
+  return { dialog, user, apply }
+}
+
+it('低置信定位说明影响，切换候选后旧确认失效，失败仍可预览', async () => {
+  const { user, dialog, apply } = await chooseBig5()
+  const change = vi.fn().mockResolvedValueOnce({ ok: true, value: { state: 'confirmation', revision: 'a'.repeat(64),
+    impact: { found: 1, lowConfidence: 1, missing: 1, ambiguous: 1, progress: 'reset' } } })
+    .mockResolvedValueOnce({ ok: false, error: { code: 'STORAGE_FAILED', message: '重建失败' } })
+  window.congRead.switchEncoding = change
+  await user.click(apply)
+  const warning = await within(dialog).findByRole('alert')
+  expect(warning).toHaveTextContent('1 处把握较低')
+  expect(warning).toHaveTextContent('将从书首开始')
+  expect(warning).toHaveTextContent('暂时不能跳转')
+  await user.selectOptions(within(dialog).getByLabelText('候选编码'), 'gb18030')
+  await user.click(await within(dialog).findByRole('button', { name: '切换到 GB18030' }))
+  expect(change).toHaveBeenLastCalledWith(book.id, 'gb18030', undefined)
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('重建失败')
+  expect(within(dialog).getByRole('region')).toHaveTextContent('第一段阅读正文')
+})
+
+it('重建中取消会等待主进程停止，期间不写旧阅读进度', async () => {
+  const { user, dialog, apply } = await chooseBig5()
+  let finish!: () => void
+  window.congRead.switchEncoding = vi.fn(() => new Promise(resolve => {
+    finish = () => resolve({ ok: false, error: { code: 'CANCELLED', message: '已取消' } })
+  })) as CongReadApi['switchEncoding']
+  window.congRead.cancelEncoding = vi.fn().mockResolvedValue({ ok: true })
+  await user.click(apply)
+  expect(within(dialog).getByLabelText('候选编码')).toBeDisabled()
+  fireEvent(window, new Event('blur'))
+  expect(window.congRead.updateProgress).not.toHaveBeenCalled()
+  await user.click(within(dialog).getByRole('button', { name: '取消切换' }))
+  expect(window.congRead.cancelEncoding).toHaveBeenCalledWith(book.id)
+  expect(dialog.open).toBe(true)
+  finish()
+  await waitFor(() => expect(dialog.open).toBe(false))
+  expect(window.congRead.readBook).toHaveBeenCalledTimes(1)
+})
+
 it('键盘打开并编辑全部六项，确认前预览正文，Escape 丢弃草稿并恢复焦点', async () => {
   const { user, panel, trigger, article } = await openTypography()
   const font = panel.getByRole('textbox', { name: '字体' })

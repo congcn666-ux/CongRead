@@ -1,4 +1,4 @@
-import { constants, renameSync } from 'node:fs'
+import { constants, lstatSync, renameSync, type Stats } from 'node:fs'
 import { copyFile, mkdir, open, readdir, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { SourceEncoding } from '../../shared/models'
@@ -10,12 +10,12 @@ import { openBookCanonical, openChapterStage } from './chapters/canonical-capabi
 import { prepareRebuiltChapters } from './chapters/rebuild'
 import { AppError } from './errors'
 import { digestCanonicalFile } from './import/digest'
-import { readPostImportWork } from './import/post-processing'
+import { parsePostImportWork, POST_IMPORT_FILE } from './import/post-processing'
+import { readImportControl } from './import/control'
 import { inspectImportPath } from './import/source'
 import { IMPORT_DIRECTORY_ID } from './import/workspace'
 import { recoverEncodingIndex, withEncodingIndex } from './search/encoding-index'
 
-const active = new Set<string>()
 const backupPrefix = '.encoding-'
 
 /** The backup name records the candidate generation. SQLite decides which side won a crash. */
@@ -45,6 +45,15 @@ export async function recoverEncodingSwitches(userData: string, repositories: Sq
         renameSync(backup, canonical)
       }
       await recoverEncodingIndex(userData, id, committed)
+      const savedWork = path.join(marker, POST_IMPORT_FILE)
+      const control = await readImportControl(savedWork, 1024)
+      if (control) {
+        if (committed) await rm(savedWork)
+        else {
+          parsePostImportWork(control.value, { id, contentHash: snapshot.contentHash })
+          renameSync(savedWork, path.join(path.dirname(canonical), POST_IMPORT_FILE))
+        }
+      }
       await rm(backup, { force: true })
       await rmdir(marker)
     } finally { current.close() }
@@ -55,6 +64,8 @@ class EncodingBackup {
   private readonly marker: string
   private readonly backup: string
   private readonly canonical: string
+  private readonly work: string
+  private readonly savedWork: string
   private published = false
   private committed = false
 
@@ -62,6 +73,8 @@ class EncodingBackup {
     this.marker = path.join(userData, `${backupPrefix}${id}-${generation}.bak`)
     this.backup = path.join(this.marker, 'previous.txt')
     this.canonical = path.join(userData, 'books', id, 'content.txt')
+    this.work = path.join(userData, 'books', id, POST_IMPORT_FILE)
+    this.savedWork = path.join(this.marker, POST_IMPORT_FILE)
   }
 
   async prepare() {
@@ -90,20 +103,29 @@ class EncodingBackup {
     }
   }
 
-  publish(file: string) {
+  publish(file: string, completed?: Stats) {
     renameSync(file, this.canonical)
     this.published = true
+    if (completed) {
+      const now = lstatSync(this.work)
+      if (now.dev !== completed.dev || now.ino !== completed.ino || now.ctimeMs !== completed.ctimeMs) {
+        throw new AppError('CANCELLED', '导入任务已变化，请重试。')
+      }
+      renameSync(this.work, this.savedWork)
+    }
   }
 
   async recover(error: unknown) {
     await recoverEncodingIndex(this.userData, this.id, this.committed)
     if (!this.committed) {
+      if (lstatSync(this.savedWork, { throwIfNoEntry: false })) renameSync(this.savedWork, this.work)
       if (!this.published) await this.cleanup()
       throw error
     }
   }
 
   async cleanup() {
+    if (this.committed) await rm(this.savedWork, { force: true })
     await rm(this.backup, { force: true })
     await rmdir(this.marker)
   }
@@ -111,47 +133,45 @@ class EncodingBackup {
 
 export async function switchEncoding(userData: string, repositories: SqliteRepositoryContext, workers: string,
   id: string, encoding: SourceEncoding, signal: AbortSignal, confirmedRevision?: string): Promise<EncodingSwitchResult> {
-  const key = path.join(userData, 'books', id)
-  if (active.has(key)) throw new AppError('CANCELLED', '这本书正在切换编码。')
-  active.add(key)
+  const current = await repositories.library.get(id)
+  const work = await readImportControl(path.join(userData, 'books', id, POST_IMPORT_FILE), 1024)
+  if (work && parsePostImportWork(work.value, current).pending.length) {
+    throw new AppError('CANCELLED', '请等待导入任务完成后再切换编码。')
+  }
+  const expectedGeneration = repositories.chapters.getSnapshot(id).analysis?.generation ?? null
+  const original = openBookCanonical(userData, id)
   try {
-    const current = await repositories.library.get(id)
-    if (await readPostImportWork(userData, current)) throw new AppError('CANCELLED', '请等待导入任务完成后再切换编码。')
-    const expectedGeneration = repositories.chapters.getSnapshot(id).analysis?.generation ?? null
-    const original = openBookCanonical(userData, id)
-    try {
-      return await withEncodingStage<EncodingSwitchResult>(userData, current, encoding, signal, async ({ file, book }) => {
-        const staged = openChapterStage(file, id)
+    return await withEncodingStage<EncodingSwitchResult>(userData, current, encoding, signal, async ({ file, book }) => {
+      const staged = openChapterStage(file, id)
+      try {
+        const migration = await planEncodingMigration(userData, workers, current, book, file, repositories.encoding.anchors(id), signal)
+        const { impact, revision } = migration
+        if ((impact.lowConfidence || impact.ambiguous || impact.missing || confirmedRevision) && confirmedRevision !== revision) {
+          return { state: 'confirmation', impact, revision }
+        }
+        const prepared = await prepareRebuiltChapters(path.join(workers, 'chapter-worker.js'), file, book, signal)
+        const hidden = repositories.encoding.hidden(book)
+        original.assertCurrent()
+        const backup = new EncodingBackup(userData, id, prepared.generation)
+        await backup.prepare()
         try {
-          const migration = await planEncodingMigration(userData, workers, current, book, file, repositories.encoding.anchors(id), signal)
-          const { impact, revision } = migration
-          if ((impact.lowConfidence || impact.ambiguous || impact.missing || confirmedRevision) && confirmedRevision !== revision) {
-            return { state: 'confirmation', impact, revision }
-          }
-          const prepared = await prepareRebuiltChapters(path.join(workers, 'chapter-worker.js'), file, book, signal)
-          const hidden = repositories.encoding.hidden(book)
-          original.assertCurrent()
-          const backup = new EncodingBackup(userData, id, prepared.generation)
-          await backup.prepare()
-          try {
-            await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
-              filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets, signal,
-            }, publishIndex => backup.commit(() => {
-              repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, () => {
-                if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
-                original.assertCurrent()
-                staged.assertCurrent()
-                original.close()
-                staged.close()
-                publishIndex()
-                backup.publish(file)
-              })
-            }))
-          } catch (error) { await backup.recover(error) }
-          await backup.cleanup()
-          return { state: 'applied', impact, book: await repositories.library.get(id) }
-        } finally { staged.close() }
-      })
-    } finally { original.close() }
-  } finally { active.delete(key) }
+          await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
+            filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets, signal,
+          }, publishIndex => backup.commit(() => {
+            repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, () => {
+              if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
+              original.assertCurrent()
+              staged.assertCurrent()
+              original.close()
+              staged.close()
+              publishIndex()
+              backup.publish(file, work?.identity)
+            })
+          }))
+        } catch (error) { await backup.recover(error) }
+        await backup.cleanup()
+        return { state: 'applied', impact, book: await repositories.library.get(id) }
+      } finally { staged.close() }
+    })
+  } finally { original.close() }
 }

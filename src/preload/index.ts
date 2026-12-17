@@ -212,6 +212,9 @@ const api: CongReadApi = Object.freeze({
   readBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.readBook, bookId),
   previewEncoding: (bookId: string, encoding: SourceEncoding, limit?: number) =>
     ipcRenderer.invoke(IPC_CHANNELS.previewEncoding, bookId, encoding, limit),
+  switchEncoding: (bookId: string, encoding: SourceEncoding, confirmedRevision?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.switchEncoding, bookId, encoding, confirmedRevision),
+  cancelEncoding: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.cancelEncoding, bookId),
   deleteBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.deleteBook, bookId),
   updateProgress: (input: UpdateProgressInput) => ipcRenderer.invoke(IPC_CHANNELS.updateProgress, input),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),

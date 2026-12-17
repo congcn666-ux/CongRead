@@ -3,7 +3,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, use
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
-import type { BookContent } from '../../shared/models'
+import type { BookContent, Result, SourceEncoding } from '../../shared/models'
+import type { EncodingSwitchResult } from '../../shared/encoding'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
@@ -81,6 +82,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     setError: state.setError,
   })))
   const [content, setContent] = useState<BookContent | null>(null)
+  const [encodingRevision, setEncodingRevision] = useState(0)
+  const switchingEncoding = useRef(false)
   const [loading, setLoading] = useState(true)
   const [readingPercentage, setReadingPercentage] = useState(0)
   const [{ immersive, fullscreen }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
@@ -163,7 +166,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   ])
 
   const saveProgress = useCallback(async () => {
-    if (!selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
+    if (switchingEncoding.current || !selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
     const session = sessionRevisionRef.current
     const saveRevision = ++saveRevisionRef.current
     if (saveTimerRef.current) {
@@ -197,7 +200,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     pendingLineRef.current = null
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
-    setPanel(null)
+    if (!switchingEncoding.current) setPanel(null)
+    switchingEncoding.current = false
     setLoading(true)
     void window.congRead.readBook(selectedBookId).then((result) => {
       if (!active) return
@@ -222,7 +226,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       publishChapterPosition()
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     }
-  }, [selectedBookId, setError, publishChapterPosition])
+  }, [selectedBookId, encodingRevision, setError, publishChapterPosition])
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
@@ -459,6 +463,39 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
   const closeTypography = () => closePanel(typographyTriggerRef.current)
 
+  const changeEncoding = async (encoding: SourceEncoding, signal: AbortSignal, revision?: string): Promise<Result<EncodingSwitchResult>> => {
+    const id = content!.book.id
+    const cancel = () => { void window.congRead.cancelEncoding(id).catch(() => undefined) }
+    switchingEncoding.current = true
+    ++saveRevisionRef.current
+    let applied = false
+    try {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      const offset = pendingAnchorRef.current
+      const saved = useAppStore.getState().books.find(book => book.id === id)
+      if (offset !== saved?.progress.anchorOffset) {
+        const progress = await window.congRead.updateProgress({ bookId: id, anchorOffset: offset })
+        if (!progress.ok) return progress
+        updateBook(progress.value)
+      }
+      if (signal.aborted) return { ok: false, error: { code: 'CANCELLED', message: '已取消编码切换。' } }
+      signal.addEventListener('abort', cancel, { once: true })
+      const result = await window.congRead.switchEncoding(id, encoding, revision)
+      if (result.ok && result.value.state === 'applied' && activeBookRef.current === id) {
+        applied = true
+        updateBook(result.value.book)
+        setEncodingRevision(value => value + 1)
+      }
+      return result
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (!applied) switchingEncoding.current = false
+    }
+  }
+
   const openPanel = (next: NonNullable<typeof panel>) => {
     if (searchOpen) {
       ++searchSessionRef.current
@@ -650,6 +687,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
+        onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
         aria-label="阅读正文" onWheel={manualInput} onPointerDown={manualInput}

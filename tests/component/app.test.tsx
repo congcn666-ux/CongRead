@@ -65,6 +65,8 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
     previewEncoding: vi.fn(),
+    switchEncoding: vi.fn(),
+    cancelEncoding: vi.fn(),
     deleteBook: vi.fn().mockResolvedValue({ ok: true, value: true }),
     updateProgress: vi.fn().mockResolvedValue({ ok: true, value: book }),
     getSettings: vi.fn().mockResolvedValue({ ok: true, value: DEFAULT_READER_SETTINGS }),

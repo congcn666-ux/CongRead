@@ -15,6 +15,7 @@ import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationCreateHandler } from './create-annotation'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
+import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -50,10 +51,12 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
   }
 }
 
-export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue): () => void {
+export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
+  runEncodingSwitch?: RunEncodingSwitch) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
+  const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
   const registeredChannels: string[] = []
   let disposed = false
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
@@ -100,11 +103,14 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '无法预览书籍编码，请稍后重试。')
   })
 
+  register(IPC_CHANNELS.switchEncoding, encodingSwitch.switchEncoding)
+  register(IPC_CHANNELS.cancelEncoding, encodingSwitch.cancelEncoding)
+
   register(IPC_CHANNELS.deleteBook, (event, bookId: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
       assertBookId(bookId)
-      await books.delete(bookId)
+      await encodingSwitch.runBookDeletion(bookId, () => books.delete(bookId))
       return true as const
     }, '无法删除书籍，请稍后重试。')
   })
@@ -113,6 +119,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     assertTrustedSender(event)
     return asResult(async () => {
       assertProgress(input)
+      encodingSwitch.assertBookIdle(input.bookId)
       return library.updateProgress(input.bookId, input.anchorOffset)
     }, '阅读进度保存失败。')
   })
@@ -141,10 +148,13 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     throw error
   }
 
-  return () => {
+  const dispose = () => {
     if (disposed) return
     disposed = true
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
+    const pending = encodingSwitch.close()
+    if (pending) return pending.then(() => repositories?.close())
     repositories?.close()
   }
+  return Object.assign(dispose, { quiesceEncoding: encodingSwitch.close })
 }

@@ -14,7 +14,7 @@ import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycl
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 import { recoverImports } from './services/import/recovery'
-import { recoverEncodingSwitches } from './services/encoding-switch'
+import { recoverEncodingSwitches, switchEncoding } from './services/encoding-switch'
 import { LibraryRepository } from './services/library-repository'
 import { SettingsRepository } from './services/settings-repository'
 import type { SettingsRepositoryContract } from './services/repository-contracts'
@@ -152,7 +152,7 @@ app.whenReady().then(async () => {
     settings: new SettingsRepository(app.getPath('userData')),
     close: storage.close,
   }
-  let disposeRepositories: () => void
+  let disposeRepositories: ReturnType<typeof registerIpcHandlers>
   let disposeTasks: () => void
   let closeSearch = (): void => undefined
   let startSearchMaintenance = (): void => undefined
@@ -190,7 +190,12 @@ app.whenReady().then(async () => {
       })
     }
     failureStage = 'ipc_registration'
-    disposeRepositories = registerIpcHandlers(app.getPath('userData'), repositories, postImportQueue)
+    const userData = app.getPath('userData')
+    disposeRepositories = registerIpcHandlers(userData, repositories, postImportQueue, storage.backend === 'sqlite'
+      ? (id, encoding, signal, confirmedRevision) => switchEncoding(
+        userData, storage.repositories, __dirname, id, encoding, signal, confirmedRevision,
+      )
+      : undefined)
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
@@ -218,7 +223,13 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  installTaskShutdownLifecycle(app, coordinator, {
+  installTaskShutdownLifecycle(app, {
+    beginShutdown: async () => {
+      const pendingEncoding = disposeRepositories.quiesceEncoding()
+      const [report] = await Promise.all([coordinator.beginShutdown(), pendingEncoding])
+      return report
+    },
+  }, {
     closeSearch,
     closeTaskIpc: disposeTasks,
     closeRepositories: disposeRepositories,
