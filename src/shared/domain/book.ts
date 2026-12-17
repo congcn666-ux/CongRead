@@ -71,3 +71,10 @@ export function isBookRecord(value: unknown): value is BookRecord {
     isNullableString(record.deletedAt)
   )
 }
+
+export type BookMetadata = Pick<BookRecord, 'title' | 'author' | 'description'>
+
+export interface BookMetadataSnapshot {
+  current: BookMetadata
+  imported: BookMetadata
+}

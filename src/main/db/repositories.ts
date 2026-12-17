@@ -1,4 +1,4 @@
-import type { BookRecord } from '../../shared/domain'
+import type { BookMetadata, BookMetadataSnapshot, BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, normalizeTagName, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
 import { initialBookStatus } from './initial-book-status'
@@ -322,6 +322,16 @@ function insertStoredBook(database: DatabaseSync, input: CreateStoredBookInput):
   }
 }
 
+function readMetadata(db: DatabaseSync, bookId: string): BookMetadataSnapshot {
+  const row = db.prepare(`${BOOK_SELECT} WHERE b.id = ? AND b.deleted_at IS NULL`).get(bookId)
+  if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+  const { book, importedTitle, importedAuthor, importedDescription } = parseBookRow(row)
+  return {
+    current: { title: book.title, author: book.author, description: book.description },
+    imported: { title: importedTitle, author: importedAuthor, description: importedDescription },
+  }
+}
+
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
 
@@ -425,6 +435,19 @@ export class SqliteBookRepository {
       .run(status, bookId).changes)
     if (!changed) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
     return status
+  }
+
+  metadata(bookId: string) {
+    return this.connection.run(db => readMetadata(db, bookId))
+  }
+
+  setMetadata(bookId: string, metadata: BookMetadata | null) {
+    return this.connection.transaction(db => {
+      const { title, author, description } = metadata ?? readMetadata(db, bookId).imported
+      db.prepare('UPDATE books SET title=?,author=?,description=? WHERE id=? AND deleted_at IS NULL')
+        .run(title, author, description, bookId)
+      return readMetadata(db, bookId)
+    })
   }
 
   async update(record: BookRecord): Promise<BookRecord> {

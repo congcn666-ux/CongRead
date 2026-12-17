@@ -194,6 +194,35 @@ function storedBook(overrides: Partial<BookRecord> = {}): CreateStoredBookInput 
   }
 }
 
+describe('书籍元数据', () => {
+  it('编辑后重启保留覆盖值，恢复只采用导入时的书名、作者和简介', async () => {
+    const { context, fixture } = setup()
+    const input = storedBook({ author: '原作者', description: '原简介' })
+    const id = input.book.id
+    await context.books.create(input)
+    const imported = { title: '山海', author: '原作者', description: '原简介' }
+    const current = { title: '我的山海', author: null, description: '第一行\n第二行' }
+    expect(context.books.setMetadata(id, current)).toEqual({ current, imported })
+    context.close()
+    const reopened = createSqliteRepositoryContext(fixture.connection.open())
+    expect(reopened.books.metadata(id)).toEqual({ current, imported })
+    expect(await reopened.books.get(id)).toEqual({ ...input, book: { ...input.book, ...current } })
+    expect(reopened.books.setMetadata(id, null)).toEqual({ current: imported, imported })
+    expect(await reopened.books.get(id)).toEqual(input)
+  })
+
+  it('旧 TXT 恢复空作者与简介，删除后不允许编辑或恢复', async () => {
+    const { context } = setup()
+    const book = legacyBook()
+    await context.library.add(book)
+    context.books.setMetadata(book.id, { title: '新书名', author: '作者', description: '内容' })
+    expect(context.books.setMetadata(book.id, null).current).toEqual({ title: book.title, author: null, description: null })
+    await context.books.softDelete(book.id)
+    expect(() => context.books.setMetadata(book.id, null)).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+    expect(() => context.books.metadata(book.id)).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+  })
+})
+
 describe('SQLite Repository V2', () => {
   it('兼容旧书库 CRUD、排序、摘要查找和参数化文本', async () => {
     const { context, fixture } = setup()
