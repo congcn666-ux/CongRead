@@ -1,0 +1,30 @@
+const movement = { page: 'reader', focus: 'reading', repeat: true } as const
+const action = { page: 'reader', focus: 'outside-input', repeat: false } as const
+
+export const readerCommands = [
+  { ...movement, id: 'lineUp', label: '向上滚动', keys: ['ArrowUp'] },
+  { ...movement, id: 'lineDown', label: '向下滚动', keys: ['ArrowDown'] },
+  { ...movement, id: 'previousPage', label: '上一页', keys: ['ArrowLeft', 'PageUp', 'Shift+Space'] },
+  { ...movement, id: 'nextPage', label: '下一页', keys: ['ArrowRight', 'PageDown', 'Space'] },
+  { ...action, id: 'search', label: '书内搜索', keys: ['Ctrl+F'] },
+  { ...action, id: 'chapters', label: '目录', keys: ['Ctrl+J'] },
+  { ...action, id: 'bookmarks', label: '书签列表', keys: ['Ctrl+B'] },
+  { ...action, id: 'smaller', label: '缩小字号', keys: ['Alt+-'] },
+  { ...action, id: 'larger', label: '放大字号', keys: ['Alt+='] },
+  { ...action, id: 'fullscreen', label: '全屏', keys: ['F11'] },
+  { ...action, id: 'help', label: '快捷键说明', keys: ['F1'] },
+] as const
+
+export type ReaderCommand = typeof readerCommands[number]
+
+const bindings = new Map<string, ReaderCommand>()
+for (const command of readerCommands) {
+  for (const key of command.keys) bindings.set(key, command)
+}
+
+export function readerCommandFor(event: KeyboardEvent) {
+  const key = event.key === ' ' ? 'Space' : event.key.length === 1 ? event.key.toUpperCase() : event.key
+  const chord = (event.ctrlKey ? 'Ctrl+' : '') + (event.altKey ? 'Alt+' : '') +
+    (event.shiftKey ? 'Shift+' : '') + (event.metaKey ? 'Meta+' : '') + key
+  return bindings.get(chord)
+}
