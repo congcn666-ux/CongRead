@@ -251,7 +251,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         const rect = text && typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : paragraphRect
         const delta = rect.top - scroll.getBoundingClientRect().top
         // A zero-sized DOM is used in component tests; never manufacture geometry.
-        if (rect.height > 0 && Math.abs(delta) > 1) scroll.scrollTop += delta
+        if (index === blocks.length - 1 && anchor === block.endOffset) {
+          scroll.scrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight)
+        } else if (rect.height > 0 && Math.abs(delta) > 1) scroll.scrollTop += delta
         programmaticTopRef.current = scroll.scrollTop
         stable = previousTop !== null && Math.abs(scroll.scrollTop - previousTop) < 1 && attempts >= 2
         previousTop = scroll.scrollTop
@@ -290,6 +292,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     const reflow = () => {
       const revision = scrollRevisionRef.current
       const anchor = pendingAnchorRef.current
+      // A taller viewport can clamp scrollTop before the first measurement.
+      if (anchor > 0) exactAnchorRef.current = true
       reflowRevisionRef.current = anchor > 0 ? revision : null
       if (frame !== null) cancelAnimationFrame(frame)
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
@@ -322,7 +326,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       resize?.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [visibleContent, typography.fontFamily, typography.fontSize, typography.lineHeight,
+  }, [visibleContent, immersive, fullscreen, typography.fontFamily, typography.fontSize, typography.lineHeight,
     typography.paragraphSpacing, typography.contentWidth, typography.textAlign])
 
   useEffect(() => {

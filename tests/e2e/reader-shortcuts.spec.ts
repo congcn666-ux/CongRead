@@ -147,6 +147,75 @@ test('返回书架停用阅读命令，重进后按住字号键只执行一次',
   }
 })
 
+test('全屏往返保留普通和最大化窗口边界，沉浸与全屏保持段内字符位置', async ({ readerApp: { app, page } }) => {
+  const reader = page.getByTestId('reader-scroll')
+  const bounds = () => app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    return { rect: win.getBounds(), normal: win.getNormalBounds(), maximized: win.isMaximized(), focused: win.isFocused() }
+  })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+  const original = await bounds()
+  expect(original.maximized).toBe(false)
+  expect(original.focused).toBe(false)
+  await expect.poll(() => reader.evaluate(el => el.clientWidth)).toBeLessThan(800)
+  await reader.click()
+  const offset = await reader.evaluate(async scroll => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const node = scroll.querySelector('.text-block')!.firstChild!
+    const range = document.createRange()
+    const top = (i: number) => {
+      range.setStart(node, i)
+      range.setEnd(node, i + 1)
+      return range.getBoundingClientRect().top
+    }
+    const y = top(810)
+    let start = 810
+    while (start && top(start - 1) === y) start--
+    scroll.scrollTop += y - scroll.getBoundingClientRect().top
+    return start
+  })
+  expect(offset).toBeGreaterThan(700)
+  const saved = () => expect.poll(() => page.evaluate(async () => {
+    const books = await window.congRead.listBooks()
+    return books.ok && books.value[0].progress.anchorOffset
+  })).toBe(offset)
+  await saved()
+  const anchored = () => expect.poll(() => reader.evaluate(async (scroll, index) => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const node = scroll.querySelector('[data-index="0"]')?.firstChild
+    if (!node) return Infinity
+    const range = document.createRange()
+    range.setStart(node, index)
+    range.setEnd(node, index + 1)
+    return Math.abs(range.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
+  }, offset)).toBeLessThan(3)
+  for (const maximized of [false, true]) {
+    if (maximized) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize())
+    await expect.poll(bounds).toMatchObject({ maximized, normal: original.normal, focused: false })
+    const before = await bounds()
+    await reader.press('Control+i')
+    await expect(page.locator('.reader-toolbar')).toBeHidden()
+    await anchored()
+    await reader.press('F11')
+    await expect(page.locator('.reader-page')).toHaveAttribute('data-fullscreen', 'true')
+    await anchored()
+    await reader.press('Escape')
+    await expect.poll(bounds).toEqual(before)
+    await anchored()
+    await reader.press('Escape')
+    await expect(page.locator('.reader-toolbar')).toBeVisible()
+    await anchored()
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize())
+  await expect.poll(bounds).toEqual(original)
+  await anchored()
+  await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+  await expect(page.getByRole('button', { name: '打开《快捷键样书》' })).toBeVisible()
+  await saved()
+})
+
 test('按钮和 F11 同步，Esc 逐层关闭帮助、侧栏、全屏和沉浸', async ({ readerApp: { app, page } }) => {
   const enter = page.getByRole('button', { name: '进入全屏' })
   const exit = page.getByRole('button', { name: '退出全屏' })

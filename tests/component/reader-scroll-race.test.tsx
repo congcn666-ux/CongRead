@@ -264,6 +264,41 @@ describe('阅读操作快捷键', () => {
 })
 
 describe('阅读排版重排', () => {
+  it('沉浸切换时高度变化造成的滚动钳制不覆盖段内位置，主动滚动优先', async () => {
+    const { reader } = await openWrappedText()
+    fireEvent.keyDown(reader, { key: 'i', ctrlKey: true })
+    reader.scrollTop = 100
+    fireEvent.scroll(reader)
+    await settleFrames()
+    expect(reader.scrollTop).toBe(200)
+    fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 200 })
+    fireEvent.keyDown(reader, { key: 'i', ctrlKey: true })
+    fireEvent.wheel(reader, { deltaY: 200 })
+    scroll(reader)
+    await settleFrames()
+    expect(reader.scrollTop).toBe(400)
+    fireEvent.blur(window)
+    expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 400 })
+  })
+
+  it('系统全屏切换时书末仍在视口底部，退出后按新高度定位', async () => {
+    let notify!: (value: boolean) => void
+    window.congRead.onFullscreenChanged = fn => { notify = fn; return () => undefined }
+    const reader = await open()
+    await settleFrames()
+    reader.scrollTop = 800
+    fireEvent.scroll(reader)
+    for (const height of [550, 200]) {
+      Object.defineProperty(reader, 'clientHeight', { value: height })
+      act(() => notify(height === 550))
+      await settleFrames()
+      expect(reader.scrollTop).toBe(1000 - height)
+      fireEvent.blur(window)
+      expect(window.congRead.updateProgress).toHaveBeenLastCalledWith({ bookId: book.id, anchorOffset: 4 })
+    }
+  })
+
   it('普通滚动记录长段可见行而非块首，六项预览和取消均恢复同一 UTF-16 字符', async () => {
     const { reader, layout } = await openWrappedText()
     const anchor = { bookId: book.id, anchorOffset: 200 }
