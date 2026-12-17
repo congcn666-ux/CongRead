@@ -6,7 +6,7 @@ import { IPC_CHANNELS, type BatchProgress } from '../../shared/ipc-contract'
 import type { SqliteImportJobs } from '../db/import-jobs'
 import type { BookImportService } from '../services/book-import-service'
 import { AppError, asResult } from '../services/errors'
-import { collectFolder } from '../services/import/scan'
+import { collectDrop, collectFolder } from '../services/import/scan'
 import { importCandidates, importSelection, type BatchOptions } from '../services/import/selection'
 import { assertTrustedSender } from './trusted-sender'
 
@@ -15,12 +15,12 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
   let closed = false
   let report: { sender: Electron.WebContents; id: string; text: string } | undefined
 
-  async function run({ sender }: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal) {
+  async function run({ sender }: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal, dropped?: string[]) {
     const testPath = process.env.CONGREAD_E2E_IMPORT_PATH
-    if (!folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
+    if (!dropped && !folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
       return books.import(path.resolve(testPath), { signal })
     }
-    const { canceled, filePaths } = await dialog.showOpenDialog(folder ? {
+    const { canceled, filePaths } = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(folder ? {
       title: '导入文件夹', properties: ['openDirectory'],
     } : {
       title: '导入 TXT 书籍（可多选）', properties: ['openFile', 'multiSelections'],
@@ -30,10 +30,11 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     function progress(total: number | null, item?: BatchProgress['item']) {
       if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.batchProgress, { id, total, item })
     }
-    if (!folder && filePaths.length === 1) return importSelection(books, filePaths, jobs, { signal })
-    if (folder) progress(null)
-    const candidates = folder
-      ? await collectFolder(filePaths[0], books.formats, signal).catch(error => {
+    if (!dropped && !folder && filePaths.length === 1) return importSelection(books, filePaths, jobs, { signal })
+    if (folder || dropped) progress(null)
+    const candidates = folder || dropped
+      ? await (dropped ? collectDrop(dropped, books.formats, signal)
+        : collectFolder(filePaths[0], books.formats, signal)).catch(error => {
         if (signal.aborted) return []
         throw error
       })
@@ -50,10 +51,12 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
   }
 
   return {
-    choose(event: IpcMainInvokeEvent, source?: unknown) {
+    choose(event: IpcMainInvokeEvent, source?: unknown, paths?: unknown) {
       assertTrustedSender(event)
       return asResult(async () => {
-        if (closed || active || (source !== undefined && source !== 'folder')) {
+        const dropped = source === 'drop' && Array.isArray(paths) && paths.length &&
+          paths.every(file => typeof file === 'string' && file) ? paths as string[] : undefined
+        if (closed || active || (!dropped && source !== undefined && source !== 'folder')) {
           throw new AppError('INVALID_REQUEST', '当前无法发起导入。')
         }
         report = undefined
@@ -61,7 +64,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
         const abort = () => controller.abort()
         const { sender } = event
         sender.once('destroyed', abort)
-        const done = run(event, source === 'folder', id, controller.signal)
+        const done = run(event, source === 'folder', id, controller.signal, dropped)
         active = { id, sender, controller, done }
         try { return await done } finally {
           sender.removeListener('destroyed', abort)

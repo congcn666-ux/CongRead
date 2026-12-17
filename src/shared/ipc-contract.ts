@@ -37,7 +37,7 @@ export interface BatchProgress {
 
 export interface CongReadApi extends CongReadV1Api {
   listBooks(): Promise<Result<Book[]>>
-  chooseAndImportBook(source?: 'folder'): Promise<Result<Book | Result<Book>[] | null>>
+  chooseAndImportBook(source?: 'folder' | 'drop'): Promise<Result<Book | Result<Book>[] | null>>
   onFileDrop(listener: (count: number) => void): () => void
   onBatchProgress(listener: (progress: BatchProgress) => void): () => void
   batchReport(id: string, action: 'copy' | 'save'): Promise<Result<boolean>>

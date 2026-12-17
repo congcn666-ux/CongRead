@@ -1,6 +1,6 @@
 import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
 import { ShelfFilters } from '../features/library/ShelfFilters'
@@ -26,6 +26,12 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
   const drop = useShelfDrop(loading || !!editing)
+  useEffect(() => {
+    if (showStats || editing || loading) return
+    return window.congRead.onFileDrop(count => {
+      if (count) void importBook('drop')
+    })
+  }, [showStats, editing, loading, importBook])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
