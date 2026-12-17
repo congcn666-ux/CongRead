@@ -694,6 +694,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         onKeyDown={(event) => { if (event.key === 'Home' || event.key === 'End') manualInput() }}>
         <article
           className="reader-content"
+          data-book-id={content.book.id}
+          data-content-hash={content.book.contentHash}
           style={contentStyle}
           aria-label={content.book.title}
         >
