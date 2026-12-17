@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
 import { ReaderPage } from '../../src/renderer/pages/ReaderPage'
+import { readerCommands } from '../../src/renderer/features/shortcuts/reader-commands'
 import { useAppStore } from '../../src/renderer/stores/app-store'
 
 const virtualizer = vi.hoisted(() => ({ scrollToIndex: vi.fn(), measure: vi.fn(), measureElement: vi.fn(),
@@ -110,6 +111,23 @@ describe('正文键盘移动', () => {
 })
 
 describe('阅读操作快捷键', () => {
+  it('F1 与工具栏打开同一份说明，逐项展示注册表的名称及全部按键', async () => {
+    const reader = await open()
+    const dialog = document.querySelector<HTMLDialogElement>('#reader-shortcuts')!
+    dialog.showModal = vi.fn(() => { dialog.open = true })
+    dialog.close = () => { dialog.open = false }
+    fireEvent.keyDown(reader, { key: 'F1' })
+    expect(screen.getByRole('dialog', { name: '阅读快捷键' })).toBe(dialog)
+    expect(Array.from(dialog.querySelectorAll('dt'), el => el.textContent)).toEqual(readerCommands.map(c => c.label))
+    expect(dialog.querySelectorAll('kbd')).toHaveLength(readerCommands.flatMap(c => c.keys).length)
+    expect(dialog).toHaveTextContent('Shift + 空格')
+    expect(dialog).toHaveTextContent('Ctrl + F')
+    fireEvent.click(screen.getByRole('button', { name: '关闭快捷键说明' }))
+    expect(dialog.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '快捷键说明' }))
+    expect(dialog.showModal).toHaveBeenCalledTimes(2)
+  })
+
   it.each(['input', 'textarea', 'select', 'contenteditable', 'dialog'])('%s 内不抢占快捷键或原生编辑操作', async (tag) => {
     const reader = await open()
     const host = document.createElement(tag === 'contenteditable' ? 'div' : tag)

@@ -55,6 +55,24 @@ test('阅读移动只滚动一次，原生按钮保留空格操作', async ({ re
   expect(await top()).toBe(beforeDialog)
 })
 
+test('窄窗下 F1 和工具栏均可打开说明，Esc 与关闭按钮恢复原焦点', async ({ readerApp: { app, page } }, info) => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
+  const reader = page.getByTestId('reader-scroll')
+  const help = page.getByRole('dialog', { name: '阅读快捷键' })
+  const trigger = page.getByRole('button', { name: '快捷键说明', exact: true })
+  await reader.press('F1')
+  const close = help.getByRole('button', { name: '关闭快捷键说明' })
+  await expect(close).toBeFocused()
+  await expect(help.locator('kbd').last()).toBeInViewport({ ratio: 1 })
+  expect(await help.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('shortcuts-narrow.png') })
+  await page.keyboard.press('Escape')
+  await expect(reader).toBeFocused()
+  await trigger.press('Enter')
+  await close.press('Enter')
+  await expect(trigger).toBeFocused()
+})
+
 test('中文组合输入保留候选文本，搜索框不触发全屏或切换侧栏', async ({ readerApp: { app, page } }) => {
   const reader = page.getByTestId('reader-scroll')
   await reader.press('Control+f')

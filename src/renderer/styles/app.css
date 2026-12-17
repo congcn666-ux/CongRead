@@ -107,14 +107,28 @@ dialog {
 
 dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, transparent); }
 
-.theme-dialog {
+.theme-dialog, .shortcut-dialog {
   width: min(360px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: 20px;
   border: 1px solid var(--color-border);
   border-radius: 16px;
 }
-.theme-dialog h2 { margin: 0; font-size: 18px; }
+.theme-dialog h2, .shortcut-dialog h2 { margin: 0; font-size: 18px; }
+.shortcut-trigger { display: grid; place-items: center; width: 34px; height: 34px; }
+.shortcut-dialog { width: min(456px, calc(100% - 32px)); }
+.shortcut-dialog header, .shortcut-dialog dl > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.shortcut-dialog header button { width: 32px; height: 32px; font-size: 22px; }
+.shortcut-dialog p { margin: 4px 0 14px; color: var(--color-muted); font-size: 13px; }
+.shortcut-dialog dl { margin: 0; font-size: 14px; }
+.shortcut-dialog dl > div { min-height: 36px; border-top: 1px solid var(--color-divider); }
+.shortcut-dialog dd { display: flex; flex-wrap: wrap; justify-content: end; margin: 0; gap: 5px; }
+.shortcut-dialog kbd {
+  padding: 2px 7px; border: 1px solid var(--color-border); border-radius: 5px;
+  font-family: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap;
+}
 .theme-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -594,6 +608,10 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   .task-status-panel, .task-status-item, .task-cancel-button { border-color: CanvasText; }
   .task-progress { border: 1px solid CanvasText; background: Canvas; }
   .task-progress span { background: Highlight; }
+}
+
+@media (max-height: 600px) {
+  .shortcut-dialog dl > div { min-height: 32px; }
 }
 
 @media (max-width: 820px) {

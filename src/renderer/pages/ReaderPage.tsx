@@ -12,6 +12,7 @@ import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { readerCommandFor } from '../features/shortcuts/reader-commands'
+import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
 import { TypographyPanel } from '../features/typography/TypographyPanel'
@@ -94,6 +95,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const chapterTriggerRef = useRef<HTMLButtonElement>(null)
   const bookmarkTriggerRef = useRef<HTMLButtonElement>(null)
   const typographyTriggerRef = useRef<HTMLButtonElement>(null)
+  const shortcuts = useRef<HTMLDialogElement>(null)
   const scrollElementRef = useRef<HTMLDivElement>(null)
   const pendingAnchorRef = useRef(0)
   const scrollRevisionRef = useRef(0)
@@ -381,7 +383,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     const scroll = scrollElementRef.current
     if (!scroll) return
     const command = readerCommandFor(event)
-    if (!command || command.id === 'help') return
+    if (!command) return
     if (command.focus === 'outside-input') {
       event.preventDefault()
       if (event.repeat && !command.repeat) return
@@ -392,6 +394,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         case 'smaller': return changeSize(-2)
         case 'larger': return changeSize(2)
         case 'fullscreen': return window.congRead.toggleFullscreen()
+        case 'help': return shortcuts.current?.showModal()
       }
     }
     if (event.target !== scroll && event.target !== document.body) return
@@ -583,9 +586,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
               onClick={() => changeSize(2)}
             >A</button>
           </div>
+          <button type="button" className="toolbar-button shortcut-trigger" aria-haspopup="dialog"
+            aria-controls="reader-shortcuts" aria-label="快捷键说明" title="快捷键说明"
+            onClick={() => shortcuts.current?.showModal()}>
+            <svg width="21" height="16" viewBox="0 0 21 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="1" y="1" width="19" height="14" rx="2.5" />
+              <path d="M4 5h2m2 0h2m2 0h2m2 0h1M4 8h2m2 0h2m2 0h2m2 0h1M6 11h9" />
+            </svg>
+          </button>
           <span className="reading-progress-label">{Math.round(readingPercentage)}%</span>
         </div>
       </header>
+      <ShortcutDialog dialogRef={shortcuts} />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>
       {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
