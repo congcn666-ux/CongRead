@@ -2,13 +2,16 @@ import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreReque
 import { isBookRecord, isTaskId, isTaskSnapshot } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
-import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
+import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
 import { MAX_BOOK_BYTES } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
 import type {
   AnnotationCreateRequest,
+  AnnotationMarkKind,
   AnnotationRecord,
+  AnnotationUpdateRequest,
+  AnnotationDeleteRequest,
   AnnotationsListRequest,
   BookmarkDeleteRequest,
   BackupCreateRequest,
@@ -56,6 +59,9 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.annotations.list
   | typeof V1_IPC_CHANNELS.annotations.create
   | typeof V1_IPC_CHANNELS.annotations.deleteBookmark
+  | typeof V1_IPC_CHANNELS.annotations.listMarks
+  | typeof V1_IPC_CHANNELS.annotations.update
+  | typeof V1_IPC_CHANNELS.annotations.deleteMark
   | typeof V1_IPC_CHANNELS.backup.create
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
@@ -175,8 +181,35 @@ function isLibraryBookSummary(value: unknown): value is LibraryBookSummary {
     (value.cover === null || isImageMetadata(value.cover))
 }
 
-function isAnnotationKind(value: unknown): boolean {
-  return value === 'bookmark' || value === 'highlight' || value === 'underline' || value === 'note'
+function isAnnotationMarkKind(value: unknown): value is AnnotationMarkKind {
+  return value === 'highlight' || value === 'underline' || value === 'note'
+}
+
+function isAnnotationIdentifier(value: unknown): value is string {
+  return isNonEmptyBoundedString(value, MAX_IDENTIFIER_LENGTH) && !value.includes('\0')
+}
+
+function isMarkText(value: unknown): value is string {
+  return isNonEmptyBoundedString(value, MAX_TEXT_SNIPPET_LENGTH) && !/[\0\uD800-\uDFFF]/u.test(value)
+}
+
+function isMarkNote(kind: AnnotationMarkKind, value: unknown): value is string | null {
+  return kind === 'note' ? isMarkText(value) : value === null
+}
+
+interface TxtMarkFields {
+  kind: AnnotationMarkKind
+  start: TxtLocator
+  end: TxtLocator
+  quote: string
+  note: string | null
+}
+
+function hasTxtMarkFields(value: Partial<Record<keyof TxtMarkFields, unknown>>): value is TxtMarkFields {
+  const { kind, start, end, quote, note } = value
+  return isAnnotationMarkKind(kind) && isMarkNote(kind, note) && isTxtLocator(start) && isTxtLocator(end) &&
+    isBoundedLocatorQuote(start) && isBoundedLocatorQuote(end) && end.offset > start.offset &&
+    isMarkText(quote) && quote.length === end.offset - start.offset
 }
 
 export function isAnnotationTimestamp(value: unknown): value is string {
@@ -199,7 +232,7 @@ function isAnnotationRecord(value: unknown): value is AnnotationRecord {
   }
   return (
     isNonEmptyBoundedString(value.id, MAX_IDENTIFIER_LENGTH) &&
-    isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) &&
+    isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && (value.kind === 'bookmark' || isAnnotationMarkKind(value.kind)) &&
     isLocator(value.start) && (value.end === null || isLocator(value.end)) &&
     isNullableBoundedString(value.quote) && isNullableBoundedString(value.note) &&
     isBoundedString(value.createdAt) && isBoundedString(value.updatedAt)
@@ -209,6 +242,32 @@ function isAnnotationRecord(value: unknown): value is AnnotationRecord {
 export function isTxtBookmarkRecord(value: unknown): value is AnnotationRecord {
   return isAnnotationRecord(value) && value.kind === 'bookmark' && isTxtLocator(value.start) &&
     value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
+}
+
+export function isTxtMarkRecord(value: unknown): value is AnnotationRecord & TxtMarkFields {
+  return isAnnotationRecord(value) && hasTxtMarkFields(value) && isAnnotationIdentifier(value.bookId) &&
+    isAnnotationIdentifier(value.id) && isAnnotationTimestamp(value.createdAt) && isAnnotationTimestamp(value.updatedAt) &&
+    Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
+}
+
+function isContentHash(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 64 && /^[a-f0-9]{64}$/.test(value)
+}
+
+function isAnnotationCreateRequest(value: Record<string, unknown>): boolean {
+  if (!hasExactKeys(value, ['bookId', 'kind', 'start', 'end', 'quote', 'note'], ['contentHash']) ||
+    !isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)) return false
+  if (value.kind === 'bookmark') {
+    return (!Object.hasOwn(value, 'contentHash') || isContentHash(value.contentHash)) && isLocator(value.start) &&
+      (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) && isNullableBoundedString(value.note)
+  }
+  return Object.hasOwn(value, 'contentHash') && isContentHash(value.contentHash) &&
+    isAnnotationIdentifier(value.bookId) && hasTxtMarkFields(value)
+}
+
+function isAnnotationMutationTarget(value: Record<string, unknown>): boolean {
+  return isAnnotationIdentifier(value.bookId) && isAnnotationIdentifier(value.annotationId) &&
+    isAnnotationTimestamp(value.expectedUpdatedAt)
 }
 
 function isIpcError(value: unknown): value is IpcError {
@@ -289,8 +348,35 @@ export function isTaskSnapshotsEvent(value: unknown): value is TaskSnapshotsEven
 
 function isPageResponse<T>(value: unknown, isItem: (candidate: unknown) => candidate is T): value is PageResponse<T> {
   return isRecord(value) && hasExactKeys(value, ['items', 'nextCursor']) && Array.isArray(value.items) &&
-    value.items.length <= MAX_PAGE_SIZE && value.items.every(isItem) &&
+    value.items.length <= MAX_PAGE_SIZE && [...value.items].every(isItem) &&
     (value.nextCursor === null || isBoundedString(value.nextCursor, MAX_CURSOR_LENGTH))
+}
+
+function annotationsPageMatches(page: PageResponse<AnnotationRecord>, request: unknown): boolean {
+  return isRecord(request) && typeof request.pageSize === 'number' && page.items.length <= request.pageSize &&
+    (page.nextCursor === null || (page.nextCursor.length > 0 && page.nextCursor !== request.cursor &&
+      page.items.length === request.pageSize)) && page.items.every((record) => record.bookId === request.bookId)
+}
+
+function markLocatorMatches(locator: TxtLocator, requested: TxtLocator): boolean {
+  return locator.offset === requested.offset && locator.quote?.exact === requested.quote?.exact &&
+    locator.quote?.prefix === requested.quote?.prefix && locator.quote?.suffix === requested.quote?.suffix
+}
+
+function annotationCreateMatches(value: unknown, request: unknown): boolean {
+  if (!isAnnotationRecord(value)) return false
+  if (value.kind === 'bookmark') {
+    return request === undefined || (isRecord(request) && request.bookId === value.bookId && request.kind === value.kind &&
+      (!isTxtLocator(request.start) || (isTxtLocator(value.start) && request.start.offset === value.start.offset)))
+  }
+  return isTxtMarkRecord(value) && value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
+    hasTxtMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
+    markLocatorMatches(value.start, request.start) && markLocatorMatches(value.end, request.end) &&
+    request.quote === value.quote && request.note === value.note
+}
+
+function isAnnotationDeleteResponse(value: unknown): boolean {
+  return isRecord(value) && hasExactKeys(value, ['deleted']) && typeof value.deleted === 'boolean'
 }
 
 export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boolean {
@@ -313,16 +399,19 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
         isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.annotations.create:
-      return hasExactKeys(value, ['bookId', 'kind', 'start', 'end', 'quote', 'note'], ['contentHash']) &&
-        (!Object.hasOwn(value, 'contentHash') || (typeof value.contentHash === 'string' &&
-          value.contentHash.length === 64 && /^[a-f0-9]{64}$/.test(value.contentHash))) &&
-        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && isAnnotationKind(value.kind) && isLocator(value.start) &&
-        (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) &&
-        isNullableBoundedString(value.note)
+      return isAnnotationCreateRequest(value)
     case V1_IPC_CHANNELS.annotations.deleteBookmark:
       return hasExactKeys(value, ['bookId', 'annotationId']) &&
-        isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH) && !value.bookId.includes('\0') &&
-        isNonEmptyBoundedString(value.annotationId, MAX_IDENTIFIER_LENGTH) && !value.annotationId.includes('\0')
+        isAnnotationIdentifier(value.bookId) && isAnnotationIdentifier(value.annotationId)
+    case V1_IPC_CHANNELS.annotations.listMarks:
+      return hasExactKeys(value, ['cursor', 'pageSize', 'bookId']) && isPageRequest(value) &&
+        isAnnotationIdentifier(value.bookId) &&
+        (value.cursor === null || (isNonEmptyBoundedString(value.cursor, MAX_CURSOR_LENGTH) && !value.cursor.includes('\0')))
+    case V1_IPC_CHANNELS.annotations.update:
+      return hasExactKeys(value, ['bookId', 'annotationId', 'kind', 'note', 'expectedUpdatedAt']) &&
+        isAnnotationMutationTarget(value) && isAnnotationMarkKind(value.kind) && isMarkNote(value.kind, value.note)
+    case V1_IPC_CHANNELS.annotations.deleteMark:
+      return hasExactKeys(value, ['bookId', 'annotationId', 'expectedUpdatedAt']) && isAnnotationMutationTarget(value)
     case V1_IPC_CHANNELS.backup.create:
       return hasExactKeys(value, ['destination']) && value.destination === 'file-dialog'
     case V1_IPC_CHANNELS.backup.restore:
@@ -372,18 +461,25 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
         isLocator(candidate.locator) && isBoundedString(candidate.updatedAt))
     case V1_IPC_CHANNELS.annotations.list:
       return isResult(value, (candidate) => isPageResponse(candidate, isTxtBookmarkRecord) && (request === undefined ||
-        (isRecord(request) && typeof request.pageSize === 'number' && candidate.items.length <= request.pageSize &&
-          (candidate.nextCursor === null || (candidate.nextCursor.length > 0 && candidate.nextCursor !== request.cursor &&
-            candidate.items.length === request.pageSize)) &&
-          candidate.items.every((record) => record.bookId === request.bookId))))
+        annotationsPageMatches(candidate, request)))
     case V1_IPC_CHANNELS.annotations.create:
-      return isResult(value, (record) => isAnnotationRecord(record) && (request === undefined ||
-        (isRecord(request) && request.bookId === record.bookId && request.kind === record.kind &&
-          (request.kind !== 'bookmark' || !isTxtLocator(request.start) ||
-            (isTxtLocator(record.start) && request.start.offset === record.start.offset)))))
+      return isResult(value, (record) => annotationCreateMatches(record, request))
     case V1_IPC_CHANNELS.annotations.deleteBookmark:
-      return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['deleted']) &&
-        typeof candidate.deleted === 'boolean')
+      return isResult(value, isAnnotationDeleteResponse)
+    case V1_IPC_CHANNELS.annotations.listMarks:
+      return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
+        isPageResponse(candidate, isTxtMarkRecord) && annotationsPageMatches(candidate, request) &&
+        new Set(candidate.items.map((record) => record.id)).size === candidate.items.length)
+    case V1_IPC_CHANNELS.annotations.update: {
+      if (!validateV1IpcRequest(channel, request)) return false
+      const { bookId, annotationId, kind, note, expectedUpdatedAt } = request as AnnotationUpdateRequest
+      const expected = Date.parse(expectedUpdatedAt)
+      return isResult(value, (record) => isTxtMarkRecord(record) && record.bookId === bookId && record.id === annotationId &&
+        record.kind === kind && record.note === note && Date.parse(record.createdAt) <= expected &&
+        Date.parse(record.updatedAt) > expected)
+    }
+    case V1_IPC_CHANNELS.annotations.deleteMark:
+      return validateV1IpcRequest(channel, request) && isResult(value, isAnnotationDeleteResponse)
     case V1_IPC_CHANNELS.backup.create:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
         isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))
@@ -449,6 +545,8 @@ const requestTypeChecks: [
   ReaderUpdateProgressRequest,
   AnnotationsListRequest,
   AnnotationCreateRequest,
+  AnnotationDeleteRequest,
+  AnnotationUpdateRequest,
   BookmarkDeleteRequest,
   BackupCreateRequest,
   BackupRestoreRequest,

@@ -19,12 +19,14 @@ export class BookmarkConflict extends AppError {
   constructor() { super('STORAGE_FAILED', '书签位置或正文版本已变更。') }
 }
 
-export async function readBookmarkExcerpt(file: ChapterCanonicalCapability, contentHash: string,
-  contentLength: number, locator: TxtLocator, assertActive: () => void): Promise<string> {
+export async function readAnnotationExcerpt(file: ChapterCanonicalCapability, contentHash: string,
+  contentLength: number, locator: TxtLocator, assertActive: () => void, end: TxtLocator | null = null): Promise<string> {
   const { offset, quote } = locator
   const start = offset === contentLength ? Math.max(0, offset - EXCERPT_LENGTH) : offset
-  const first = Math.max(0, Math.min(start - 1, offset - (quote?.prefix?.length ?? 0)))
-  const last = Math.max(start + EXCERPT_LENGTH, offset + (quote?.exact.length ?? 0) + (quote?.suffix?.length ?? 0))
+  const first = Math.max(0, Math.min(start - 1, offset - (quote?.prefix?.length ?? 0),
+    end ? end.offset - (end.quote?.prefix?.length ?? 0) : offset))
+  const last = Math.max(start + EXCERPT_LENGTH, offset + (quote?.exact.length ?? 0) + (quote?.suffix?.length ?? 0),
+    end ? end.offset + (end.quote?.exact.length ?? 0) + (end.quote?.suffix?.length ?? 0) + 1 : 0)
   const hash = createHash('sha256'), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   const buffer = Buffer.allocUnsafe(64 * 1024)
   let window = '', units = 0, position = 0
@@ -47,9 +49,20 @@ export async function readBookmarkExcerpt(file: ChapterCanonicalCapability, cont
   capture(decoder.decode())
   if (units !== contentLength || hash.digest('hex') !== contentHash) throw new BookmarkConflict()
   const anchor = offset - first
-  if (quote && (!window.startsWith(quote.exact, anchor) ||
-    (quote.prefix && !window.slice(0, anchor).endsWith(quote.prefix)) ||
-    (quote.suffix && !window.startsWith(quote.suffix, anchor + quote.exact.length)))) throw new BookmarkConflict()
+  for (const point of [locator, end]) {
+    if (!point?.quote) continue
+    const { exact, prefix, suffix } = point.quote
+    const at = point.offset - first
+    if (!window.startsWith(exact, at) || (prefix && !window.endsWith(prefix, at)) ||
+      (suffix && !window.startsWith(suffix, at + exact.length))) throw new BookmarkConflict()
+  }
+  if (end) {
+    const to = end.offset - first
+    if (/[\uDC00-\uDFFF]/u.test(window.charAt(anchor)) || /[\uDC00-\uDFFF]/u.test(window.charAt(to))) {
+      throw new AppError('INVALID_REQUEST', '选区必须包含完整字符。')
+    }
+    return window.slice(anchor, to)
+  }
 
   // UTF-16 anchors can land inside an emoji. Keep the exact locator but display whole characters.
   return bookmarkExcerpt(window, anchor, offset === contentLength)

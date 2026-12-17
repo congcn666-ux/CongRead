@@ -12,7 +12,7 @@ import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
 import { V1_IPC_CHANNELS } from '../../shared/ipc'
-import { annotationCreateHandler } from './create-annotation'
+import { annotationHandlers } from './annotation-handlers'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
@@ -137,7 +137,11 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  register(V1_IPC_CHANNELS.annotations.create, annotationCreateHandler(userDataPath, repositories?.annotations, () => disposed))
+  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed)
+  register(V1_IPC_CHANNELS.annotations.create, annotations.create)
+  register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
+  register(V1_IPC_CHANNELS.annotations.update, annotations.update)
+  register(V1_IPC_CHANNELS.annotations.deleteMark, annotations.deleteMark)
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 

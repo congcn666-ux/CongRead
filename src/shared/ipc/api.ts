@@ -1,6 +1,8 @@
 import type {
   AnnotationCreateRequest,
   AnnotationCreateResponse,
+  AnnotationDeleteRequest,
+  AnnotationUpdateRequest,
   AnnotationsListRequest,
   AnnotationsListResponse,
   BookmarkDeleteRequest,
@@ -49,6 +51,9 @@ export interface CongReadV1Api {
     list(request: AnnotationsListRequest): Promise<AnnotationsListResponse>
     create(request: AnnotationCreateRequest): Promise<AnnotationCreateResponse>
     deleteBookmark(request: BookmarkDeleteRequest): Promise<BookmarkDeleteResponse>
+    listMarks(request: AnnotationsListRequest): Promise<AnnotationsListResponse>
+    update(request: AnnotationUpdateRequest): Promise<AnnotationCreateResponse>
+    deleteMark(request: AnnotationDeleteRequest): Promise<BookmarkDeleteResponse>
   }
   readonly backup: {
     create(request: BackupCreateRequest): Promise<BackupCreateResponse>

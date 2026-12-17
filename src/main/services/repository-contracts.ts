@@ -35,7 +35,7 @@ export interface SettingsRepositoryContract {
 }
 
 export interface RepositoryContext {
-  readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark'>
+  readonly annotations?: Pick<SqliteAnnotationsRepository, 'create' | 'list' | 'deleteBookmark' | 'listMarks' | 'update' | 'deleteMark'>
   readonly library: LibraryRepositoryContract
   readonly settings: SettingsRepositoryContract
   close(): void

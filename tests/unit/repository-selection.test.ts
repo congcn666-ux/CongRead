@@ -11,6 +11,7 @@ vi.mock('electron', () => ({ ipcMain: { handle, removeHandler }, dialog: { showO
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
+import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
 
 const roots: string[] = []
@@ -35,6 +36,9 @@ describe('Repository 生产选择边界', () => {
     close()
     expect(handle).toHaveBeenCalledWith(IPC_CHANNELS.switchEncoding, expect.any(Function))
     expect(handle).toHaveBeenCalledWith(IPC_CHANNELS.cancelEncoding, expect.any(Function))
+    for (const channel of Object.values(V1_IPC_CHANNELS.annotations)) {
+      expect(handle).toHaveBeenCalledWith(channel, expect.any(Function))
+    }
     expect(removeHandler.mock.calls).toEqual(handle.mock.calls.map(([channel]) => [channel]).reverse())
     expect(await readFile(libraryPath, 'utf8')).toBe(library)
     expect(await readFile(settingsPath, 'utf8')).toBe(settings)

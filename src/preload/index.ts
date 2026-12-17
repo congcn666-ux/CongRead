@@ -4,6 +4,8 @@ import {
   V1_IPC_CHANNELS,
   type AnnotationCreateRequest,
   type AnnotationCreateResponse,
+  type AnnotationDeleteRequest,
+  type AnnotationUpdateRequest,
   type AnnotationsListRequest,
   type AnnotationsListResponse,
   type BookmarkDeleteRequest,
@@ -168,6 +170,12 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<AnnotationCreateResponse>(V1_IPC_CHANNELS.annotations.create, request),
     deleteBookmark: (request: BookmarkDeleteRequest): Promise<BookmarkDeleteResponse> =>
       invokeV1<BookmarkDeleteResponse>(V1_IPC_CHANNELS.annotations.deleteBookmark, request),
+    listMarks: (request: AnnotationsListRequest): Promise<AnnotationsListResponse> =>
+      invokeV1<AnnotationsListResponse>(V1_IPC_CHANNELS.annotations.listMarks, request),
+    update: (request: AnnotationUpdateRequest): Promise<AnnotationCreateResponse> =>
+      invokeV1<AnnotationCreateResponse>(V1_IPC_CHANNELS.annotations.update, request),
+    deleteMark: (request: AnnotationDeleteRequest): Promise<BookmarkDeleteResponse> =>
+      invokeV1<BookmarkDeleteResponse>(V1_IPC_CHANNELS.annotations.deleteMark, request),
   }),
   backup: Object.freeze({
     create: (request: BackupCreateRequest): Promise<BackupCreateResponse> =>

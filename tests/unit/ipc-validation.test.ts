@@ -11,6 +11,7 @@ import {
   MAX_READER_CONTENT_LENGTH,
   MAX_TEXT_SNIPPET_LENGTH,
   isImageMetadata,
+  isTxtMarkRecord,
   isTaskSnapshotsEvent,
   isTaskSubscriptionRequest,
   MAX_TASK_SNAPSHOT_COUNT,
@@ -24,6 +25,11 @@ const book = {
   importedAt: '2026-09-03T00:00:00.000Z', lastReadAt: null, deletedAt: null,
 }
 const locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: 3 }
+const markStart = { ...locator, format: 'txt' as const }
+const markEnd = { ...markStart, offset: 6 }
+const markSelection = { bookId: book.id, start: markStart, end: markEnd, quote: '字😀' }
+const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note', note: '我的笔记' }
+const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
   it('接受合法请求并拒绝超限分页及递归未知字段', () => {
@@ -41,7 +47,7 @@ describe('V1 IPC 运行时校验', () => {
   it('限制请求与响应中的文本片段长度', () => {
     const tooLong = '字'.repeat(MAX_TEXT_SNIPPET_LENGTH + 1)
     expect(validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, {
-      bookId: 'book-1', kind: 'note', start: locator, end: null, quote: '正文', note: tooLong,
+      ...markRequest, note: tooLong,
     })).toBe(false)
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.updates.check, {
       ok: true,
@@ -67,6 +73,86 @@ describe('V1 IPC 运行时校验', () => {
       ok: true,
       value: { book, content: '字'.repeat(MAX_READER_CONTENT_LENGTH + 1), locator: null },
     })).toBe(false)
+  })
+
+  it('创建 TXT 范围批注时校验正文版本、UTF-16 区间、摘录和笔记', () => {
+    const { create } = V1_IPC_CHANNELS.annotations
+    for (const valid of [
+      markRequest,
+      { ...markRequest, kind: 'highlight', note: null },
+      { ...markRequest, kind: 'underline', note: null, quote: ' 字\n' },
+      { ...markRequest, end: { ...markEnd, offset: markStart.offset + MAX_TEXT_SNIPPET_LENGTH },
+        quote: '字'.repeat(MAX_TEXT_SNIPPET_LENGTH), note: '笔'.repeat(MAX_TEXT_SNIPPET_LENGTH) },
+    ]) expect(validateV1IpcRequest(create, valid)).toBe(true)
+
+    for (const invalid of [
+      { contentHash: undefined }, { contentHash: 'z'.repeat(64) }, { bookId: 'book\0' },
+      { start: { schemaVersion: 1, format: 'epub', cfi: '/6/4', spineIndex: 0 } },
+      { end: null }, { end: { ...markEnd, offset: markStart.offset } }, { end: { ...markEnd, offset: 2 } },
+      { quote: null }, { quote: '' }, { quote: '😀' }, { quote: ' \n\t' }, { quote: '甲\0乙' }, { quote: '甲\uD800乙' },
+      { note: null }, { note: '  ' }, { note: '甲\0乙' }, { note: '甲\uDC00乙' },
+      { kind: 'highlight' }, { kind: 'underline' }, { chapterId: 'foreign' },
+      { end: { ...markEnd, offset: markStart.offset + MAX_TEXT_SNIPPET_LENGTH + 1 },
+        quote: '字'.repeat(MAX_TEXT_SNIPPET_LENGTH + 1) },
+    ]) expect(validateV1IpcRequest(create, { ...markRequest, ...invalid })).toBe(false)
+  })
+
+  it('校验范围批注记录并将创建和读取响应绑定到原请求', () => {
+    const { create, listMarks } = V1_IPC_CHANNELS.annotations
+    const ok = (value: unknown) => ({ ok: true, value })
+    const firstPage = { bookId: book.id, pageSize: 1, cursor: null }
+    const orphaned = { ...mark, orphaned: true }
+    expect(isTxtMarkRecord(mark)).toBe(true)
+    expect(isTxtMarkRecord(orphaned)).toBe(true)
+    expect(validateV1IpcResponse(create, ok(mark), markRequest)).toBe(true)
+    expect(validateV1IpcResponse(listMarks, ok({ items: [orphaned], nextCursor: 'next' }), firstPage)).toBe(true)
+    for (const invalid of [
+      { kind: 'bookmark' }, { start: markEnd }, { note: '' }, { note: '甲\0乙' }, { note: '甲\uD800乙' },
+      { quote: '正文' }, { quote: ' \n\t' }, { quote: '甲\0乙' }, { quote: '甲\uDC00乙' }, { orphaned: 'true' },
+      { createdAt: '2026-09-04T00:00:00.000Z' }, { updatedAt: '昨日' }, { secret: 'private' },
+    ]) expect(isTxtMarkRecord({ ...mark, ...invalid })).toBe(false)
+
+    for (const different of [
+      { bookId: 'unrelated' }, { quote: '另外的' }, { note: '新笔记' },
+      { start: { ...markStart, offset: 4 }, end: { ...markEnd, offset: 7 } },
+      { start: { ...markStart, quote: { exact: '另一本书' } } }, { orphaned: true },
+    ]) expect(validateV1IpcResponse(create, ok({ ...mark, ...different }), markRequest)).toBe(false)
+
+    for (const invalidPage of [
+      { items: [{ ...mark, bookId: 'unrelated' }], nextCursor: null },
+      { items: [{ ...mark, kind: 'bookmark' }], nextCursor: null },
+      { items: [mark, mark], nextCursor: null }, { items: Array(1), nextCursor: null },
+      { items: [], nextCursor: 'next' }, { items: [mark], nextCursor: '' },
+    ]) expect(validateV1IpcResponse(listMarks, ok(invalidPage), firstPage)).toBe(false)
+    expect(validateV1IpcResponse(listMarks, ok({ items: [mark, mark], nextCursor: null }), { ...firstPage, pageSize: 2 })).toBe(false)
+    expect(validateV1IpcResponse(listMarks, ok({ items: [mark], nextCursor: 'next' }), { ...firstPage, cursor: 'next' })).toBe(false)
+    expect(validateV1IpcRequest(listMarks, { ...firstPage, cursor: '' })).toBe(false)
+  })
+
+  it('校验范围批注编辑和删除的并发版本与返回记录归属', () => {
+    const { update, deleteMark } = V1_IPC_CHANNELS.annotations
+    const deletion = { bookId: book.id, annotationId: mark.id, expectedUpdatedAt: mark.updatedAt }
+    const edit = { ...deletion, kind: 'underline', note: null }
+    const updated = { ...mark, kind: edit.kind, note: edit.note, updatedAt: '2026-09-03T00:00:00.001Z' }
+    expect(validateV1IpcRequest(update, edit)).toBe(true)
+    expect(validateV1IpcRequest(deleteMark, deletion)).toBe(true)
+    for (const invalid of [
+      { annotationId: 'id\0' }, { bookId: ' ' }, { expectedUpdatedAt: '2026-09-03' }, { start: markStart },
+    ]) {
+      expect(validateV1IpcRequest(update, { ...edit, ...invalid })).toBe(false)
+      expect(validateV1IpcRequest(deleteMark, { ...deletion, ...invalid })).toBe(false)
+    }
+    expect(validateV1IpcRequest(update, { ...edit, kind: 'bookmark' })).toBe(false)
+    for (const note of [null, ' \n ', '字\0字', '字\uDC00字']) {
+      expect(validateV1IpcRequest(update, { ...edit, kind: 'note', note })).toBe(false)
+    }
+    expect(validateV1IpcResponse(update, { ok: true, value: updated }, edit)).toBe(true)
+    for (const invalid of [
+      { id: 'unrelated' }, { bookId: 'unrelated' }, { updatedAt: mark.updatedAt }, { kind: 'highlight' },
+    ]) expect(validateV1IpcResponse(update, { ok: true, value: { ...updated, ...invalid } }, edit)).toBe(false)
+    expect(validateV1IpcResponse(deleteMark, { ok: true, value: { deleted: true } }, deletion)).toBe(true)
+    expect(validateV1IpcResponse(deleteMark, { ok: true, value: { deleted: false } }, deletion)).toBe(true)
+    expect(validateV1IpcResponse(deleteMark, { ok: true, value: { deleted: true, annotationId: mark.id } }, deletion)).toBe(false)
   })
 
   it('限制图片元数据编码大小并严格校验书架响应', () => {

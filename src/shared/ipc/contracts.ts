@@ -59,7 +59,8 @@ export type ReaderUpdateProgressResponse = IpcResult<{
   updatedAt: string
 }>
 
-export type AnnotationKind = 'bookmark' | 'highlight' | 'underline' | 'note'
+export type AnnotationMarkKind = 'highlight' | 'underline' | 'note'
+export type AnnotationKind = 'bookmark' | AnnotationMarkKind
 
 export interface AnnotationRecord {
   id: string
@@ -102,6 +103,15 @@ export interface BookmarkDeleteRequest {
 }
 
 export type BookmarkDeleteResponse = IpcResult<{ deleted: boolean }>
+
+export interface AnnotationDeleteRequest extends BookmarkDeleteRequest {
+  expectedUpdatedAt: string
+}
+
+export interface AnnotationUpdateRequest extends AnnotationDeleteRequest {
+  kind: AnnotationMarkKind
+  note: string | null
+}
 
 export interface BackupCreateRequest {
   destination: 'file-dialog'

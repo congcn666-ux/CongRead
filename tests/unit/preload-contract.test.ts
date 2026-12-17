@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS, type CongReadApi } from '../../src/shared/ipc-contract'
-import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
+import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationUpdateRequest } from '../../src/shared/ipc'
 import { createTaskSnapshot, transitionTask } from '../../src/main/services/tasks/state-machine'
 
 const electronMock = vi.hoisted(() => ({
@@ -48,7 +48,7 @@ describe('Preload 白名单契约', () => {
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['importFiles', 'list'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
-    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'list'])
+    expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'list', 'listMarks', 'update'])
     expect(Object.keys(api.backup).sort()).toEqual(['create', 'restore'])
     expect(Object.keys(api.updates)).toEqual(['check'])
     expect(Object.keys(api.tasks).sort()).toEqual(['cancel', 'subscribe'])
@@ -121,6 +121,46 @@ describe('Preload 白名单契约', () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('范围批注仅走固定通道，过滤无效请求和不匹配的主进程响应', async () => {
+    const api = exposedApi().annotations
+    const channels = V1_IPC_CHANNELS.annotations
+    const selection = { bookId: 'book-1', kind: 'highlight' as const,
+      start: { schemaVersion: 1 as const, format: 'txt' as const, offset: 2 },
+      end: { schemaVersion: 1 as const, format: 'txt' as const, offset: 4 }, quote: '正文', note: null }
+    const creation: AnnotationCreateRequest = { ...selection, contentHash: 'a'.repeat(64) }
+    const list = { bookId: selection.bookId, cursor: null, pageSize: 1 }
+    const timestamp = '2026-09-03T00:00:00.000Z'
+    const mark = { ...selection, id: 'mark-1', createdAt: timestamp, updatedAt: timestamp }
+    const deletion = { bookId: selection.bookId, annotationId: mark.id, expectedUpdatedAt: timestamp }
+    const edit: AnnotationUpdateRequest = { ...deletion, kind: 'note', note: '有一条笔记' }
+    const updated = { ...mark, kind: edit.kind, note: edit.note, updatedAt: '2026-09-03T00:00:00.001Z' }
+    const ok = (value: unknown) => ({ ok: true, value })
+    electronMock.invoke.mockResolvedValueOnce(ok(mark))
+      .mockResolvedValueOnce(ok({ items: [mark], nextCursor: null }))
+      .mockResolvedValueOnce(ok(updated))
+      .mockResolvedValueOnce(ok({ deleted: true }))
+    await expect(api.create(creation)).resolves.toEqual(ok(mark))
+    await expect(api.listMarks(list)).resolves.toEqual(ok({ items: [mark], nextCursor: null }))
+    await expect(api.update(edit)).resolves.toEqual(ok(updated))
+    await expect(api.deleteMark(deletion)).resolves.toEqual(ok({ deleted: true }))
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [channels.create, creation], [channels.listMarks, list], [channels.update, edit], [channels.deleteMark, deletion],
+    ])
+
+    electronMock.invoke.mockClear()
+    await expect(api.create({ ...creation, end: creation.start })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.update({ ...edit, note: '   ' })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.deleteMark({ ...deletion, expectedUpdatedAt: '昨日' })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce(ok({ items: [{ ...mark, bookId: 'unrelated' }], nextCursor: null }))
+      .mockResolvedValueOnce(ok({ ...updated, id: 'unrelated' }))
+      .mockResolvedValueOnce(ok({ deleted: true, bookId: 'unrelated' }))
+    await expect(api.listMarks(list)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    await expect(api.update(edit)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    await expect(api.deleteMark(deletion)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
   })
 
   it('编码预览通过固定通道传递书籍 ID、候选编码和可选长度', async () => {

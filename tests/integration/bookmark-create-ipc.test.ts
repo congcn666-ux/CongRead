@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { AppError } from '../../src/main/services/errors'
+import { BookmarkConflict } from '../../src/main/services/bookmark-excerpt'
 import type { RepositoryContext } from '../../src/main/services/repository-contracts'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationRecord, type AnnotationsListRequest, type BookmarkDeleteRequest } from '../../src/shared/ipc'
@@ -31,6 +32,11 @@ const request: AnnotationCreateRequest = { kind: 'bookmark', bookId: 'abc', star
 const record: AnnotationRecord = { ...request, id: 'abc-1', createdAt: '2026-12-07T00:00:00.000Z', updatedAt: '2026-12-07T00:00:00.000Z' }
 const listedRecord: AnnotationRecord = { ...record, chapterId: null, chapterTitle: null, quote: '正文' }
 const listRequest: AnnotationsListRequest = { bookId: 'abc', cursor: null, pageSize: 1 }
+const mark: AnnotationRecord = { ...listedRecord, kind: 'highlight', end: { schemaVersion: 1, format: 'txt', offset: 4 } }
+const markRequest: AnnotationCreateRequest = { ...request, kind: mark.kind, end: mark.end, quote: mark.quote, contentHash: 'a'.repeat(64) }
+const version = { bookId: mark.bookId, annotationId: mark.id, expectedUpdatedAt: mark.updatedAt }
+const edit = { ...version, kind: 'note', note: '私有笔记' } as const
+const edited: AnnotationRecord = { ...mark, kind: edit.kind, note: edit.note, updatedAt: '2026-12-07T00:00:01.000Z' }
 const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const dispose of cleanups.splice(0).reverse()) dispose()
@@ -45,20 +51,24 @@ function setup(useSqlite = true) {
   const create = vi.fn<NonNullable<RepositoryContext['annotations']>['create']>(async () => listedRecord)
   const list = vi.fn<NonNullable<RepositoryContext['annotations']>['list']>(async () => ({ items: [listedRecord], nextCursor: null }))
   const deleteBookmark = vi.fn<NonNullable<RepositoryContext['annotations']>['deleteBookmark']>(() => true)
+  const listMarks = vi.fn<NonNullable<RepositoryContext['annotations']>['listMarks']>(async () => ({ items: [mark], nextCursor: null }))
+  const update = vi.fn<NonNullable<RepositoryContext['annotations']>['update']>(() => edited)
+  const deleteMark = vi.fn<NonNullable<RepositoryContext['annotations']>['deleteMark']>(() => true)
   const dispose = registerIpcHandlers('unused', { library: {} as never, settings: {} as never, close: vi.fn(),
-    ...(useSqlite ? { annotations: { create, list, deleteBookmark } } : {}) })
+    ...(useSqlite ? { annotations: { create, list, deleteBookmark, listMarks, update, deleteMark } } : {}) })
   cleanups.push(revoke, dispose)
   const handler = transport.handlers.get(channel)!
   transport.invoke.mockImplementation((name: string, input: unknown) => transport.handlers.get(name)!(event, input))
   const listHandler = transport.handlers.get(listChannel)!
   const deleteHandler = transport.handlers.get(deleteChannel)!
-  return { create, list, deleteBookmark, dispose, event, frame, handler, listHandler, deleteHandler, revoke }
+  return { create, list, deleteBookmark, listMarks, update, deleteMark, dispose, event, frame, handler, listHandler, deleteHandler, revoke }
 }
 
 describe('注释创建 IPC', () => {
-  it('旧请求和记录、未来批注契约继续有效，新增快照和 hash 严格校验', () => {
+  it('旧书签请求和记录继续有效，严格校验范围批注、快照和 hash', () => {
     expect(validateV1IpcRequest(channel, request)).toBe(true)
-    expect(validateV1IpcRequest(channel, { ...request, kind: 'highlight', end: request.start })).toBe(true)
+    expect(validateV1IpcRequest(channel, { ...request, kind: 'highlight', end: request.start })).toBe(false)
+    expect(validateV1IpcRequest(channel, markRequest)).toBe(true)
     expect(validateV1IpcResponse(channel, { ok: true, value: record }, request)).toBe(true)
     for (const extra of [{ contentHash: null }, { contentHash: 'a'.repeat(63) }, { contentHash: 'x'.repeat(64) }, { chapterTitle: '伪造' }]) {
       expect(validateV1IpcRequest(channel, { ...request, ...extra })).toBe(false)
@@ -114,6 +124,75 @@ describe('注释创建 IPC', () => {
       return { ...record, quote: '原文' }
     })
     await expect(api.create(request)).resolves.toEqual({ ok: false, error: { code: 'PERMISSION_DENIED', message: expect.any(String) } })
+  })
+})
+
+describe('范围批注 IPC', () => {
+  it('Preload 和 Main 路由创建、分页、编辑和删除，书签通道独立', async () => {
+    const f = setup()
+    f.create.mockResolvedValueOnce(mark)
+    await expect(api.create(markRequest)).resolves.toEqual({ ok: true, value: mark })
+    await expect(api.listMarks(listRequest)).resolves.toEqual({ ok: true, value: { items: [mark], nextCursor: null } })
+    await expect(api.update(edit)).resolves.toEqual({ ok: true, value: edited })
+    const deletion = { ...version, expectedUpdatedAt: edited.updatedAt }
+    await expect(api.deleteMark(deletion)).resolves.toEqual({ ok: true, value: { deleted: true } })
+    expect(f.listMarks).toHaveBeenCalledWith(listRequest)
+    expect(f.update).toHaveBeenCalledWith(edit)
+    expect(f.deleteMark).toHaveBeenCalledWith(deletion)
+    expect(f.list).not.toHaveBeenCalled()
+    expect(f.deleteBookmark).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['listMarks', listRequest], ['update', edit], ['deleteMark', version],
+  ] as const)('%s 拒绝子帧、额外字段、注销后的请求和旧书库', async (name, input) => {
+    const f = setup()
+    const key = V1_IPC_CHANNELS.annotations[name]
+    const invoke = transport.handlers.get(key)!
+    await expect(invoke({ ...f.event, senderFrame: { ...f.frame } }, input)).resolves.toMatchObject({ error: { code: 'PERMISSION_DENIED' } })
+    await expect(invoke(f.event, { ...input, path: '/private' })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    f.dispose()
+    await expect(invoke(f.event, input)).resolves.toMatchObject({ error: { code: 'CANCELLED' } })
+    expect(f[name]).not.toHaveBeenCalled()
+    const legacy = setup(false)
+    await expect(transport.handlers.get(key)!(legacy.event, input)).resolves.toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
+  })
+
+  it('Preload 在发送前阻止无效版本和笔记，并拦截跨书返回值', async () => {
+    setup()
+    await expect(api.update({ ...edit, note: ' ' })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.deleteMark({ ...version, expectedUpdatedAt: '' })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(transport.invoke).not.toHaveBeenCalled()
+    transport.invoke.mockResolvedValueOnce({ ok: true, value: { ...edited, bookId: 'other' } })
+    await expect(api.update(edit)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+  })
+
+  it('区分书签和批注冲突，缺失及存储错误不泄露原始异常', async () => {
+    const f = setup()
+    f.create.mockRejectedValueOnce(new BookmarkConflict()).mockRejectedValueOnce(new BookmarkConflict())
+    await expect(api.create(request)).resolves.toMatchObject({ error: { code: 'CONFLICT', message: expect.stringContaining('书签') } })
+    await expect(api.create(markRequest)).resolves.toMatchObject({ error: { code: 'CONFLICT', message: expect.stringContaining('批注') } })
+    f.update.mockImplementationOnce(() => { throw new BookmarkConflict() })
+    await expect(api.update(edit)).resolves.toMatchObject({ error: { code: 'CONFLICT' } })
+    f.deleteMark.mockImplementationOnce(() => { throw new AppError('BOOK_NOT_FOUND', edit.note) })
+    await expect(api.deleteMark(version)).resolves.toEqual({ ok: false, error: { code: 'NOT_FOUND', message: expect.not.stringContaining(edit.note) } })
+    f.listMarks.mockRejectedValueOnce(new AppError('STORAGE_FAILED', edit.note))
+    await expect(api.listMarks(listRequest)).resolves.toEqual({ ok: false, error: { code: 'STORAGE_FAILED', message: expect.not.stringContaining(edit.note) } })
+  })
+
+  it('Main 拦截错误记录和删除响应，读取期间撤销权限后不返回摘录', async () => {
+    const f = setup()
+    const invoke = (name: 'listMarks' | 'update' | 'deleteMark', input: unknown) =>
+      transport.handlers.get(V1_IPC_CHANNELS.annotations[name])!(f.event, input)
+    f.listMarks.mockResolvedValueOnce({ items: [listedRecord], nextCursor: null })
+    f.update.mockReturnValueOnce({ ...edited, id: 'other' })
+    f.deleteMark.mockReturnValueOnce(1 as never)
+    for (const result of [invoke('listMarks', listRequest), invoke('update', edit), invoke('deleteMark', version)]) {
+      await expect(result).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+    }
+    const pending = invoke('listMarks', listRequest)
+    f.revoke()
+    await expect(pending).resolves.toEqual({ ok: false, error: { code: 'PERMISSION_DENIED', message: expect.any(String) } })
   })
 })
 
