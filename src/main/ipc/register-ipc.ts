@@ -13,6 +13,8 @@ import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
 import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationHandlers } from './annotation-handlers'
+import { exportBookHandler } from './export-book'
+import { writeExport } from '../services/export/write'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
@@ -142,6 +144,9 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
   register(V1_IPC_CHANNELS.annotations.update, annotations.update)
   register(V1_IPC_CHANNELS.annotations.deleteMark, annotations.deleteMark)
+  register(V1_IPC_CHANNELS.annotations.exportBook, exportBookHandler(
+    repositories?.annotations?.exportBook?.bind(repositories.annotations),
+    (destination, text, check) => writeExport(userDataPath, destination, text, check), () => disposed))
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 

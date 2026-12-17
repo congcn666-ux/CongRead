@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const cwd = fileURLToPath(new URL('../', import.meta.url))
 const privatePaths = [
+  'custom/.congread-123.tmp', '阅读笔记-长夜.md', 'custom/阅读笔记-样书.MD',
   'custom/search/id.sqlite.encoding', 'custom/search/id.sqlite.previous',
   'custom/books/id/.source-123.tmp', 'custom/books/id/.encoding-123/metadata.json',
   '.env', '.env.production', '.npmrc', 'certs/sign.pfx', 'certs/private.key',
