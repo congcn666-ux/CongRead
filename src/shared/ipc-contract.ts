@@ -5,6 +5,8 @@ import type { CongReadV1Api } from './ipc'
 export const IPC_CHANNELS = {
   listBooks: 'library:list',
   chooseAndImportBook: 'book:choose-and-import',
+  batchProgress: 'book:batch-progress',
+  cancelBatch: 'book:cancel-batch',
   readBook: 'book:read',
   previewEncoding: 'book:preview-encoding',
   switchEncoding: 'book:switch-encoding',
@@ -26,9 +28,17 @@ export interface UpdateProgressInput {
   anchorOffset: number
 }
 
+export interface BatchProgress {
+  id: string
+  total: number | null
+  item?: { index: number; name: string; code: string | null }
+}
+
 export interface CongReadApi extends CongReadV1Api {
   listBooks(): Promise<Result<Book[]>>
-  chooseAndImportBook(): Promise<Result<Book | Result<Book>[] | null>>
+  chooseAndImportBook(source?: 'folder'): Promise<Result<Book | Result<Book>[] | null>>
+  onBatchProgress(listener: (progress: BatchProgress) => void): () => void
+  cancelBatch(id: string): Promise<Result<boolean>>
   readBook(bookId: string): Promise<Result<BookContent>>
   previewEncoding(bookId: string, encoding: SourceEncoding, limit?: number): Promise<Result<EncodingPreview>>
   switchEncoding(bookId: string, encoding: SourceEncoding, confirmedRevision?: string): Promise<Result<EncodingSwitchResult>>

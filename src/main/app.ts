@@ -228,7 +228,7 @@ app.whenReady().then(async () => {
   installTaskShutdownLifecycle(app, {
     beginShutdown: async () => {
       const pendingEncoding = disposeRepositories.quiesceEncoding()
-      const [report] = await Promise.all([coordinator.beginShutdown(), pendingEncoding])
+      const [report] = await Promise.all([coordinator.beginShutdown(), pendingEncoding, disposeRepositories.quiesceImports()])
       return report
     },
   }, {

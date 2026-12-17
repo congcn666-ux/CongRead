@@ -3,6 +3,16 @@ import type { Book, ReaderSettings, Result, ThemeMode } from '../../shared/model
 import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
 import type { ReaderTypography } from '../../shared/reader-typography'
 
+import type { BatchProgress } from '../../shared/ipc-contract'
+
+interface Batch {
+  id: string
+  total: number | null
+  items: NonNullable<BatchProgress['item']>[]
+  cancelling: boolean
+  finished: boolean
+}
+
 type Page = 'library' | 'reader'
 
 interface AppState extends ReaderSettings {
@@ -13,7 +23,10 @@ interface AppState extends ReaderSettings {
   loading: boolean
   error: string | null
   initialize(): Promise<void>
-  importBook(): Promise<void>
+  batch: Batch | null
+  importBook(source?: 'folder'): Promise<void>
+  cancelBatch(): Promise<void>
+  dismissBatch(): void
   openBook(bookId: string): void
   returnToLibrary(): Promise<void>
   deleteBook(bookId: string): Promise<void>
@@ -80,9 +93,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
   },
 
-  async importBook() {
-    set({ loading: true, error: null })
-    const result = await window.congRead.chooseAndImportBook()
+  batch: null,
+  dismissBatch() { set({ batch: null }) },
+  async cancelBatch() {
+    const batch = get().batch
+    if (!batch || batch.finished || batch.cancelling) return
+    set({ batch: { ...batch, cancelling: true } })
+    const result = await window.congRead.cancelBatch(batch.id)
+    if (!result.ok) set({ error: result.error.message })
+  },
+  async importBook(source) {
+    if (get().loading) return
+    set({ loading: true, error: null, batch: null })
+    const unsubscribe = window.congRead.onBatchProgress(({ id, total, item }) => {
+      const previous = get().batch
+      const items = previous?.items ?? []
+      set({ batch: { id, total, items: item ? [...items, item] : items,
+        cancelling: previous?.cancelling ?? false, finished: false } })
+    })
+    const result = await window.congRead.chooseAndImportBook(source).finally(unsubscribe)
+    const batch = get().batch
+    if (batch) set({ batch: { ...batch, finished: true } })
     if (!result.ok) {
       set({ loading: false, error: result.error.message })
       return
@@ -94,7 +125,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const items = Array.isArray(result.value) ? result.value : [{ ok: true as const, value: result.value }]
     const added = items.flatMap(item => item.ok ? [item.value] : [])
     const duplicates = items.filter(item => !item.ok && item.error.code === 'DUPLICATE_BOOK').length
-    const failed = items.length - added.length - duplicates
+    const cancelled = items.filter(item => !item.ok && item.error.code === 'CANCELLED').length
+    const failed = items.length - added.length - duplicates - cancelled
     const books = sortBooksByRecent([...added, ...get().books])
     set({ loading: false, books, error: duplicates || failed
       ? `已导入 ${added.length} 本，重复 ${duplicates} 本，失败 ${failed} 本。` : null })

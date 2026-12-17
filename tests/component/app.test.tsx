@@ -73,6 +73,8 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       locate: vi.fn().mockResolvedValue(unavailable),
     },
     listBooks: vi.fn().mockResolvedValue({ ok: true, value: [] }),
+    onBatchProgress: vi.fn(() => vi.fn()),
+    cancelBatch: vi.fn().mockResolvedValue({ ok: true, value: true }),
     chooseAndImportBook: vi.fn().mockResolvedValue({ ok: true, value: book }),
     readBook: vi.fn().mockResolvedValue({ ok: true, value: { book, text: '第一段\n\n第二段' } }),
     previewEncoding: vi.fn(),
@@ -110,6 +112,7 @@ describe('应用关键组件流程', () => {
       ...DEFAULT_READER_SETTINGS,
       page: 'library',
       books: [],
+      batch: null,
       selectedBookId: null,
       savingTheme: false,
       loading: true,
@@ -286,6 +289,31 @@ describe('应用关键组件流程', () => {
     await user.click(screen.getByRole('button', { name: '选择 TXT 文件' }))
     expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
     expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
+  })
+
+  it('扫描期间可取消，结算后移除监听并保留逐项结果', async () => {
+    let notify!: Parameters<CongReadApi['onBatchProgress']>[0]
+    let finish!: () => void
+    const off = vi.fn()
+    const api = mockApi({
+      onBatchProgress: listener => { notify = listener; return off },
+      chooseAndImportBook: () => new Promise(resolve => { finish = () => resolve({ ok: true, value: [] }) }),
+    })
+    window.congRead = api
+    render(<App />)
+    await screen.findByText('书架还是空的')
+    fireEvent.click(screen.getByRole('button', { name: '导入文件夹' }))
+    act(() => notify({ id: 'batch', total: null }))
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('value')
+    fireEvent.click(screen.getByRole('button', { name: '取消导入' }))
+    expect(api.cancelBatch).toHaveBeenCalledWith('batch')
+    act(() => notify({ id: 'batch', total: 1, item: { index: 0, name: '甲.txt', code: 'CANCELLED' } }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '1')
+    await act(async () => finish())
+    expect(off).toHaveBeenCalledOnce()
+    expect(screen.getByText('已取消')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '关闭结果' }))
+    expect(screen.queryByRole('region', { name: '批量导入' })).toBeNull()
   })
 
   it('多选保留所有成功项目，重复和失败不产生额外书卡', async () => {

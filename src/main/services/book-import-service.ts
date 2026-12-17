@@ -31,6 +31,8 @@ export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoo
 
 export class BookImportService {
   private readonly booksRoot: string
+  get formats() { return this.adapters.listFormats() }
+
   private readonly adapters: BookFormatAdapterRegistry
 
   constructor(

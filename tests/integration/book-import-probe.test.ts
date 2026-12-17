@@ -35,7 +35,10 @@ describe('导入入口实际使用文件头', () => {
         { ok: true, value: { originalPath: other } },
         { ok: false, error: { code: 'DUPLICATE_BOOK' } },
       ])
-      expect(probe.mock.calls.map(([source]) => source.filePath)).toEqual([filePath, other, filePath])
+      // 第二组允许预读，探测完成顺序不影响上方的选择顺序和重复判定。
+      const paths = probe.mock.calls.map(([source]) => source.filePath)
+      expect(paths[0]).toBe(filePath)
+      expect(paths.slice(1).sort()).toEqual([other, filePath].sort())
       for (const [source] of probe.mock.calls) {
         expect(source.fileName).toBe(path.basename(source.filePath))
         expect(source.byteLength).toBe(9)

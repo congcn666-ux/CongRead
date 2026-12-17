@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC_CHANNELS, type CongReadApi, type UpdateProgressInput } from '../shared/ipc-contract'
+import { IPC_CHANNELS, type BatchProgress, type CongReadApi, type UpdateProgressInput } from '../shared/ipc-contract'
 import {
   V1_IPC_CHANNELS,
   type AnnotationCreateRequest,
@@ -57,7 +57,7 @@ import {
   type ChapterStatusRequest,
   type ChapterStatusResponse,
 } from '../shared/ipc'
-import { copyTaskSnapshot, type TaskSnapshot } from '../shared/domain'
+import { copyTaskSnapshot, isTaskId, type TaskSnapshot } from '../shared/domain'
 import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
@@ -243,10 +243,40 @@ const v1Api: CongReadV1Api = Object.freeze({
   }),
 })
 
+function copyBatchProgress(payload: unknown): BatchProgress | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const { id, total, item } = payload as Record<string, unknown>
+  if (!isTaskId(id) || (total !== null && (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0))) return null
+  if (item === undefined) return { id, total }
+  if (total === null || !item || typeof item !== 'object' || Array.isArray(item)) return null
+  const { index, name, code } = item as Record<string, unknown>
+  if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= total ||
+    typeof name !== 'string' || !name || /[/\\\0]/u.test(name) ||
+    (code !== null && (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/u.test(code)))) return null
+  return { id, total, item: { index, name, code } }
+}
+
 const api: CongReadApi = Object.freeze({
   ...v1Api,
   listBooks: () => ipcRenderer.invoke(IPC_CHANNELS.listBooks),
-  chooseAndImportBook: () => ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook),
+  chooseAndImportBook: async (source?: 'folder') => {
+    if (source === undefined) return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook)
+    if (source === 'folder') return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, source)
+    return { ok: false, error: { code: 'INVALID_REQUEST', message: '导入来源无效。' } }
+  },
+  onBatchProgress: (callback: (progress: BatchProgress) => void) => {
+    if (typeof callback !== 'function') throw new TypeError('Invalid batch progress listener')
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const progress = copyBatchProgress(payload)
+      if (progress) callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.batchProgress, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.batchProgress, listener)
+  },
+  cancelBatch: async (id: string) => {
+    if (!isTaskId(id)) return { ok: false, error: { code: 'INVALID_REQUEST', message: '导入批次标识无效。' } }
+    return ipcRenderer.invoke(IPC_CHANNELS.cancelBatch, id)
+  },
   readBook: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.readBook, bookId),
   previewEncoding: (bookId: string, encoding: SourceEncoding, limit?: number) =>
     ipcRenderer.invoke(IPC_CHANNELS.previewEncoding, bookId, encoding, limit),

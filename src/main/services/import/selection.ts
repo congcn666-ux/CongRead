@@ -6,10 +6,10 @@ import { ImportError } from './errors'
 import { toLegacyImportError } from './legacy-errors'
 import type { ImportCandidate } from './scan'
 
-export async function importSelection(service: Pick<BookImportService, 'import'>, paths: readonly string[], jobs?: SqliteImportJobs) {
+export async function importSelection(service: Pick<BookImportService, 'import'>, paths: readonly string[], jobs?: SqliteImportJobs, options: BatchOptions = {}) {
   if (paths.length === 0) return null
-  if (paths.length === 1) return service.import(paths[0]!)
-  return importCandidates(service, paths.map(filePath => ({ filePath })), { jobs })
+  if (paths.length === 1) return service.import(paths[0]!, { signal: options.signal })
+  return importCandidates(service, paths.map(filePath => ({ filePath })), { ...options, jobs })
 }
 
 export interface BatchOptions {

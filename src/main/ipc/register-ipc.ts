@@ -1,5 +1,4 @@
-import path from 'node:path'
-import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
 import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, isThemeMode } from '../../shared/models'
@@ -20,7 +19,7 @@ import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
 import { readingActivityHandler } from './reading-activity'
-import { importSelection } from '../services/import/selection'
+import { batchHandlers } from './batch-handlers'
 
 function assertBookId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
@@ -62,6 +61,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
   const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
+  const batch = batchHandlers(books, repositories?.importJobs)
   const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
@@ -76,22 +76,8 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     return asResult(() => library.list(), '无法读取书架，请稍后重试。')
   })
 
-  register(IPC_CHANNELS.chooseAndImportBook, (event) => {
-    assertTrustedSender(event)
-    return asResult(async () => {
-      const e2ePath = process.env.CONGREAD_E2E_IMPORT_PATH
-      if (process.env.CONGREAD_E2E_MODE === '1' && e2ePath) {
-        return books.import(path.resolve(e2ePath))
-      }
-      const result = await dialog.showOpenDialog({
-        title: '导入 TXT 书籍（可多选）',
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
-      })
-      if (result.canceled || !result.filePaths[0]) return null
-      return importSelection(books, result.filePaths, repositories?.importJobs)
-    }, '导入失败，请稍后重试。')
-  })
+  register(IPC_CHANNELS.chooseAndImportBook, batch.choose)
+  register(IPC_CHANNELS.cancelBatch, batch.cancel)
 
   register(IPC_CHANNELS.readBook, (event, bookId: unknown) => {
     assertTrustedSender(event)
@@ -174,11 +160,12 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const dispose = () => {
     if (disposed) return
     disposed = true
+    const imports = batch.close()
     stats.dispose()
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
     const pending = encodingSwitch.close()
-    if (pending) return pending.then(() => repositories?.close())
+    if (pending || imports) return Promise.all([pending, imports]).then(() => repositories?.close())
     repositories?.close()
   }
-  return Object.assign(dispose, { quiesceEncoding: encodingSwitch.close })
+  return Object.assign(dispose, { quiesceEncoding: encodingSwitch.close, quiesceImports: batch.close })
 }

@@ -1,3 +1,4 @@
+import { BatchStatus } from './BatchStatus'
 import { useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
@@ -58,6 +59,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
         </div>
         <div className="library-actions">
           <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
+          <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
           <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
           <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
@@ -66,6 +68,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
         </div>
       </header>
 
+      <BatchStatus />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {loading && books.length === 0 ? (

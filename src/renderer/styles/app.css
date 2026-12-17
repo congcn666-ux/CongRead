@@ -752,3 +752,26 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
   .task-progress-indeterminate span { animation: none; transform: none; }
 }
+
+.batch-status {
+  border: 1px solid var(--color-divider);
+  border-radius: 16px;
+  background: var(--color-surface);
+  padding: 16px 20px;
+  margin-bottom: 20px;
+}
+.batch-status header, .batch-status li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.batch-status progress { width: 100%; accent-color: var(--color-accent); }
+.batch-status ol { max-height: 12rem; overflow: auto; padding: 0; margin-bottom: 0; }
+.batch-status li { border-top: 1px solid var(--color-divider); padding: 9px 0; font-size: 14px; }
+.batch-status li span { overflow-wrap: anywhere; }
+.batch-status li strong { flex-shrink: 0; color: var(--color-muted); }
+@media (max-width: 980px) {
+  .library-header, .library-actions { flex-wrap: wrap; }
+  .library-actions { flex-shrink: 1; }
+}

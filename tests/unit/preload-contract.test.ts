@@ -47,8 +47,8 @@ describe('Preload 白名单契约', () => {
     const api = exposedApi()
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
-      'annotations', 'backup', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
-      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
+      'annotations', 'backup', 'cancelBatch', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
+      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
@@ -210,6 +210,46 @@ describe('Preload 白名单契约', () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('保持无参数文件导入并在固定通道传递文件夹选择和批次取消', async () => {
+    const api = exposedApi()
+    const cancelledSelection = { ok: true, value: null }
+    const cancelledBatch = { ok: true, value: true }
+    electronMock.invoke.mockResolvedValueOnce(cancelledSelection).mockResolvedValueOnce(cancelledSelection)
+      .mockResolvedValueOnce(cancelledBatch)
+    await expect(api.chooseAndImportBook()).resolves.toEqual(cancelledSelection)
+    await expect(api.chooseAndImportBook('folder')).resolves.toEqual(cancelledSelection)
+    await expect(api.cancelBatch('batch-1')).resolves.toEqual(cancelledBatch)
+    await expect(api.chooseAndImportBook('C:\\private' as 'folder')).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(api.cancelBatch('../batch-1')).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.chooseAndImportBook], [IPC_CHANNELS.chooseAndImportBook, 'folder'], [IPC_CHANNELS.cancelBatch, 'batch-1'],
+    ])
+  })
+
+  it('批量导入进度只传递安全数据并按原监听器退订', () => {
+    const callback = vi.fn()
+    const unsubscribe = exposedApi().onBatchProgress(callback)
+    const [channel, listener] = electronMock.on.mock.calls[0]!
+    expect(channel).toBe(IPC_CHANNELS.batchProgress)
+    const event = { sender: 'private' }
+    const scan = { id: 'batch-1', total: null }
+    const item = { index: 0, name: '小说.txt', code: null }
+    const progress = { id: scan.id, total: 2, item }
+    listener(event, null)
+    listener(event, { ...progress, id: '../bad' })
+    listener(event, { ...progress, item: { ...item, name: 'C:\\private\\小说.txt' } })
+    listener(event, { ...progress, item: { ...item, index: 2 } })
+    listener(event, { ...scan, item })
+    expect(callback).not.toHaveBeenCalled()
+    listener(event, scan)
+    listener(event, { ...progress, path: '/private', item: { ...item, path: '/private/小说.txt' } })
+    const failure = { ...progress, item: { index: 1, name: '另一部.txt', code: 'DUPLICATE_BOOK' } }
+    listener(event, failure)
+    expect(callback.mock.calls).toEqual([[scan], [progress], [failure]])
+    unsubscribe()
+    expect(electronMock.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.batchProgress, listener)
   })
 
   it('导出批注仅调用固定通道并拒绝请求或响应中的路径', async () => {
