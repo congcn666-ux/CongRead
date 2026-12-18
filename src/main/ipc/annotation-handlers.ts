@@ -6,7 +6,7 @@ import {
 import { validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { BookmarkConflict } from '../services/bookmark-excerpt'
 import { AppError } from '../services/errors'
-import type { EpubAnnotationSource } from '../db/annotations-repository'
+import type { EpubAnnotationSource, PdfAnnotationSource } from '../db/annotations-repository'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 
@@ -80,14 +80,14 @@ function annotationHandler<Request, Value>(
 }
 
 export function annotationHandlers(userData: string, annotations: RepositoryContext['annotations'], isDisposed: () => boolean,
-  onMarksCommitted?: (bookId: string) => void, epubStore?: EpubAnnotationSource) {
+  onMarksCommitted?: (bookId: string) => void, epubStore?: EpubAnnotationSource, pdfStore?: PdfAnnotationSource) {
   function committed(bookId: string) {
     try { onMarksCommitted?.(bookId) } catch { /* Startup rechecks published caches against SQLite. */ }
   }
   return {
     create: annotationHandler(channels.create, annotations, isDisposed,
       async (repo, input: AnnotationCreateRequest, guard) => {
-        const mark = await repo.create(userData, input, guard, epubStore)
+        const mark = await repo.create(userData, input, guard, epubStore, pdfStore)
         committed(mark.bookId)
         return mark
       }),

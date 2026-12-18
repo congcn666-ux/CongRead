@@ -5,7 +5,7 @@ import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, isReadingMode, isThemeMode } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
 import { validateV1IpcRequest } from '../../shared/validation'
-import { EpubBookStore } from '../formats'
+import { EpubBookStore, PdfBookStore } from '../formats'
 import { extractEpubCover } from '../services/covers/epub-cover'
 import { AppError, asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
@@ -79,8 +79,10 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const resolvedEpubStore = epubStore ?? new EpubBookStore(userDataPath)
+  const resolvedPdfStore = new PdfBookStore(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue, {
     epubStore: resolvedEpubStore,
+    pdfStore: resolvedPdfStore,
     covers: repositories?.covers,
     prepareEpubCover: extractEpubCover,
   })
@@ -179,7 +181,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted, resolvedEpubStore)
+  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted, resolvedEpubStore, resolvedPdfStore)
   register(V1_IPC_CHANNELS.annotations.create, annotations.create)
   register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
   register(V1_IPC_CHANNELS.annotations.update, annotations.update)

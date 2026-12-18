@@ -220,3 +220,75 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+.pdf-annotation-layer,
+.pdf-search-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pdf-mark-overlay {
+  position: absolute;
+  border-radius: 2px;
+}
+
+.pdf-mark-highlight {
+  background: color-mix(in srgb, var(--color-match-surface) 62%, transparent);
+}
+
+.pdf-mark-underline {
+  background: transparent;
+  border-bottom: 2px solid var(--color-accent);
+}
+
+.pdf-mark-note {
+  background: color-mix(in srgb, var(--color-selection-surface) 58%, transparent);
+  border-bottom: 2px dashed var(--color-accent);
+}
+
+.pdf-mark-page-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--color-accent);
+}
+
+.pdf-search-highlight {
+  position: absolute;
+  transform-origin: 0 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-current-match-surface) 45%, transparent);
+  outline: 1.5px solid var(--color-current-match-surface);
+}
+
+.pdf-outline-group {
+  display: block;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.pdf-outline-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.pdf-outline-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-outline-page {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--color-muted);
+}

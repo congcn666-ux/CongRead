@@ -3,7 +3,7 @@ import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, isTaskState, MAX_
   type BookMetadata, type ShelfBook, type Tag, type TrashBook } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
-import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locator, type TxtLocator } from '../locator'
+import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locator, type PdfLocator, type TxtLocator } from '../locator'
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
@@ -404,6 +404,14 @@ interface EpubMarkFields {
   note: string | null
 }
 
+interface PdfMarkFields {
+  kind: AnnotationMarkKind
+  start: PdfLocator
+  end: PdfLocator
+  quote: string
+  note: string | null
+}
+
 function hasTxtMarkFields(value: Partial<Record<keyof TxtMarkFields, unknown>>): value is TxtMarkFields {
   const { kind, start, end, quote, note } = value
   return isAnnotationMarkKind(kind) && isMarkNote(kind, note) && isTxtLocator(start) && isTxtLocator(end) &&
@@ -418,6 +426,13 @@ function hasEpubMarkFields(value: Partial<Record<keyof EpubMarkFields, unknown>>
     isNonEmptyBoundedString(end.cfi, MAX_LOCATOR_CFI_LENGTH) &&
     isBoundedLocatorQuote(start) && isBoundedLocatorQuote(end) &&
     end.spineIndex >= start.spineIndex && isMarkText(quote)
+}
+
+function hasPdfMarkFields(value: Partial<Record<keyof PdfMarkFields, unknown>>): value is PdfMarkFields {
+  const { kind, start, end, quote, note } = value
+  return isAnnotationMarkKind(kind) && isMarkNote(kind, note) && isPdfLocator(start) && isPdfLocator(end) &&
+    isBoundedLocatorQuote(start) && isBoundedLocatorQuote(end) &&
+    end.pageIndex >= start.pageIndex && isMarkText(quote)
 }
 
 function isTimestamp(value: unknown): value is string {
@@ -459,6 +474,12 @@ export function isEpubBookmarkRecord(value: unknown): value is AnnotationRecord 
     value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
 }
 
+export function isPdfBookmarkRecord(value: unknown): value is AnnotationRecord {
+  return isAnnotationRecord(value) && value.kind === 'bookmark' && isPdfLocator(value.start) &&
+    isBoundedLocatorQuote(value.start) &&
+    value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
+}
+
 export function isTxtMarkRecord(value: unknown): value is AnnotationRecord & TxtMarkFields {
   return isAnnotationRecord(value) && hasTxtMarkFields(value) && isIdentifier(value.bookId) &&
     isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
@@ -467,6 +488,12 @@ export function isTxtMarkRecord(value: unknown): value is AnnotationRecord & Txt
 
 export function isEpubMarkRecord(value: unknown): value is AnnotationRecord & EpubMarkFields {
   return isAnnotationRecord(value) && hasEpubMarkFields(value) && isIdentifier(value.bookId) &&
+    isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
+    Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
+}
+
+export function isPdfMarkRecord(value: unknown): value is AnnotationRecord & PdfMarkFields {
+  return isAnnotationRecord(value) && hasPdfMarkFields(value) && isIdentifier(value.bookId) &&
     isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
     Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
 }
@@ -483,7 +510,7 @@ function isAnnotationCreateRequest(value: Record<string, unknown>): boolean {
       (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) && isNullableBoundedString(value.note)
   }
   return Object.hasOwn(value, 'contentHash') && isContentHash(value.contentHash) &&
-    isIdentifier(value.bookId) && (hasTxtMarkFields(value) || hasEpubMarkFields(value))
+    isIdentifier(value.bookId) && (hasTxtMarkFields(value) || hasEpubMarkFields(value) || hasPdfMarkFields(value))
 }
 
 function isAnnotationMutationTarget(value: Record<string, unknown>): boolean {
@@ -628,13 +655,23 @@ function epubMarkLocatorMatches(locator: EpubLocator, requested: EpubLocator): b
     locator.quote?.prefix === requested.quote?.prefix && locator.quote?.suffix === requested.quote?.suffix
 }
 
+function pdfMarkLocatorMatches(locator: PdfLocator, requested: PdfLocator): boolean {
+  return locator.pageIndex === requested.pageIndex &&
+    locator.x === requested.x && locator.y === requested.y &&
+    locator.quote?.exact === requested.quote?.exact &&
+    locator.quote?.prefix === requested.quote?.prefix && locator.quote?.suffix === requested.quote?.suffix
+}
+
 function annotationCreateMatches(value: unknown, request: unknown): boolean {
   if (!isAnnotationRecord(value)) return false
   if (value.kind === 'bookmark') {
     return request === undefined || (isRecord(request) && request.bookId === value.bookId && request.kind === value.kind &&
       (!isTxtLocator(request.start) || (isTxtLocator(value.start) && request.start.offset === value.start.offset)) &&
       (!isEpubLocator(request.start) || (isEpubLocator(value.start) &&
-        request.start.cfi === value.start.cfi && request.start.spineIndex === value.start.spineIndex)))
+        request.start.cfi === value.start.cfi && request.start.spineIndex === value.start.spineIndex)) &&
+      (!isPdfLocator(request.start) || (isPdfLocator(value.start) &&
+        request.start.pageIndex === value.start.pageIndex &&
+        request.start.x === value.start.x && request.start.y === value.start.y)))
   }
   if (isTxtMarkRecord(value)) {
     return value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
@@ -646,6 +683,12 @@ function annotationCreateMatches(value: unknown, request: unknown): boolean {
     return value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
       hasEpubMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
       epubMarkLocatorMatches(value.start, request.start) && epubMarkLocatorMatches(value.end, request.end) &&
+      request.quote === value.quote && request.note === value.note
+  }
+  if (isPdfMarkRecord(value)) {
+    return value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
+      hasPdfMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
+      pdfMarkLocatorMatches(value.start, request.start) && pdfMarkLocatorMatches(value.end, request.end) &&
       request.quote === value.quote && request.note === value.note
   }
   return false
@@ -845,11 +888,11 @@ function validRestoreResponse(value: unknown, request: unknown) {
 }
 
 function isSupportedBookmarkRecord(value: unknown): value is AnnotationRecord {
-  return isTxtBookmarkRecord(value) || isEpubBookmarkRecord(value)
+  return isTxtBookmarkRecord(value) || isEpubBookmarkRecord(value) || isPdfBookmarkRecord(value)
 }
 
 function isSupportedMarkRecord(value: unknown): value is AnnotationRecord {
-  return isTxtMarkRecord(value) || isEpubMarkRecord(value)
+  return isTxtMarkRecord(value) || isEpubMarkRecord(value) || isPdfMarkRecord(value)
 }
 
 export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, request?: unknown): boolean {

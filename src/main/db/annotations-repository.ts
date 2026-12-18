@@ -4,18 +4,23 @@ import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationUpdateReq
   type AnnotationRecord, type AnnotationsListRequest, type BookmarkDeleteRequest, type PageResponse } from '../../shared/ipc'
 import {
   deserializeEpubLocator,
+  deserializePdfLocator,
   deserializeTxtLocator,
   LOCATOR_SCHEMA_VERSION,
   serializeEpubLocator,
+  serializePdfLocator,
   serializeTxtLocator,
   type EpubLocator,
   type Locator,
+  type PdfLocator,
   type TxtLocator,
 } from '../../shared/locator'
 import {
   isAnnotationTimestamp,
   isEpubBookmarkRecord,
   isEpubMarkRecord,
+  isPdfBookmarkRecord,
+  isPdfMarkRecord,
   isTxtBookmarkRecord,
   isTxtMarkRecord,
   MAX_TEXT_SNIPPET_LENGTH,
@@ -23,6 +28,7 @@ import {
   validateV1IpcResponse,
 } from '../../shared/validation'
 import { parseEpubCfi } from '../formats/epub/cfi'
+import { PdfBookStore } from '../formats/pdf/store'
 import { BookmarkConflict, readAnnotationExcerpt } from '../services/bookmark-excerpt'
 import { openBookCanonical } from '../services/chapters/canonical-capability'
 import { AppError } from '../services/errors'
@@ -43,6 +49,10 @@ export interface EpubAnnotationSource {
   }>
 }
 
+export interface PdfAnnotationSource {
+  readPdfBytes(bookId: string): Promise<Uint8Array>
+}
+
 const ANNOTATION_SELECT = `SELECT a.id, a.book_id, a.kind, a.chapter_id, a.chapter_title,
   a.locator_schema_version, a.locator_format,
   CASE WHEN length(CAST(a.start_locator_json AS BLOB)) <= ${128 + 18 * MAX_TEXT_SNIPPET_LENGTH}
@@ -61,7 +71,9 @@ const CURSOR = /^(bookmark|mark)\.v1\.([a-zA-Z0-9_-]{43})\.([^|]+)\|([\s\S]+)$/
 
 function requireSupportedFormat(book: BookContentFacts): void {
   if (book.deletedAt !== null) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
-  if (book.format !== 'txt' && book.format !== 'epub') throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 与 EPUB 书签和批注。')
+  if (book.format !== 'txt' && book.format !== 'epub' && book.format !== 'pdf') {
+    throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT、EPUB 与 PDF 书签和批注。')
+  }
 }
 
 export function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: number) {
@@ -83,7 +95,7 @@ function validAnnotationId(id: unknown): id is string {
 function decodeAnnotationRow(row: AnnotationRow, book: BookContentFacts): AnnotationRecord {
   if (!validAnnotationId(row.id) || row.book_id !== book.bookId ||
     row.locator_schema_version !== LOCATOR_SCHEMA_VERSION ||
-    (row.locator_format !== 'txt' && row.locator_format !== 'epub') ||
+    (row.locator_format !== 'txt' && row.locator_format !== 'epub' && row.locator_format !== 'pdf') ||
     row.locator_format !== book.format ||
     typeof row.start_locator_json !== 'string' || (row.end_locator_json !== null && typeof row.end_locator_json !== 'string') ||
     (row.note !== null && typeof row.note !== 'string') ||
@@ -108,6 +120,21 @@ function decodeAnnotationRow(row: AnnotationRow, book: BookContentFacts): Annota
     if (!(row.kind === 'bookmark' ? isEpubBookmarkRecord(record) : isEpubMarkRecord(record))) throw new StorageError('CORRUPT')
     return record
   }
+  if (row.locator_format === 'pdf') {
+    let storedStart: PdfLocator, end: PdfLocator | null
+    try {
+      storedStart = deserializePdfLocator(row.start_locator_json)
+      end = row.end_locator_json === null ? null : deserializePdfLocator(row.end_locator_json)
+    } catch { throw new StorageError('CORRUPT') }
+    const record: AnnotationRecord = {
+      id: row.id, kind: row.kind as AnnotationRecord['kind'], bookId: row.book_id, start: storedStart, end,
+      chapterId: row.chapter_id, chapterTitle: row.chapter_title, quote: row.quote, note: row.note,
+      createdAt: row.created_at, updatedAt: row.updated_at,
+      ...(row.orphaned === 1 ? { orphaned: true } : {}),
+    }
+    if (!(row.kind === 'bookmark' ? isPdfBookmarkRecord(record) : isPdfMarkRecord(record))) throw new StorageError('CORRUPT')
+    return record
+  }
   let storedStart: TxtLocator, end: TxtLocator | null
   try {
     storedStart = deserializeTxtLocator(row.start_locator_json)
@@ -128,10 +155,18 @@ function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequ
         AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.cfi') = ?
         AND json_extract(a.start_locator_json, '$.spineIndex') = ? AND a.locator_format = 'epub'`)
       .get(request.bookId, start.schemaVersion, start.cfi, start.spineIndex)
-    : db.prepare(`${BOOKMARK_SELECT}
-        AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
-        AND a.locator_format = 'txt'`)
-      .get(request.bookId, start.schemaVersion, (start as TxtLocator).offset)
+    : start.format === 'pdf'
+      ? db.prepare(`${BOOKMARK_SELECT}
+          AND a.locator_schema_version = ?
+          AND json_extract(a.start_locator_json, '$.pageIndex') = ?
+          AND coalesce(json_extract(a.start_locator_json, '$.x'), -1) = ?
+          AND coalesce(json_extract(a.start_locator_json, '$.y'), -1) = ?
+          AND a.locator_format = 'pdf'`)
+        .get(request.bookId, start.schemaVersion, start.pageIndex, start.x ?? -1, start.y ?? -1)
+      : db.prepare(`${BOOKMARK_SELECT}
+          AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
+          AND a.locator_format = 'txt'`)
+        .get(request.bookId, start.schemaVersion, (start as TxtLocator).offset)
   if (!row) throw new StorageError('CORRUPT')
   const record = decodeAnnotationRow(row, book)
   if (record.orphaned) throw new BookmarkConflict()
@@ -212,6 +247,31 @@ export class SqliteAnnotationsRepository {
           })),
         }
       }
+      if (book.format === 'pdf') {
+        const kindOrder = { bookmark: 0, highlight: 1, underline: 2, note: 3 }
+        const pdfRecords: AnnotationRecord[] = []
+        for (const row of db.prepare(ANNOTATION_SELECT).iterate(bookId)) {
+          const record = decodeAnnotationRow(row, book)
+          if (record.start.format !== 'pdf') throw new StorageError('CORRUPT')
+          pdfRecords.push(record)
+        }
+        pdfRecords.sort((a, b) => {
+          const sa = a.start as PdfLocator
+          const sb = b.start as PdfLocator
+          return Number(!!a.orphaned) - Number(!!b.orphaned) ||
+            sa.pageIndex - sb.pageIndex ||
+            (sa.y ?? 0) - (sb.y ?? 0) ||
+            (sa.x ?? 0) - (sb.x ?? 0) ||
+            kindOrder[a.kind] - kindOrder[b.kind] || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+        })
+        return {
+          title: metadata.title,
+          author: metadata.author?.trim() ? metadata.author : null,
+          entries: pdfRecords.map(({ kind, chapterTitle, quote, note, createdAt, updatedAt, orphaned = false }) => ({
+            kind, chapter: chapterTitle ?? null, quote, note, createdAt, updatedAt, orphaned,
+          })),
+        }
+      }
       const chapters = book.state === 'ready' ? readStoredChapters(db, book, null, false, MAX_TXT_CHAPTERS) : []
       const records = []
       for (const row of db.prepare(ANNOTATION_SELECT).iterate(bookId)) {
@@ -284,7 +344,7 @@ export class SqliteAnnotationsRepository {
       const { changes } = db.prepare(`DELETE FROM annotations
         WHERE id = ? AND book_id = ? AND kind = 'bookmark'
           AND EXISTS (SELECT 1 FROM books WHERE books.id = annotations.book_id
-            AND books.deleted_at IS NULL AND books.format IN ('txt', 'epub'))`).run(annotationId, bookId)
+            AND books.deleted_at IS NULL AND books.format IN ('txt', 'epub', 'pdf'))`).run(annotationId, bookId)
       return changes === 1
     })
   }
@@ -331,20 +391,74 @@ export class SqliteAnnotationsRepository {
     request: AnnotationCreateRequest,
     assertActive: () => void,
     epubStore?: EpubAnnotationSource,
+    pdfStore?: PdfAnnotationSource,
   ): Promise<AnnotationRecord> {
     if (!validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, request) ||
       (request.kind === 'bookmark' && (request.end !== null || request.note !== null))) {
       throw new AppError('INVALID_REQUEST', '批注请求无效。')
     }
     const { bookId, start, end, kind, note } = request
-    if ((start.format !== 'txt' && start.format !== 'epub') || (end && end.format !== start.format)) {
-      throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 与 EPUB 批注。')
+    if ((start.format !== 'txt' && start.format !== 'epub' && start.format !== 'pdf') || (end && end.format !== start.format)) {
+      throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT、EPUB 与 PDF 批注。')
     }
     assertActive()
     const book = this.connection.run((db) => readChapterSnapshot(db, bookId))
     requireSupportedFormat(book)
     if (book.format !== start.format) throw new AppError('UNSUPPORTED_FILE', '批注定位与书籍格式不符。')
     if (request.contentHash !== undefined && request.contentHash !== book.contentHash) throw new BookmarkConflict()
+
+    if (start.format === 'pdf') {
+      const pdfEnd = end && end.format === 'pdf' ? end : null
+      if (pdfEnd && pdfEnd.pageIndex < start.pageIndex) {
+        throw new AppError('INVALID_REQUEST', '批注范围无效。')
+      }
+      const store = pdfStore ?? new PdfBookStore(userData)
+      try {
+        await store.readPdfBytes(bookId)
+      } catch (error) {
+        if (error instanceof AppError) throw error
+        throw new StorageError('FAILED')
+      }
+      assertActive()
+      const chapterTitle = `第 ${start.pageIndex + 1} 页`
+      let quote: string | null = request.quote
+      if (kind === 'bookmark') {
+        const raw = request.quote?.trim() || start.quote?.exact?.trim() || ''
+        quote = raw ? raw.slice(0, MAX_TEXT_SNIPPET_LENGTH) : null
+      } else if (!quote || !quote.trim()) {
+        throw new AppError('INVALID_REQUEST', '批注原文不能为空。')
+      }
+      return this.connection.transaction((db) => {
+        const current = readChapterSnapshot(db, bookId)
+        requireSupportedFormat(current)
+        if (book.contentHash !== current.contentHash || book.contentLength !== current.contentLength) throw new BookmarkConflict()
+        const timestamp = this.now()
+        const record: AnnotationRecord = {
+          id: randomUUID(), kind, bookId, start, end: pdfEnd,
+          chapterId: null, chapterTitle, quote, note,
+          createdAt: timestamp, updatedAt: timestamp,
+        }
+        if (!validateV1IpcResponse(V1_IPC_CHANNELS.annotations.create, { ok: true, value: record }, request)) {
+          throw new StorageError('CORRUPT')
+        }
+        assertActive()
+        const { changes } = db.prepare(`INSERT INTO annotations
+          (id, book_id, kind, chapter_id, chapter_title, locator_schema_version, locator_format, start_locator_json,
+            end_locator_json, quote, note, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 1, 'pdf', ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (
+            book_id,
+            locator_schema_version,
+            json_extract(start_locator_json, '$.pageIndex'),
+            coalesce(json_extract(start_locator_json, '$.x'), -1),
+            coalesce(json_extract(start_locator_json, '$.y'), -1)
+          ) WHERE kind = 'bookmark' AND locator_format = 'pdf' DO NOTHING`).run(
+          record.id, bookId, kind, chapterTitle, serializePdfLocator(start),
+          pdfEnd ? serializePdfLocator(pdfEnd) : null,
+          quote, note, record.createdAt, record.updatedAt,
+        )
+        return changes === 0 ? readConflictingBookmark(db, request, start, current) : record
+      })
+    }
 
     if (start.format === 'epub') {
       try {

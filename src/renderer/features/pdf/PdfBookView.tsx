@@ -1,14 +1,21 @@
 import { forwardRef, useEffect, useRef, useState } from 'react'
+import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import type { PdfLocator } from '../../../shared/locator'
 import { pdfError, readPdfSummary, type PdfError, type PdfSummary } from '../../../shared/pdf/inspection'
-import { PdfReaderView, type PdfReaderViewHandle } from './PdfReaderView'
+import { PdfReaderView, type PdfReaderViewHandle, type PdfSearchHighlight } from './PdfReaderView'
 import type { PdfDocumentLike } from './renderer'
 import './pdf-view.css'
 
 export interface PdfBookViewProps {
+  readonly bookId?: string
+  readonly contentHash?: string
   readonly bytes: Uint8Array
+  readonly marks?: readonly AnnotationRecord[]
+  readonly searchHighlight?: PdfSearchHighlight | null
   readonly initialLocator?: PdfLocator
   readonly onLocatorChange?: (locator: PdfLocator, percentage: number) => void
+  readonly onPageChange?: (pageIndex: number, pageCount: number) => void
+  readonly onDocumentReady?: (document: PdfDocumentLike<any> | null) => void
   readonly onSummaryLoaded?: (summary: PdfSummary) => void
   readonly onLoadError?: (error: PdfError) => void
 }
@@ -18,9 +25,15 @@ export interface PdfBookViewProps {
  * Keeps PDF.js out of the initial bookshelf and TXT/EPUB bundle.
  */
 export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(function PdfBookView({
+  bookId,
+  contentHash,
   bytes,
+  marks,
+  searchHighlight,
   initialLocator,
   onLocatorChange,
+  onPageChange,
+  onDocumentReady,
   onSummaryLoaded,
   onLoadError,
 }, ref) {
@@ -28,13 +41,14 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<PdfError | null>(null)
 
-  const callbacksRef = useRef({ onSummaryLoaded, onLoadError })
-  callbacksRef.current = { onSummaryLoaded, onLoadError }
+  const callbacksRef = useRef({ onDocumentReady, onSummaryLoaded, onLoadError })
+  callbacksRef.current = { onDocumentReady, onSummaryLoaded, onLoadError }
 
   useEffect(() => {
     let active = true
     let closeSession: (() => Promise<void>) | null = null
     setDocument(null)
+    callbacksRef.current.onDocumentReady?.(null)
     setLoadError(null)
     setLoading(true)
 
@@ -51,6 +65,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
         }
         setDocument(doc)
         setLoading(false)
+        callbacksRef.current.onDocumentReady?.(doc)
         void readPdfSummary(doc).then(summary => {
           if (active) callbacksRef.current.onSummaryLoaded?.(summary)
         }).catch(() => undefined)
@@ -59,6 +74,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
         const mapped = pdfError(error)
         setLoadError(mapped)
         setLoading(false)
+        callbacksRef.current.onDocumentReady?.(null)
         callbacksRef.current.onLoadError?.(mapped)
       }
     })()
@@ -68,6 +84,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
       const close = closeSession
       closeSession = null
       setDocument(null)
+      callbacksRef.current.onDocumentReady?.(null)
       if (close) void close().catch(() => undefined)
     }
   }, [bytes])
@@ -93,9 +110,14 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
   return (
     <PdfReaderView
       ref={ref}
+      bookId={bookId}
+      contentHash={contentHash}
       document={document}
+      marks={marks}
+      searchHighlight={searchHighlight}
       initialLocator={initialLocator}
       onLocatorChange={onLocatorChange}
+      onPageChange={onPageChange}
     />
   )
 })

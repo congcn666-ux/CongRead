@@ -20,7 +20,13 @@ import { EpubChapterPanel } from '../features/epub/EpubChapterPanel'
 import { EpubReflowView, type EpubReflowHandle } from '../features/epub/EpubReflowView'
 import { findPageIndexForTop, type ReaderViewHandle, useReflowPagination } from '../features/pagination'
 import { PdfBookView } from '../features/pdf/PdfBookView'
-import type { PdfReaderViewHandle } from '../features/pdf/PdfReaderView'
+import { PdfChapterPanel } from '../features/pdf/PdfChapterPanel'
+import { PdfSearchPanel } from '../features/pdf/PdfSearchPanel'
+import type { PdfReaderViewHandle, PdfSearchHighlight } from '../features/pdf/PdfReaderView'
+import type { PdfDocumentLike } from '../features/pdf/renderer'
+import type { PdfDocumentTextIndex } from '../features/pdf/text-layer'
+import type { PdfSummary } from '../../shared/pdf/inspection'
+import { calculatePdfReadingPercentage } from '../features/pdf/locator'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
@@ -102,6 +108,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   contentRef.current = content
   const epubViewRef = useRef<EpubReflowHandle>(null)
   const pdfViewRef = useRef<PdfReaderViewHandle>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const pendingEpubLocatorRef = useRef<EpubLocator | null>(null)
   const pendingEpubPercentageRef = useRef(0)
   const pendingPdfLocatorRef = useRef<PdfLocator | null>(null)
@@ -109,6 +116,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const initialPdfLocatorRef = useRef<PdfLocator | undefined>(undefined)
   const initialEpubLaunchRef = useRef<{ locator?: EpubLocator; searchHit?: { spineIndex: number; keyword: string } } | null>(null)
   const [activeEpubSpine, setActiveEpubSpine] = useState(0)
+  const [activePdfPage, setActivePdfPage] = useState(0)
+  const [pdfSummary, setPdfSummary] = useState<PdfSummary | null>(null)
+  const [pdfDocument, setPdfDocument] = useState<PdfDocumentLike<any> | null>(null)
+  const [pdfSearchHighlight, setPdfSearchHighlight] = useState<PdfSearchHighlight | null>(null)
+  const [pdfTextIndex, setPdfTextIndex] = useState<{ readonly key: string; readonly index: PdfDocumentTextIndex } | null>(null)
   const [encodingRevision, setEncodingRevision] = useState(0)
   const switchingEncoding = useRef(false)
   const [loading, setLoading] = useState(true)
@@ -220,7 +232,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     typography.contentWidth, typography.textAlign, virtualItems, scheduleSearchHighlights,
   ])
 
-  const saveProgress = useCallback(async () => {
+  const saveProgress = useCallback(async (pdfTarget?: PdfLocator) => {
     if (switchingEncoding.current || !selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
     const session = sessionRevisionRef.current
     const saveRevision = ++saveRevisionRef.current
@@ -231,7 +243,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const currentEpub = contentRef.current?.epub
     const currentPdf = contentRef.current?.pdf
     const epubLocator = currentEpub ? pendingEpubLocatorRef.current : null
-    const pdfLocator = currentPdf ? (pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current) : null
+    // React 尚未提交跳转时，视图句柄仍返回上一页。
+    const pdfLocator = currentPdf ? (pdfTarget ?? pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current) : null
     const result = await window.congRead.updateProgress(
       epubLocator
         ? { bookId: selectedBookId, anchorOffset: 0, locator: epubLocator, percentage: pendingEpubPercentageRef.current }
@@ -264,6 +277,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     setContent(null)
     setOpenError(null)
     setAnnotationTarget(null)
+    setPdfSummary(null)
+    setPdfDocument(null)
+    setPdfSearchHighlight(null)
+    setPdfTextIndex(null)
     const isEncodingSwitch = switchingEncoding.current
     if (!isEncodingSwitch) setPanel(null)
     switchingEncoding.current = false
@@ -318,6 +335,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         pendingPdfLocatorRef.current = targetPdf
         pendingPdfPercentageRef.current = bookContent.book.progress.percentage
         initialPdfLocatorRef.current = targetPdf
+        setActivePdfPage(targetPdf.pageIndex)
       } else {
         pendingEpubLocatorRef.current = null
         pendingEpubPercentageRef.current = 0
@@ -689,7 +707,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
 
   const handleReaderKey = (event: KeyboardEvent) => {
     const scroll = scrollElementRef.current
-    if (!scroll) return
+    const pdfActive = Boolean(contentRef.current?.pdf)
+    if (!scroll && !pdfActive) return
     const command = readerCommandFor(event)
     if (!command) return
     if (command.focus === 'outside-input') {
@@ -712,7 +731,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         case 'help': return shortcuts.current?.showModal()
       }
     }
-    if (event.target !== scroll && event.target !== document.body) return
+    if (!scroll || (event.target !== scroll && event.target !== document.body)) return
     event.preventDefault()
     manualInput(event)
     moveReadingView(command.id, isPaged
@@ -747,6 +766,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const closeSearch = () => {
     ++searchSessionRef.current
     stopSearchHighlights()
+    setPdfSearchHighlight(null)
     closePanel(searchTriggerRef.current)
   }
   const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
@@ -793,6 +813,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (searchOpen) {
       ++searchSessionRef.current
       stopSearchHighlights()
+      setPdfSearchHighlight(null)
     }
     if (next === 'typography') {
       setTypographyDraft({})
@@ -837,6 +858,21 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     return saveProgress()
   }, [content, publishChapterPosition, saveProgress])
 
+  const navigatePdfLocator = useCallback((locator: Locator) => {
+    if (!content?.pdf || locator.format !== 'pdf') return Promise.resolve()
+    const moved = pdfViewRef.current?.goToLocator(locator) ?? false
+    if (!moved) return Promise.resolve()
+    const pageCount = pdfViewRef.current?.getPageCount() ?? pdfSummary?.pageCount ?? 1
+    const percentage = calculatePdfReadingPercentage(locator.pageIndex, pageCount, locator.y ?? 0)
+    pendingPdfLocatorRef.current = locator
+    pendingPdfPercentageRef.current = percentage
+    setActivePdfPage(locator.pageIndex)
+    setReadingPercentage(percentage)
+    ++scrollRevisionRef.current
+    publishChapterPosition()
+    return saveProgress(locator)
+  }, [content, pdfSummary?.pageCount, publishChapterPosition, saveProgress])
+
   const turnPage = (direction: 1 | -1) => {
     if (!pagination.turn(direction)) return false
     exactAnchorRef.current = false
@@ -850,10 +886,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       if (content.epub) {
         if (locator.format === 'epub' && content.epub.chapters[locator.spineIndex]) await navigateEpubLocator(locator)
       } else if (content.pdf) {
-        if (locator.format === 'pdf' && pdfViewRef.current?.goToLocator(locator)) {
-          pendingPdfLocatorRef.current = locator
-          await saveProgress()
-        }
+        await navigatePdfLocator(locator)
       } else if (locator.format === 'txt' && locator.offset >= 0 && locator.offset <= content.text.length) {
         await moveToOffset(locator.offset, content.text.length)
       }
@@ -918,6 +951,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const leaveReader = async () => {
     ++searchSessionRef.current
     stopSearchHighlights()
+    setPdfSearchHighlight(null)
     const session = sessionRevisionRef.current
     const bookId = selectedBookId
     await saveProgress()
@@ -946,6 +980,15 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (!content.epub || orphaned || bookId !== content.book.id || start.format !== 'epub') return null
     return start.spineIndex < content.epub.chapters.length ? start : null
   }
+
+  const pdfAnnotationLocator = ({ bookId, start, orphaned }: AnnotationRecord): Locator | null => {
+    if (!content.pdf || orphaned || bookId !== content.book.id || start.format !== 'pdf') return null
+    const pageCount = pdfViewRef.current?.getPageCount() ?? pdfSummary?.pageCount ?? 0
+    return pageCount <= 0 || start.pageIndex < pageCount ? start : null
+  }
+
+  const pdfBookKey = `${content.book.id}:${content.book.contentHash}`
+  const cachedPdfIndex = pdfTextIndex?.key === pdfBookKey ? pdfTextIndex.index : null
 
   const bookmarkOffset = ({ bookId, start, orphaned }: AnnotationRecord) => {
     if (orphaned || bookId !== content.book.id || start.format !== 'txt' || start.offset > content.text.length) return null
@@ -996,6 +1039,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
             return exactAnchorRef.current && locator
               ? { locator, quote: locator.quote?.exact ?? null }
               : epubViewRef.current?.getVisiblePosition() ?? null
+          } : undefined}
+          getCustomBookmark={content.pdf ? () => {
+            const locator = pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current ?? createPdfLocator(activePdfPage)
+            return { locator, quote: locator.quote?.exact ?? null }
           } : undefined}
           onAdded={() => setBookmarkRefresh((version) => version + 1)} />
         </div>
@@ -1057,32 +1104,56 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       {chaptersOpen && (content.epub
         ? <EpubChapterPanel items={content.epub.navigation} activeSpineIndex={activeEpubSpine}
             onClose={closeChapters} onNavigate={(item) => { void navigateEpubLocator(item.locator) }} />
-        : <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
-            contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
-            positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />)}
-      {searchOpen && <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash} format={content.epub ? 'epub' : 'txt'}
-        captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights} onClose={closeSearch} />}
+        : content.pdf
+          ? <PdfChapterPanel items={pdfSummary?.outline ?? []} loading={pdfSummary === null && pdfDocument !== null}
+              truncated={pdfSummary?.outlineTruncated} activePageIndex={activePdfPage}
+              onClose={closeChapters} onNavigate={(locator) => { void navigatePdfLocator(locator) }} />
+          : <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
+              contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
+              positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />)}
+      {searchOpen && (content.pdf
+        ? <PdfSearchPanel key={pdfBookKey} bookId={content.book.id} contentHash={content.book.contentHash}
+            document={pdfDocument} cachedIndex={cachedPdfIndex}
+            getPreservePages={() => new Set(pdfViewRef.current?.getVisiblePages() ?? [])}
+            onIndexReady={(index) => setPdfTextIndex({ key: pdfBookKey, index })}
+            onSelectHit={(hit, query) => {
+              setPdfSearchHighlight({ pageIndex: hit.pageIndex, keyword: query, matchOffset: hit.matchOffset })
+              void navigatePdfLocator(hit.locator)
+            }}
+            onClearHighlight={() => setPdfSearchHighlight(null)}
+            onClose={closeSearch} />
+        : <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash} format={content.epub ? 'epub' : 'txt'}
+            captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights} onClose={closeSearch} />)}
       {bookmarksOpen && <BookmarkPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset}
-        locatorFor={content.epub ? epubAnnotationLocator : undefined}
+        locatorFor={content.epub ? epubAnnotationLocator : content.pdf ? pdfAnnotationLocator : undefined}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)}
-        onNavigateLocator={content.epub ? (locator) => void navigateEpubLocator(locator) : undefined}
+        onNavigateLocator={content.epub
+          ? (locator) => void navigateEpubLocator(locator)
+          : content.pdf ? (locator) => void navigatePdfLocator(locator) : undefined}
         onClose={closeBookmarks} />}
       {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
         book={content.book} page={marks.current} target={annotationTarget} reload={marks.reload}
         offsetFor={item => markOffset(content, item)}
-        locatorFor={content.epub ? epubAnnotationLocator : undefined}
+        locatorFor={content.epub ? epubAnnotationLocator : content.pdf ? pdfAnnotationLocator : undefined}
         onClose={closeAnnotations}
         onNavigate={offset => {
           closeAnnotations()
           scrollElementRef.current?.focus({ preventScroll: true })
           void moveToOffset(offset, content.text.length)
         }}
-        onNavigateLocator={content.epub ? (locator) => {
-          closeAnnotations()
-          scrollElementRef.current?.focus({ preventScroll: true })
-          void navigateEpubLocator(locator)
-        } : undefined} />}
+        onNavigateLocator={content.epub
+          ? (locator) => {
+              closeAnnotations()
+              scrollElementRef.current?.focus({ preventScroll: true })
+              void navigateEpubLocator(locator)
+            }
+          : content.pdf
+            ? (locator) => {
+                closeAnnotations()
+                void navigatePdfLocator(locator)
+              }
+            : undefined} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
         readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={(mode) => {
           captureModeAnchor()
@@ -1090,16 +1161,24 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         }}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
-      <div className="reader-stage">
+      <div className="reader-stage" ref={stageRef}>
       {content.pdf ? (
         <PdfBookView
           key={`${content.book.id}:${content.book.contentHash}`}
           ref={pdfViewRef}
+          bookId={content.book.id}
+          contentHash={content.book.contentHash}
           bytes={content.pdf.bytes}
+          marks={marks.current?.items}
+          searchHighlight={pdfSearchHighlight}
           initialLocator={initialPdfLocatorRef.current}
+          onDocumentReady={setPdfDocument}
+          onSummaryLoaded={setPdfSummary}
+          onPageChange={(pageIndex) => setActivePdfPage(pageIndex)}
           onLocatorChange={(locator, percentage) => {
             pendingPdfLocatorRef.current = locator
             pendingPdfPercentageRef.current = percentage
+            setActivePdfPage(locator.pageIndex)
             setReadingPercentage(percentage)
             scheduleSave()
             recordPosition()
@@ -1212,7 +1291,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       )}
       </div>
       <SelectionToolbar key={content.book.id + content.book.contentHash} scrollRef={scrollElementRef}
-        content={content} blocks={blocks} onCreated={marks.reload} />
+        stageRef={stageRef} content={content} blocks={blocks} onCreated={marks.reload} />
       </div>
     </main>
   )

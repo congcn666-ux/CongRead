@@ -2,16 +2,17 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BookContent, TextBlock } from '../../../shared/models'
 import type { AnnotationMarkKind } from '../../../shared/ipc/contracts'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
-import { captureAnnotationSelection, type AnnotationSelection } from './selection'
+import { captureAnnotationSelection, capturePdfAnnotationSelection, type AnnotationSelection } from './selection'
 
 interface Props {
   onCreated: () => void
   scrollRef: RefObject<HTMLDivElement | null>
+  stageRef?: RefObject<HTMLDivElement | null>
   content: BookContent
   blocks: readonly TextBlock[]
 }
 
-export function SelectionToolbar({ scrollRef, content, blocks, onCreated }: Props) {
+export function SelectionToolbar({ scrollRef, stageRef, content, blocks, onCreated }: Props) {
   const [target, setTarget] = useState<{ selection: AnnotationSelection | 'too-long', rect: DOMRect } | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -25,7 +26,8 @@ export function SelectionToolbar({ scrollRef, content, blocks, onCreated }: Prop
     setTarget(null)
     setError('')
     document.getSelection()?.removeAllRanges()
-    scrollRef.current?.focus({ preventScroll: true })
+    const focusTarget = scrollRef.current ?? stageRef?.current?.querySelector<HTMLElement>('.pdf-reader')
+    focusTarget?.focus({ preventScroll: true })
   }
 
   const editing = note !== null
@@ -37,9 +39,35 @@ export function SelectionToolbar({ scrollRef, content, blocks, onCreated }: Prop
   }, [editing])
 
   useEffect(() => {
+    if (editing || saving) return
+    if (content.pdf) {
+      const stage = stageRef?.current
+      if (!stage) return
+      function updatePdf() {
+        const pdfRoot = stage!.querySelector<HTMLElement>('.pdf-reader[data-book-id]')
+        const scroller = pdfRoot?.querySelector<HTMLElement>('.pdf-scroller')
+        if (!pdfRoot) return setTarget(null)
+        const selection = capturePdfAnnotationSelection(pdfRoot, content)
+        setError('')
+        if (!selection) return setTarget(null)
+        const range = document.getSelection()?.getRangeAt(0)
+        if (!range) return setTarget(null)
+        const rect = range.getBoundingClientRect()
+        const bounds = (scroller ?? pdfRoot).getBoundingClientRect()
+        setTarget(rect.bottom < bounds.top || rect.top > bounds.bottom ? null : { selection, rect })
+      }
+      document.addEventListener('selectionchange', updatePdf)
+      stage.addEventListener('scroll', updatePdf, true)
+      window.addEventListener('resize', updatePdf)
+      return () => {
+        document.removeEventListener('selectionchange', updatePdf)
+        stage.removeEventListener('scroll', updatePdf, true)
+        window.removeEventListener('resize', updatePdf)
+      }
+    }
     const scroll = scrollRef.current
     const article = scroll?.querySelector('article')
-    if (!scroll || !article || editing || saving) return
+    if (!scroll || !article) return
     function update() {
       const selection = captureAnnotationSelection(article!, content, blocks)
       setError('')
@@ -56,7 +84,7 @@ export function SelectionToolbar({ scrollRef, content, blocks, onCreated }: Prop
       scroll.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)
     }
-  }, [content, blocks, scrollRef, editing, saving])
+  }, [content, blocks, scrollRef, stageRef, editing, saving])
 
   useEffect(() => {
     if (!target || editing || saving) return

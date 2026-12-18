@@ -313,7 +313,7 @@ describe('TXT 书签分页', () => {
     await f.context.library.add(other)
     db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(other.id)
     db.prepare("UPDATE books SET format = 'pdf' WHERE id = ?").run(other.id)
-    await expect(f.list(1, null, other.id)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
+    await expect(f.list(1, null, other.id)).resolves.toEqual({ items: [], nextCursor: null })
   })
 
   it('标记不可定位的条目仍保留原 Locator、摘要与时间，读取不修改孤立标识', async () => {
@@ -386,7 +386,7 @@ describe('TXT 书签删除', () => {
     expect(remove('other-book')).toBe(false)
     expect(remove('highlight')).toBe(false)
     expect(remove('other-book', otherId)).toBe(false)
-    expect(remove('pdf-bookmark', pdfId)).toBe(false)
+    expect(remove('pdf-bookmark')).toBe(false)
     expect(annotationRows()).toEqual(before)
     expect(remove(selected.id)).toBe(true)
     expect(remove(selected.id)).toBe(false)
@@ -398,6 +398,7 @@ describe('TXT 书签删除', () => {
     f.database.connection.close()
     f.database.connection.open()
     expect(remove(selected.id)).toBe(false)
+    expect(remove('pdf-bookmark', pdfId)).toBe(true)
     await f.context.books.restoreDeleted(otherId)
     expect(remove('other-book', otherId)).toBe(true)
   })

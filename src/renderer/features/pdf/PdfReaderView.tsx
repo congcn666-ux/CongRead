@@ -10,7 +10,9 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
+import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import type { PdfLocator } from '../../../shared/locator'
+import { foldPdfSearchText } from './search'
 import {
   buildPdfProgressLocator,
   calculatePdfReadingPercentage,
@@ -52,6 +54,12 @@ import {
 } from './view-state'
 import './pdf-view.css'
 
+export interface PdfSearchHighlight {
+  readonly pageIndex: number
+  readonly keyword: string
+  readonly matchOffset?: number
+}
+
 export interface PdfReaderViewHandle {
   goToPage(pageIndex: number): boolean
   goToLocator(locator: PdfLocator): boolean
@@ -62,6 +70,8 @@ export interface PdfReaderViewHandle {
   setDisplayMode(mode: PdfDisplayMode): void
   getCurrentPageIndex(): number
   getCurrentLocator(): PdfLocator
+  getPageCount(): number
+  getVisiblePages(): readonly number[]
   getEffectiveScale(): number
   getDisplayMode(): PdfDisplayMode
   getZoomMode(): PdfZoomMode
@@ -71,6 +81,10 @@ export interface PdfReaderViewHandle {
 
 export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike> {
   readonly document: PdfDocumentLike<V> | null
+  readonly bookId?: string
+  readonly contentHash?: string
+  readonly marks?: readonly AnnotationRecord[]
+  readonly searchHighlight?: PdfSearchHighlight | null
   readonly initialPageIndex?: number
   readonly initialLocator?: PdfLocator
   readonly initialDisplayMode?: PdfDisplayMode
@@ -99,11 +113,45 @@ interface PageSurfaceProps<V extends PdfViewportLike> {
   readonly height: number
   readonly top?: number
   readonly left?: number
+  readonly marks?: readonly AnnotationRecord[]
+  readonly searchHighlight?: PdfSearchHighlight | null
   readonly onTextExtracted?: (pageIndex: number, hasText: boolean, text: string) => void
 }
 
+function findHighlightedRuns(
+  extraction: PdfPageTextExtraction | null,
+  highlight: PdfSearchHighlight | null | undefined,
+  pageIndex: number,
+) {
+  if (!extraction || !highlight || highlight.pageIndex !== pageIndex || !highlight.keyword.trim()) return []
+  const needle = foldPdfSearchText(highlight.keyword.trim())
+  const hay = foldPdfSearchText(extraction.text)
+  if (!needle || !hay) return []
+
+  let matchStart = -1
+  if (highlight.matchOffset !== undefined) {
+    let bestDistance = Infinity
+    let from = 0
+    while (from <= hay.length - needle.length) {
+      const idx = hay.indexOf(needle, from)
+      if (idx < 0) break
+      const dist = Math.abs(idx - highlight.matchOffset)
+      if (dist < bestDistance) {
+        bestDistance = dist
+        matchStart = idx
+      }
+      from = idx + 1
+    }
+  } else {
+    matchStart = hay.indexOf(needle)
+  }
+  if (matchStart < 0) return []
+  const matchEnd = matchStart + needle.length
+  return extraction.runs.filter(run => run.startOffset < matchEnd && run.endOffset > matchStart)
+}
+
 function PdfPageSurface<V extends PdfViewportLike>({
-  pageIndex, scale, controller, state, width, height, top, left, onTextExtracted,
+  pageIndex, scale, controller, state, width, height, top, left, marks, searchHighlight, onTextExtracted,
 }: PageSurfaceProps<V>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [textExtraction, setTextExtraction] = useState<PdfPageTextExtraction | null>(null)
@@ -136,6 +184,18 @@ function PdfPageSurface<V extends PdfViewportLike>({
 
   const renderedWidth = state.cssWidth ?? width
   const renderedHeight = state.cssHeight ?? height
+  const highlightedRuns = useMemo(
+    () => findHighlightedRuns(textExtraction, searchHighlight, pageIndex),
+    [textExtraction, searchHighlight, pageIndex],
+  )
+  const pageMarks = useMemo(() => {
+    if (!marks?.length) return []
+    return marks.filter((mark) => {
+      if (mark.kind === 'bookmark' || mark.orphaned || mark.start.format !== 'pdf') return false
+      const endPage = mark.end?.format === 'pdf' ? mark.end.pageIndex : mark.start.pageIndex
+      return mark.start.pageIndex <= pageIndex && endPage >= pageIndex
+    })
+  }, [marks, pageIndex])
   const frameStyle = top === undefined
     ? { width: `${renderedWidth}px`, height: `${renderedHeight}px` }
     : {
@@ -156,6 +216,63 @@ function PdfPageSurface<V extends PdfViewportLike>({
       style={frameStyle}
     >
       <canvas ref={attachRef} className="pdf-page-canvas" aria-hidden="true" />
+      {pageMarks.length > 0 && (
+        <div className="pdf-annotation-layer" aria-hidden="true" data-pdf-marks-page={pageIndex}>
+          {pageMarks.map((mark) => {
+            const start = mark.start as PdfLocator
+            const end = mark.end?.format === 'pdf' ? mark.end : null
+            const hasBox = start.pageIndex === pageIndex &&
+              start.x !== undefined && start.y !== undefined &&
+              (!end || end.pageIndex === pageIndex)
+            if (hasBox) {
+              const endX = end?.x ?? Math.min(1, start.x! + 0.12)
+              const endY = end?.y ?? Math.min(1, start.y! + 0.03)
+              const boxWidth = Math.max(0.015, endX - start.x!)
+              const boxHeight = Math.max(0.018, endY - start.y!)
+              return (
+                <span
+                  key={mark.id}
+                  className={`pdf-mark-overlay pdf-mark-${mark.kind}`}
+                  data-pdf-mark-id={mark.id}
+                  data-mark-kind={mark.kind}
+                  style={{
+                    left: `${start.x! * 100}%`,
+                    top: `${start.y! * 100}%`,
+                    width: `${Math.min(1 - start.x!, boxWidth) * 100}%`,
+                    height: `${Math.min(1 - start.y!, boxHeight) * 100}%`,
+                  }}
+                />
+              )
+            }
+            return (
+              <span
+                key={mark.id}
+                className={`pdf-mark-page-badge pdf-mark-${mark.kind}`}
+                data-pdf-mark-id={mark.id}
+                data-mark-kind={mark.kind}
+              />
+            )
+          })}
+        </div>
+      )}
+      {highlightedRuns.length > 0 && (
+        <div className="pdf-search-layer" aria-hidden="true" data-pdf-search-page={pageIndex}>
+          {highlightedRuns.map((run) => (
+            <span
+              key={run.index}
+              className="pdf-search-highlight"
+              data-pdf-search-highlight="active"
+              style={{
+                left: `${run.left}px`,
+                top: `${run.top}px`,
+                width: `${run.width}px`,
+                height: `${run.height}px`,
+                transform: run.angleDeg ? `rotate(${run.angleDeg}deg)` : undefined,
+              }}
+            />
+          ))}
+        </div>
+      )}
       <div
         className="pdf-text-layer"
         data-pdf-text-page={pageIndex}
@@ -212,6 +329,10 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>(function PdfReaderView({
   document,
+  bookId,
+  contentHash,
+  marks,
+  searchHighlight,
   initialPageIndex = 0,
   initialLocator,
   initialDisplayMode = 'continuous',
@@ -577,12 +698,14 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     setDisplayMode,
     getCurrentPageIndex: () => currentPageIndex,
     getCurrentLocator: () => buildCurrentLocator(),
+    getPageCount: () => pageCount,
+    getVisiblePages: () => activeVisiblePages,
     getEffectiveScale: () => effectiveScale,
     getDisplayMode: () => displayMode,
     getZoomMode: () => zoomMode,
     getSelectedText: () => readPdfTextSelection(window.getSelection(), scrollerRef.current),
     getController: () => controller,
-  }), [goToPage, goToLocator, nextPage, previousPage, setZoomMode, setCustomScale, setDisplayMode, currentPageIndex, buildCurrentLocator, effectiveScale, displayMode, zoomMode, controller])
+  }), [goToPage, goToLocator, nextPage, previousPage, setZoomMode, setCustomScale, setDisplayMode, currentPageIndex, buildCurrentLocator, pageCount, activeVisiblePages, effectiveScale, displayMode, zoomMode, controller])
 
   const handleScroll = useCallback(() => {
     if (displayMode !== 'continuous' || suppressScrollTrackingRef.current || pageCount <= 0) return
@@ -641,6 +764,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   return (
     <div
       className="pdf-reader"
+      data-book-id={bookId}
+      data-content-hash={contentHash}
       data-display-mode={displayMode}
       data-zoom-mode={zoomMode}
       onKeyDown={handleKeyDown}
@@ -804,6 +929,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
                   state={controller.getPageState(pageIndex)}
                   width={Math.round(base.width * effectiveScale)}
                   height={Math.round(base.height * effectiveScale)}
+                  marks={marks}
+                  searchHighlight={searchHighlight}
                   onTextExtracted={handlePageTextExtracted}
                 />
               )
@@ -839,6 +966,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
                       height={continuousLayout.heights[pageIndex]!}
                       top={continuousLayout.tops[pageIndex]!}
                       left={left}
+                      marks={marks}
+                      searchHighlight={searchHighlight}
                       onTextExtracted={handlePageTextExtracted}
                     />
                   )

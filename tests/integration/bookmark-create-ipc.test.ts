@@ -214,7 +214,7 @@ describe('书签列表 IPC', () => {
     for (const value of [
       { items: [{ ...listedRecord, bookId: 'other' }], nextCursor: null },
       { items: [{ ...listedRecord, kind: 'highlight' as const, end: listedRecord.start }], nextCursor: null },
-      { items: [{ ...listedRecord, start: { schemaVersion: 1 as const, format: 'pdf' as const, pageIndex: 0 } }], nextCursor: null },
+      { items: [{ ...listedRecord, start: { schemaVersion: 1 as const, format: 'mobi' as never, offset: 0 } }], nextCursor: null },
       { items: [{ ...listedRecord, orphaned: '伪造' as never }], nextCursor: null },
       { items: [listedRecord, { ...listedRecord, id: 'abc-2' }], nextCursor: null },
       { items: [], nextCursor: '游标' },

@@ -54,6 +54,7 @@ export interface IndexPdfDocumentTextOptions {
   readonly signal?: AbortSignal
   readonly onProgress?: (completedPages: number, totalPages: number) => void
   readonly cleanupEachPage?: boolean
+  readonly preservePages?: ReadonlySet<number>
 }
 
 export interface PdfTextSelectionSnapshot {
@@ -204,7 +205,7 @@ export async function indexPdfDocumentText<V extends PdfViewportLike>(
   if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1) {
     throw new PdfError('INVALID_CONTENT')
   }
-  const { signal, onProgress, cleanupEachPage = true } = options
+  const { signal, onProgress, cleanupEachPage = true, preservePages } = options
   const pages: PdfPageTextIndexEntry[] = []
   let textPageCount = 0
   let totalCharacters = 0
@@ -213,12 +214,13 @@ export async function indexPdfDocumentText<V extends PdfViewportLike>(
     for (let pageIndex = 0; pageIndex < doc.numPages; pageIndex += 1) {
       if (signal?.aborted) throw new PdfError('CANCELLED')
       const page = await doc.getPage(pageIndex + 1)
+      const shouldCleanup = cleanupEachPage && !preservePages?.has(pageIndex)
       if (signal?.aborted) {
-        if (cleanupEachPage) page.cleanup?.(true)
+        if (shouldCleanup) page.cleanup?.(true)
         throw new PdfError('CANCELLED')
       }
       const extracted = await extractPdfPageText(page, pageIndex, 1)
-      if (cleanupEachPage) page.cleanup?.(true)
+      if (shouldCleanup) page.cleanup?.(true)
       if (extracted.hasText) {
         textPageCount += 1
         totalCharacters += extracted.characterCount

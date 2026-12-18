@@ -2,6 +2,8 @@ import { createEpubLocator, createTxtLocator, type Locator } from '../../../shar
 import type { BookContent, TextBlock } from '../../../shared/models'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
 import { buildEpubCfiForDomPoint } from '../epub/EpubReflowView'
+import { buildPdfSelectionLocator } from '../pdf/locator'
+import { readPdfTextSelection } from '../pdf/text-layer'
 
 export interface AnnotationSelection {
   bookId: string
@@ -58,6 +60,31 @@ function sourceOffset(article: HTMLElement, blocks: readonly TextBlock[], node: 
   prefix.selectNodeContents(row)
   prefix.setEnd(node, offset)
   return block.startOffset + prefix.toString().length
+}
+
+export function capturePdfAnnotationSelection(
+  pdfRoot: HTMLElement,
+  content: BookContent,
+  selection = pdfRoot.ownerDocument.getSelection(),
+): AnnotationSelection | 'too-long' | null {
+  const { book, pdf } = content
+  if (!pdf || !selection || !pdfRoot.isConnected ||
+    pdfRoot.dataset.bookId !== book.id || pdfRoot.dataset.contentHash !== book.contentHash) return null
+  const snapshot = readPdfTextSelection(selection, pdfRoot)
+  if (!snapshot) return null
+  const quote = snapshot.text
+  if (!quote.trim() || /[\0\uD800-\uDFFF]/u.test(quote)) return null
+  if (quote.length > MAX_TEXT_SNIPPET_LENGTH) return 'too-long'
+  const pageLayer = pdfRoot.querySelector<HTMLElement>(`[data-pdf-text-page="${snapshot.pageIndex}"]`)
+  const pageText = pageLayer?.textContent ?? quote
+  const { start, end } = buildPdfSelectionLocator(snapshot, pageText)
+  return {
+    bookId: book.id,
+    contentHash: book.contentHash,
+    quote,
+    start,
+    end,
+  }
 }
 
 /** A DOM range spans only mounted rows. Persist offsets in the complete canonical TXT or EPUB CFI. */

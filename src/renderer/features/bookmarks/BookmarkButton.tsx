@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { LOCATOR_SCHEMA_VERSION, type EpubLocator } from '../../../shared/locator/types'
+import { LOCATOR_SCHEMA_VERSION, type EpubLocator, type Locator } from '../../../shared/locator/types'
 import type { ChapterPositionSource } from '../chapters/useCurrentChapter'
 
 const statusText = {
@@ -12,10 +12,12 @@ const statusText = {
 export function BookmarkButton({
   positionSource,
   getEpubBookmark,
+  getCustomBookmark,
   onAdded,
 }: {
   positionSource: ChapterPositionSource
   getEpubBookmark?: () => { readonly locator: EpubLocator; readonly quote: string | null } | null
+  getCustomBookmark?: () => { readonly locator: Locator; readonly quote: string | null } | null
   onAdded(): void
 }) {
   const [status, setStatus] = useState<keyof typeof statusText>('idle')
@@ -24,7 +26,7 @@ export function BookmarkButton({
     if (status === 'saving') return
     const position = positionSource.getSnapshot()
     if (!position) return
-    const epubBookmark = getEpubBookmark?.() ?? null
+    const customBookmark = getCustomBookmark?.() ?? getEpubBookmark?.() ?? null
 
     setStatus('saving')
     try {
@@ -32,11 +34,11 @@ export function BookmarkButton({
         bookId: position.bookId,
         contentHash: position.contentHash,
         kind: 'bookmark',
-        start: epubBookmark
-          ? epubBookmark.locator
+        start: customBookmark
+          ? customBookmark.locator
           : { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: position.offset },
         end: null,
-        quote: epubBookmark ? epubBookmark.quote : null,
+        quote: customBookmark ? customBookmark.quote : null,
         note: null,
       })
       setStatus(result.ok ? 'added' : 'failed')
