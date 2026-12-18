@@ -42,6 +42,7 @@ export function parseXml(bytes: Buffer | undefined, maxBytes = 4 * 1024 * 1024):
     for (const attr of Object.values(tag.attributes)) {
       if (!attr.prefix) attrs[attr.local] = attr.value
       else if (attr.uri === 'http://www.idpf.org/2007/ops') attrs['epub:' + attr.local] = attr.value
+      else if (attr.uri === 'http://www.w3.org/XML/1998/namespace') attrs['xml:' + attr.local] = attr.value
     }
     const node: XmlElement = { name: tag.local, namespace: tag.uri, attrs, content: [] }
     if (stack.length) stack.at(-1)!.content.push(node)
