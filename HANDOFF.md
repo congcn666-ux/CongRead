@@ -2,20 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf` 准备实现 [F21-09](docs/tasks/f21-pdf.md)，前项实现 `1a59884`。
+分支 `codex/f21-pdf`，准备 [F21-10](docs/tasks/f21-pdf.md)，前项实现 `f11aeb0`。
 
 ## 工作现场
 
-F21-08 已完成 PDF Locator 构造/归一化坐标/Quote/重定位（[locator.ts](src/renderer/features/pdf/locator.ts)）、Main 进程 PDF 适配器与受控副本存储（[adapter.ts](src/main/formats/pdf/adapter.ts)、[store.ts](src/main/formats/pdf/store.ts)）、导入/崩溃恢复/SQLite 进度持久化与 IPC 进度校验接入、懒加载 PDF 会话组件 [PdfBookView.tsx](src/renderer/features/pdf/PdfBookView.tsx) 与 [ReaderPage.tsx](src/renderer/pages/ReaderPage.tsx) 重启续读闭环，补齐单元/集成/桌面续读端到端测试（[pdf-progress-locator.test.ts](tests/unit/pdf-progress-locator.test.ts)、[pdf-import-and-progress.test.ts](tests/integration/pdf-import-and-progress.test.ts)、[pdf-resume.spec.ts](tests/e2e/pdf-resume.spec.ts)）。
+F21-09 已接入目录、搜索高亮、扫描件提示、书签及选区批注持久化。ReaderPage 跳转时直接保存目标 Locator，避免立即关闭时读到旧页码。
 
 ## 验证与阻塞
 
-F21-08 完整 `npm run verify` 通过：类型检查通过，Vitest 206 文件 2,554 项全部通过（含 3 项 PDF Locator 单测、2 项导入/续读/恢复集成测试），`npm run test:docs` 通过，Electron 端到端 101 项全部通过（含完整本地导入 PDF、翻页、保存 Locator、冷重启续读端到端测试），搜索基准 8 组查询全部通过。
+F21-09 专项 pdf-features 及完整 npm run verify 通过，包含类型检查、208 文件 2563 项 Vitest、文档、102 项桌面测试及搜索基准。F21-10 未验证。
 
 ## 下一步
 
-实现 [F21-09](docs/tasks/f21-pdf.md)：接入目录、搜索、书签和按页码/选区保存的批注。需调研 `EpubChapterPanel`、`BookSearchPanel`、`BookmarkButton`/`BookmarkPanel`、`SelectionToolbar`/`AnnotationPanel`/`annotations-repository.ts`/`annotation-handlers.ts`，把 PDF 内置层级目录、逐页全文搜索（含扫描型 PDF 明确无文字层提示）、PDF 书签保存/跳转/删除，以及按页码与归一化选区坐标保存/展示/跳转的划线与笔记完整接入 `ReaderPage` 与持久化层，并补齐单元、集成与端到端测试。
-
+按 V1 技术方案及 F21-10 核对 PDF 链接层与内容隔离、脚本、附件和外部导航限制，补测试并运行 npm run verify。
 ## 持续约束
 
 每次接续先检查并开启持续任务，完成单项或模块后立即继续推进。
