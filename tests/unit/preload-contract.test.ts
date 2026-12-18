@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'purgeBook', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
+    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'emptyTrash', 'emptyTrashStatus', 'importFiles', 'list', 'metadata', 'organize', 'purgeBook', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.stats).sort()).toEqual(['activity', 'clear', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
@@ -257,6 +257,41 @@ describe('Preload 白名单契约', () => {
     await expect(purgeBook(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
     expect(electronMock.invoke.mock.calls).toEqual([
       [V1_IPC_CHANNELS.library.purgeBook, request], [V1_IPC_CHANNELS.library.purgeBook, request],
+    ])
+  })
+
+  it('清空回收站和状态查询使用固定通道并校验确认标志与任务快照', async () => {
+    const { emptyTrash, emptyTrashStatus } = exposedApi().library
+    const confirm = { confirmed: true as const }
+    const status = {
+      taskId: 'empty-trash:1',
+      state: 'running' as const,
+      total: 2,
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      cancelled: 0,
+      failures: [],
+    }
+    await expect(emptyTrash({ confirmed: false } as unknown as typeof confirm))
+      .resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(emptyTrash({ ...confirm, extra: 1 } as unknown as typeof confirm))
+      .resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(emptyTrashStatus({ taskId: '../bad' }))
+      .resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke
+      .mockResolvedValueOnce({ ok: true, value: status })
+      .mockResolvedValueOnce({ ok: true, value: status })
+      .mockResolvedValueOnce({ ok: true, value: { ...status, taskId: 'empty-trash:other' } })
+    await expect(emptyTrash(confirm)).resolves.toEqual({ ok: true, value: status })
+    await expect(emptyTrashStatus({ taskId: status.taskId })).resolves.toEqual({ ok: true, value: status })
+    await expect(emptyTrashStatus({ taskId: status.taskId })).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [V1_IPC_CHANNELS.library.emptyTrash, confirm],
+      [V1_IPC_CHANNELS.library.emptyTrashStatus, { taskId: status.taskId }],
+      [V1_IPC_CHANNELS.library.emptyTrashStatus, { taskId: status.taskId }],
     ])
   })
 

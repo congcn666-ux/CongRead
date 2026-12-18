@@ -10,6 +10,7 @@ import { SettingsRepository } from '../services/settings-repository'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
+import type { TaskCoordinator } from '../services/tasks/coordinator'
 import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationHandlers } from './annotation-handlers'
 import { exportBookHandler } from './export-book'
@@ -60,7 +61,7 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
   runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void,
-  onTrashed?: (bookId: string) => void) {
+  onTrashed?: (bookId: string) => void, coordinator?: TaskCoordinator) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
@@ -69,6 +70,8 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
+  const trashPurge = trashPurgeHandlers(userDataPath, repositories, () => disposed,
+    (bookId, action) => encodingSwitch.runBookDeletion(bookId, action), postImportQueue, onTrashed, coordinator)
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
     ipcMain.handle(channel, listener)
     registeredChannels.push(channel)
@@ -153,14 +156,14 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted,
     bookId => { void postImportQueue?.resumeAnalysis(bookId).catch(() => undefined) })
-  const trashPurge = trashPurgeHandlers(userDataPath, repositories?.books, () => disposed,
-    (bookId, action) => encodingSwitch.runBookDeletion(bookId, action), postImportQueue, onTrashed)
   register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.trashPage, organization.trashPage)
   register(V1_IPC_CHANNELS.library.restoreBook, organization.restoreBook)
   register(V1_IPC_CHANNELS.library.purgeBook, trashPurge.purgeBook)
+  register(V1_IPC_CHANNELS.library.emptyTrash, trashPurge.emptyTrash)
+  register(V1_IPC_CHANNELS.library.emptyTrashStatus, trashPurge.emptyTrashStatus)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
   register(V1_IPC_CHANNELS.library.organize, organization.organize)
   register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)
@@ -183,7 +186,10 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     stats.dispose()
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
     const pending = encodingSwitch.close()
-    if (pending || imports) return Promise.all([pending, imports]).then(() => repositories?.close())
+    const purgeShutdown = trashPurge.dispose()
+    if (pending || imports || purgeShutdown) {
+      return Promise.all([pending, imports, purgeShutdown]).then(() => repositories?.close())
+    }
     repositories?.close()
   }
   return Object.assign(dispose, { quiesceEncoding: encodingSwitch.close, quiesceImports: batch.close })

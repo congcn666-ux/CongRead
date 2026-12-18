@@ -7,7 +7,7 @@ type TaskApi = CongReadV1Api['tasks']
 
 const TYPE_LABELS: Readonly<Record<TaskType, string>> = Object.freeze({
   import: '导入', analyze: '章节分析', index: '建立索引', thumbnail: '生成封面',
-  reencode: '转换编码', backup: '创建备份', restore: '恢复备份',
+  reencode: '转换编码', backup: '创建备份', restore: '恢复备份', purge: '清空回收站',
 })
 const STATE_LABELS: Readonly<Record<TaskState, string>> = Object.freeze({
   queued: '等待中', running: '进行中', cancelling: '正在取消',

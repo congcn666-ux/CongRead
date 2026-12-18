@@ -153,3 +153,58 @@ test('回收站彻底删除需二次确认并提示不删原文件，确认后�
     expect(await readFile(source, 'utf8')).toBe(text)
   } finally { await app.close() }
 })
+
+test('清空回收站经二次确认后作为可观察任务清除全部回收站书籍并保留用户原文件', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  await mkdir(profile, { recursive: true })
+  const firstSource = info.outputPath('青松.txt')
+  const secondSource = info.outputPath('寒梅.txt')
+  await writeFile(firstSource, '第一章 青松\n\n青松立于崖畔。', 'utf8')
+  await writeFile(secondSource, '第一章 寒梅\n\n寒梅傲雪而开。', 'utf8')
+  const launch = () => electron.launch({
+    executablePath,
+    args: packaged ? [] : [root],
+    env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: '' },
+  })
+
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const tasks = await trackTasks(page)
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, [firstSource, secondSource])
+    page.on('dialog', dialog => dialog.accept())
+
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await expect(page.getByRole('button', { name: '删除《青松》' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '删除《寒梅》' })).toBeVisible()
+
+    await page.getByRole('button', { name: '删除《青松》' }).press('Enter')
+    await expect(page.getByRole('button', { name: '删除《青松》' })).toHaveCount(0)
+    await page.getByRole('button', { name: '删除《寒梅》' }).press('Enter')
+    await expect(page.getByRole('button', { name: '删除《寒梅》' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: '回收站', exact: true }).press('Enter')
+    const emptyButton = page.getByRole('button', { name: '清空回收站' })
+    await expect(emptyButton).toBeVisible()
+    await emptyButton.press('Enter')
+
+    const confirmDialog = page.getByRole('dialog')
+    await expect(confirmDialog).toBeVisible()
+    await expect(confirmDialog).toContainText('清空回收站？')
+    await expect(confirmDialog).toContainText('不会删除你的原始文件')
+    await confirmDialog.getByRole('button', { name: '确认清空回收站' }).press('Enter')
+
+    await expect(page.getByText('清空回收站结果：成功 2 本，失败 0 本')).toBeVisible()
+    await expect(page.getByText('回收站为空')).toBeVisible()
+    await expect(page.getByText('清空回收站').first()).toBeVisible()
+    await expect.poll(tasks.pending).toEqual([])
+    expect(await tasks.failures()).toEqual([])
+  } finally { await app.close() }
+
+  expect(await readdir(path.join(profile, 'books'))).toEqual([])
+  expect(await readdir(path.join(profile, 'trash-purge'))).toEqual([])
+  expect(await readFile(firstSource, 'utf8')).toBe('第一章 青松\n\n青松立于崖畔。')
+  expect(await readFile(secondSource, 'utf8')).toBe('第一章 寒梅\n\n寒梅傲雪而开。')
+})

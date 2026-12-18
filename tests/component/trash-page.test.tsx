@@ -6,6 +6,14 @@ import { TrashPage } from '../../src/renderer/pages/TrashPage'
 const trashPage = vi.fn()
 const restoreBook = vi.fn()
 const purgeBook = vi.fn()
+const emptyTrash = vi.fn()
+const emptyTrashStatus = vi.fn()
+const cancelTask = vi.fn()
+const taskListeners = new Set<(snapshots: readonly unknown[]) => void>()
+const subscribeTasks = vi.fn((listener: (snapshots: readonly unknown[]) => void) => {
+  taskListeners.add(listener)
+  return () => { taskListeners.delete(listener) }
+})
 const first = { id: 'first', title: '山间来信', author: '周山', deletedAt: '2026-12-18T01:02:03.000Z' }
 const second = { id: 'second', title: '潮汐', author: null, deletedAt: '2026-12-18T00:00:00.000Z' }
 const cursor = `${first.deletedAt}|${first.id}`
@@ -18,9 +26,17 @@ beforeEach(() => {
   trashPage.mockReset()
   restoreBook.mockReset()
   purgeBook.mockReset()
+  emptyTrash.mockReset()
+  emptyTrashStatus.mockReset()
+  cancelTask.mockReset()
+  taskListeners.clear()
+  subscribeTasks.mockClear()
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
-  vi.stubGlobal('congRead', { library: { trashPage, restoreBook, purgeBook } })
+  vi.stubGlobal('congRead', {
+    library: { trashPage, restoreBook, purgeBook, emptyTrash, emptyTrashStatus },
+    tasks: { cancel: cancelTask, subscribe: subscribeTasks },
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -137,4 +153,50 @@ it('彻底删除前弹出二次确认并说明不删除原文件，取消不执�
   expect(screen.getByRole('heading', { name: '回收站' })).toHaveFocus()
   expect(screen.getByRole('status')).toHaveTextContent('已彻底删除《山间来信》，你的原始文件不受影响。')
   expect(purgeBook).toHaveBeenLastCalledWith({ bookId: first.id, deletedAt: first.deletedAt, confirmed: true })
+})
+
+it('清空回收站展示二次确认与可观察任务进度，支持取消并逐本展示失败明细', async () => {
+  trashPage.mockResolvedValueOnce(page([first, second])).mockResolvedValueOnce(page([second]))
+  const taskId = 'empty-trash:task-1'
+  const running = {
+    taskId, state: 'running' as const, total: 2, processed: 1, succeeded: 1, failed: 0, cancelled: 0, failures: [],
+  }
+  const done = {
+    taskId, state: 'succeeded' as const, total: 2, processed: 2, succeeded: 1, failed: 1, cancelled: 0,
+    failures: [{ bookId: second.id, title: second.title, code: 'STORAGE_FAILED' as const, message: '无法彻底删除这本书的文件或记录，请稍后重试。' }],
+  }
+  emptyTrash.mockResolvedValueOnce({ ok: true, value: running })
+  emptyTrashStatus.mockResolvedValueOnce({ ok: true, value: running }).mockResolvedValueOnce({ ok: true, value: done })
+  cancelTask.mockResolvedValueOnce({ ok: true, value: { accepted: true } })
+
+  render(<TrashPage onBack={vi.fn()} onRestored={vi.fn()} />)
+  const emptyButton = await screen.findByRole('button', { name: '清空回收站' })
+  fireEvent.click(emptyButton)
+
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveTextContent('清空回收站？')
+  expect(dialog).toHaveTextContent('不会删除你的原始文件')
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(emptyTrash).not.toHaveBeenCalled()
+
+  fireEvent.click(emptyButton)
+  fireEvent.click(screen.getByRole('button', { name: '确认清空回收站' }))
+  expect(await screen.findByRole('progressbar', { name: '清空回收站进度' })).toHaveAttribute('value', '1')
+  expect(emptyTrash).toHaveBeenCalledExactlyOnceWith({ confirmed: true })
+
+  fireEvent.click(screen.getByRole('button', { name: '取消清空' }))
+  expect(cancelTask).toHaveBeenCalledExactlyOnceWith({ taskId })
+
+  await act(async () => {
+    for (const listener of taskListeners) listener([{ id: taskId, state: 'succeeded' }])
+  })
+  expect(await screen.findByText('清空回收站结果：成功 1 本，失败 1 本')).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('以下书籍未能彻底删除')
+  expect(screen.getByText('《潮汐》')).toBeVisible()
+  expect(screen.getByText('STORAGE_FAILED · 无法彻底删除这本书的文件或记录，请稍后重试。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '恢复《山间来信》' })).toBeNull()
+  expect(screen.getByRole('button', { name: '恢复《潮汐》' })).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: '关闭结果' }))
+  expect(screen.queryByText('清空回收站结果：成功 1 本，失败 1 本')).toBeNull()
 })

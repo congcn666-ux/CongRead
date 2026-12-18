@@ -99,6 +99,7 @@ const SHUTDOWN_POLICY: Readonly<Record<TaskType, {
   reencode: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
   backup: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
   restore: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
+  purge: { queued: 'cancel-rebuildable', computing: 'request-cancel', critical: 'wait' },
 })
 
 function isCanonicalTimestamp(value: unknown): value is string {

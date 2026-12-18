@@ -1,10 +1,15 @@
-import { useRef, useState, useEffect } from 'react'
-import type { TrashBook } from '../../shared/domain'
-import type { PageResponse } from '../../shared/ipc'
+import { useEffect, useRef, useState } from 'react'
+import type { TaskState, TrashBook } from '../../shared/domain'
+import type { EmptyTrashStatus, PageResponse } from '../../shared/ipc'
 import '../styles/trash.css'
 
 const pageSize = 30
 const deletedDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const activeTaskStates = new Set<TaskState>(['queued', 'running', 'cancelling'])
+
+type ConfirmTarget =
+  | { kind: 'single'; book: TrashBook }
+  | { kind: 'empty' }
 
 async function readPage(cursor: string | null) {
   const response = await window.congRead.library.trashPage({ cursor, pageSize }).catch(() => null)
@@ -17,13 +22,24 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<{ message: string; retry: () => void }>()
   const [notice, setNotice] = useState('')
-  const [confirming, setConfirming] = useState<TrashBook | null>(null)
+  const [confirming, setConfirming] = useState<ConfirmTarget | null>(null)
   const [purging, setPurging] = useState(false)
   const [confirmError, setConfirmError] = useState('')
+  const [emptyTask, setEmptyTask] = useState<EmptyTrashStatus | null>(null)
+  const [cancellingEmpty, setCancellingEmpty] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const confirmDialog = useRef<HTMLDialogElement>(null)
   const confirmTrigger = useRef<HTMLButtonElement | null>(null)
   const requestInProgress = useRef(true)
+  const mounted = useRef(true)
+
+  const emptyActive = emptyTask !== null && activeTaskStates.has(emptyTask.state)
+  const controlsBusy = busy || emptyActive
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => {
     let current = true
@@ -40,8 +56,65 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     return () => { current = false }
   }, [])
 
+  useEffect(() => {
+    if (!emptyTask || !activeTaskStates.has(emptyTask.state)) return
+    const { taskId } = emptyTask
+    let active = true
+    let polling = false
+    let pendingRefresh = false
+
+    const finishRefresh = async (status: EmptyTrashStatus) => {
+      try {
+        const refreshed = await readPage(null)
+        if (!mounted.current) return
+        setPage(refreshed)
+        if (status.failed === 0 && status.cancelled === 0) {
+          setNotice(`已清空回收站，共彻底删除 ${status.succeeded} 本，你的原始文件不受影响。`)
+        } else {
+          setNotice(`清空回收站已结束：成功 ${status.succeeded} 本，失败 ${status.failed} 本${status.cancelled > 0 ? `，取消 ${status.cancelled} 本` : ''}。`)
+        }
+      } catch {
+        if (!mounted.current) return
+        setError({ message: '清空回收站已结束，刷新列表失败。', retry: reload })
+      }
+    }
+
+    const syncStatus = async () => {
+      if (!active) return
+      if (polling) { pendingRefresh = true; return }
+      polling = true
+      try {
+        const response = await window.congRead.library.emptyTrashStatus({ taskId }).catch(() => null)
+        if (!active || !response?.ok) return
+        if (!activeTaskStates.has(response.value.state)) {
+          active = false
+          setCancellingEmpty(false)
+          await finishRefresh(response.value)
+          if (mounted.current) setEmptyTask(response.value)
+          return
+        }
+        setEmptyTask(response.value)
+      } finally {
+        polling = false
+        if (pendingRefresh && active) {
+          pendingRefresh = false
+          void syncStatus()
+        }
+      }
+    }
+
+    const unsubscribe = window.congRead.tasks?.subscribe(snapshots => {
+      if (snapshots.some(snapshot => snapshot.id === taskId)) void syncStatus()
+    })
+    void syncStatus()
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [emptyTask?.taskId, emptyTask && activeTaskStates.has(emptyTask.state)])
+
   async function run(action: () => Promise<void>, retry: () => void) {
-    if (requestInProgress.current) return
+    if (requestInProgress.current || emptyActive) return
     requestInProgress.current = true
     setBusy(true)
     setError(undefined)
@@ -96,10 +169,10 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     }, retryRefresh)
   }
 
-  function openConfirm(book: TrashBook, button: HTMLButtonElement) {
-    if (requestInProgress.current) return
+  function openConfirm(target: ConfirmTarget, button: HTMLButtonElement) {
+    if (requestInProgress.current || emptyActive) return
     confirmTrigger.current = button
-    setConfirming(book)
+    setConfirming(target)
     setConfirmError('')
     confirmDialog.current?.showModal()
   }
@@ -121,8 +194,8 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     setNotice(`已彻底删除《${title}》，你的原始文件不受影响。`)
   }
 
-  async function confirmPurge() {
-    if (!confirming || requestInProgress.current) return
+  async function confirmAction() {
+    if (!confirming || requestInProgress.current || emptyActive) return
     const target = confirming
     requestInProgress.current = true
     setBusy(true)
@@ -130,28 +203,47 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     setConfirmError('')
     setError(undefined)
     setNotice('')
-    let purged = false
+    let purgedSingle = false
     try {
+      if (target.kind === 'empty') {
+        const result = await window.congRead.library.emptyTrash({ confirmed: true }).catch(() => null)
+        if (!result?.ok) {
+          setConfirmError(result?.error.message ?? '无法清空回收站，请稍后重试。')
+          return
+        }
+        closeConfirm(false)
+        heading.current?.focus({ preventScroll: true })
+        setCancellingEmpty(false)
+        setEmptyTask(result.value)
+        if (!activeTaskStates.has(result.value.state)) {
+          setPage(await readPage(null))
+          setNotice(result.value.failed === 0 && result.value.cancelled === 0
+            ? `已清空回收站，共彻底删除 ${result.value.succeeded} 本，你的原始文件不受影响。`
+            : `清空回收站已结束：成功 ${result.value.succeeded} 本，失败 ${result.value.failed} 本${result.value.cancelled > 0 ? `，取消 ${result.value.cancelled} 本` : ''}。`)
+        }
+        return
+      }
+
       const result = await window.congRead.library.purgeBook({
-        bookId: target.id,
-        deletedAt: target.deletedAt,
+        bookId: target.book.id,
+        deletedAt: target.book.deletedAt,
         confirmed: true,
       }).catch(() => null)
       if (!result?.ok) {
         setConfirmError(result?.error.message ?? '无法彻底删除这本书，请稍后重试。')
         return
       }
-      purged = true
+      purgedSingle = true
       closeConfirm(false)
       heading.current?.focus({ preventScroll: true })
-      setPage(previous => previous && { ...previous, items: previous.items.filter(item => item.id !== target.id) })
-      await refreshAfterPurge(target.title)
+      setPage(previous => previous && { ...previous, items: previous.items.filter(item => item.id !== target.book.id) })
+      await refreshAfterPurge(target.book.title)
     } catch (failure) {
-      if (purged) {
-        const retryRefresh = () => { void run(() => refreshAfterPurge(target.title), retryRefresh) }
+      if (purgedSingle && target.kind === 'single') {
+        const retryRefresh = () => { void run(() => refreshAfterPurge(target.book.title), retryRefresh) }
         setError({ message: failure instanceof Error ? failure.message : '书籍已彻底删除，刷新失败。', retry: retryRefresh })
       } else {
-        setConfirmError('无法彻底删除这本书，请稍后重试。')
+        setConfirmError(target.kind === 'empty' ? '无法清空回收站，请稍后重试。' : '无法彻底删除这本书，请稍后重试。')
       }
     } finally {
       requestInProgress.current = false
@@ -160,7 +252,24 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     }
   }
 
+  async function cancelEmptyTask() {
+    if (!emptyTask || !emptyActive || cancellingEmpty) return
+    setCancellingEmpty(true)
+    const response = await window.congRead.tasks.cancel({ taskId: emptyTask.taskId }).catch(() => null)
+    if (!response?.ok) setCancellingEmpty(false)
+  }
+
   const nextCursor = page?.nextCursor
+  const confirmTitle = confirming
+    ? (confirming.kind === 'empty' ? '清空回收站？' : `彻底删除《${confirming.book.title}》？`)
+    : ''
+  const confirmNote = confirming?.kind === 'empty'
+    ? '将永久删除回收站内全部书籍的应用内副本、阅读进度、书签和笔记，无法恢复。不会删除你的原始文件。'
+    : '将永久删除应用内副本、阅读进度、书签和笔记，无法恢复。不会删除你的原始文件。'
+  const confirmButtonLabel = confirming?.kind === 'empty'
+    ? (purging ? '正在发起…' : '确认清空回收站')
+    : (purging ? '删除中…' : '确认彻底删除')
+
   return <main className="trash-page" onKeyDown={event => {
     if (event.key === 'Escape' && !confirmDialog.current?.open) onBack()
   }}>
@@ -168,14 +277,41 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
       <button type="button" className="toolbar-button trash-back" autoFocus onClick={onBack}>
         <span aria-hidden="true">← </span>返回书架
       </button>
-      <h1 ref={heading} tabIndex={-1}>回收站</h1>
+      <div className="trash-header">
+        <h1 ref={heading} tabIndex={-1}>回收站</h1>
+        {page && page.items.length > 0 && (
+          <button type="button" className="secondary-button trash-danger" aria-disabled={controlsBusy}
+            onClick={event => openConfirm({ kind: 'empty' }, event.currentTarget)}>清空回收站</button>
+        )}
+      </div>
       {error && <p className="trash-feedback" role="alert">
         {error.message} <button type="button" className="secondary-button" onClick={event => {
           focusHeadingIfNeeded(event.currentTarget)
           error.retry()
         }}>重试</button>
       </p>}
-      <p className="trash-status" role="status">{busy ? '正在处理回收站…' : notice}</p>
+      <p className="trash-status" role="status">{busy ? '正在处理回收站…' : emptyActive ? `正在清空回收站（${emptyTask.processed}/${emptyTask.total}）…` : notice}</p>
+      {emptyTask && <section className="trash-empty-task" aria-label="清空回收站任务">
+        <div className="trash-empty-task-header">
+          <strong>{emptyActive
+            ? `正在清空回收站 · ${emptyTask.processed} / ${emptyTask.total}`
+            : `清空回收站结果：成功 ${emptyTask.succeeded} 本，失败 ${emptyTask.failed} 本${emptyTask.cancelled > 0 ? `，取消 ${emptyTask.cancelled} 本` : ''}`}</strong>
+          {emptyActive
+            ? <button type="button" className="secondary-button" disabled={cancellingEmpty}
+              onClick={() => void cancelEmptyTask()}>{cancellingEmpty ? '正在取消…' : '取消清空'}</button>
+            : <button type="button" className="secondary-button" onClick={() => setEmptyTask(null)}>关闭结果</button>}
+        </div>
+        {emptyActive && <progress aria-label="清空回收站进度" value={emptyTask.processed} max={emptyTask.total || 1} />}
+        {!emptyActive && emptyTask.failures.length > 0 && <div className="trash-failure-list">
+          <p role="alert">以下书籍未能彻底删除，其余书籍已正常处理，你的原始文件不受影响：</p>
+          <ul>
+            {emptyTask.failures.map(item => <li key={item.bookId}>
+              <strong>《{item.title}》</strong>
+              <small>{item.code} · {item.message}</small>
+            </li>)}
+          </ul>
+        </div>}
+      </section>}
       {page && (page.items.length ? <ul className="trash-list">
         {page.items.map(book => <li key={book.id}>
           <div>
@@ -185,14 +321,14 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
             </time></small>
           </div>
           <div className="trash-actions">
-            <button type="button" className="secondary-button" aria-disabled={busy} aria-label={`恢复《${book.title}》`}
+            <button type="button" className="secondary-button" aria-disabled={controlsBusy} aria-label={`恢复《${book.title}》`}
               onClick={event => restore(book, event.currentTarget)}>恢复</button>
-            <button type="button" className="secondary-button trash-danger" aria-disabled={busy} aria-label={`彻底删除《${book.title}》`}
-              onClick={event => openConfirm(book, event.currentTarget)}>彻底删除</button>
+            <button type="button" className="secondary-button trash-danger" aria-disabled={controlsBusy} aria-label={`彻底删除《${book.title}》`}
+              onClick={event => openConfirm({ kind: 'single', book }, event.currentTarget)}>彻底删除</button>
           </div>
         </li>)}
-      </ul> : !busy && !error && <p className="trash-empty">回收站为空</p>)}
-      {nextCursor && <button type="button" className="secondary-button" aria-disabled={busy}
+      </ul> : !controlsBusy && !error && <p className="trash-empty">回收站为空</p>)}
+      {nextCursor && <button type="button" className="secondary-button" aria-disabled={controlsBusy}
         onClick={event => loadMore(nextCursor, event.currentTarget)}>加载更多</button>}
     </div>
     <dialog ref={confirmDialog} className="trash-confirm" aria-labelledby="trash-purge-title" aria-describedby="trash-purge-note"
@@ -201,13 +337,13 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
         event.preventDefault()
         if (!purging) closeConfirm(true)
       }}>
-      <h2 id="trash-purge-title">{confirming ? `彻底删除《${confirming.title}》？` : ''}</h2>
-      <p id="trash-purge-note">将永久删除应用内副本、阅读进度、书签和笔记，无法恢复。不会删除你的原始文件。</p>
+      <h2 id="trash-purge-title">{confirmTitle}</h2>
+      <p id="trash-purge-note">{confirmNote}</p>
       {confirmError && <p role="alert">{confirmError}</p>}
       <div className="theme-dialog-actions">
         <button type="button" className="secondary-button" disabled={purging} onClick={() => closeConfirm(true)}>取消</button>
-        <button type="button" className="primary-button" disabled={purging} onClick={() => void confirmPurge()}>
-          {purging ? '删除中…' : '确认彻底删除'}
+        <button type="button" className="primary-button" disabled={purging} onClick={() => void confirmAction()}>
+          {confirmButtonLabel}
         </button>
       </div>
     </dialog>

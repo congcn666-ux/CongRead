@@ -1,5 +1,5 @@
 export const TASK_SNAPSHOT_SCHEMA_VERSION = 1 as const
-export const TASK_TYPES = ['import', 'analyze', 'index', 'thumbnail', 'reencode', 'backup', 'restore'] as const
+export const TASK_TYPES = ['import', 'analyze', 'index', 'thumbnail', 'reencode', 'backup', 'restore', 'purge'] as const
 export type TaskType = (typeof TASK_TYPES)[number]
 export const TASK_STATES = ['queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled'] as const
 export type TaskState = (typeof TASK_STATES)[number]

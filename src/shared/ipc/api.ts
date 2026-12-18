@@ -34,6 +34,9 @@ import type {
   RestoreBookResponse,
   PurgeBookRequest,
   PurgeBookResponse,
+  EmptyTrashRequest,
+  EmptyTrashResponse,
+  EmptyTrashStatusRequest,
   TagPageResponse,
   ReaderOpenRequest,
   ReaderOpenResponse,
@@ -72,6 +75,8 @@ export interface CongReadV1Api {
     trashPage(request: PageRequest): Promise<TrashPageResponse>
     restoreBook(request: RestoreBookRequest): Promise<RestoreBookResponse>
     purgeBook(request: PurgeBookRequest): Promise<PurgeBookResponse>
+    emptyTrash(request: EmptyTrashRequest): Promise<EmptyTrashResponse>
+    emptyTrashStatus(request: EmptyTrashStatusRequest): Promise<EmptyTrashResponse>
     tagPage(request: PageRequest): Promise<TagPageResponse>
     organize(request: OrganizeRequest): Promise<OrganizeResponse>
     saveTag(request: SaveTagRequest): Promise<SaveTagResponse>

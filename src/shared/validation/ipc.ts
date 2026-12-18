@@ -1,5 +1,5 @@
 import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreRequest, hiddenStatusMatches, hiddenPageMatches, chapterMutationMatches } from '../chapters/validation'
-import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, MAX_BOOK_TAGS, normalizeTagName,
+import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, isTaskState, MAX_BOOK_TAGS, normalizeTagName,
   type BookMetadata, type ShelfBook, type Tag, type TrashBook } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
@@ -19,6 +19,10 @@ import type {
   BackupRestoreRequest,
   BookCoverRequest,
   BookMetadataRequest,
+  EmptyTrashFailure,
+  EmptyTrashRequest,
+  EmptyTrashStatus,
+  EmptyTrashStatusRequest,
   ImageMetadata,
   LibraryBookSummary,
   LibraryImportRequest,
@@ -56,6 +60,7 @@ export const MAX_IMAGE_BYTE_LENGTH = MAX_BOOK_BYTES
 export const MAX_TASK_SNAPSHOT_COUNT = 1_000
 export const MAX_TASK_SNAPSHOTS_EVENT_BYTES = 256 * 1024
 export const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024
+export const MAX_EMPTY_TRASH_FAILURES = 100
 const MAX_CURSOR_LENGTH = 512
 const MAX_PATH_LENGTH = 32_768
 const MAX_IMPORT_PATHS = 1_000
@@ -75,6 +80,8 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.trashPage
   | typeof V1_IPC_CHANNELS.library.restoreBook
   | typeof V1_IPC_CHANNELS.library.purgeBook
+  | typeof V1_IPC_CHANNELS.library.emptyTrash
+  | typeof V1_IPC_CHANNELS.library.emptyTrashStatus
   | typeof V1_IPC_CHANNELS.library.tagPage
   | typeof V1_IPC_CHANNELS.library.organize
   | typeof V1_IPC_CHANNELS.library.saveTag
@@ -218,6 +225,43 @@ export function isPurgeBookRequest(value: unknown): value is PurgeBookRequest {
     !isCanonicalUuidV4(value.bookId) || !isTrashTimestamp(value.deletedAt)) return false
   const confirmation = Object.getOwnPropertyDescriptor(value, 'confirmed')
   return confirmation?.enumerable === true && confirmation.value === true
+}
+
+export function isEmptyTrashRequest(value: unknown): value is EmptyTrashRequest {
+  if (!isRecord(value) || Reflect.ownKeys(value).length !== 1) return false
+  const confirmation = Object.getOwnPropertyDescriptor(value, 'confirmed')
+  return confirmation?.enumerable === true && confirmation.value === true
+}
+
+export function isEmptyTrashStatusRequest(value: unknown): value is EmptyTrashStatusRequest {
+  return isRecord(value) && hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
+}
+
+function isEmptyTrashCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isEmptyTrashFailure(value: unknown): value is EmptyTrashFailure {
+  return isRecord(value) && hasExactKeys(value, ['bookId', 'title', 'code', 'message']) &&
+    isCanonicalUuidV4(value.bookId) && isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) &&
+    typeof value.code === 'string' && IPC_ERROR_CODES.has(value.code as IpcErrorCode) &&
+    isNonEmptyBoundedString(value.message, MAX_ERROR_MESSAGE_LENGTH)
+}
+
+function isEmptyTrashStatus(value: unknown): value is EmptyTrashStatus {
+  if (!isRecord(value) || !hasExactKeys(value, [
+    'taskId', 'state', 'total', 'processed', 'succeeded', 'failed', 'cancelled', 'failures',
+  ])) return false
+  if (!isTaskId(value.taskId) || !isTaskState(value.state) ||
+    !isEmptyTrashCount(value.total) || !isEmptyTrashCount(value.processed) ||
+    !isEmptyTrashCount(value.succeeded) || !isEmptyTrashCount(value.failed) ||
+    !isEmptyTrashCount(value.cancelled) || !Array.isArray(value.failures) ||
+    value.failures.length > MAX_EMPTY_TRASH_FAILURES ||
+    Object.keys(value.failures).length !== value.failures.length ||
+    !value.failures.every(isEmptyTrashFailure)) return false
+  return value.succeeded + value.failed === value.processed &&
+    value.processed + value.cancelled <= value.total &&
+    value.failures.length <= value.failed
 }
 
 function isTagIds(value: unknown): value is string[] {
@@ -622,6 +666,10 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return isRestoreBookRequest(value)
     case V1_IPC_CHANNELS.library.purgeBook:
       return isPurgeBookRequest(value)
+    case V1_IPC_CHANNELS.library.emptyTrash:
+      return isEmptyTrashRequest(value)
+    case V1_IPC_CHANNELS.library.emptyTrashStatus:
+      return isEmptyTrashStatusRequest(value)
     case V1_IPC_CHANNELS.library.organize:
       return isOrganizeRequest(value)
     case V1_IPC_CHANNELS.library.saveTag:
@@ -713,6 +761,11 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.library.purgeBook:
       return isPurgeBookRequest(request) && isResult(value, (candidate) => isRestoreBookRequest(candidate) &&
         candidate.bookId === request.bookId && candidate.deletedAt === request.deletedAt)
+    case V1_IPC_CHANNELS.library.emptyTrash:
+      return isEmptyTrashRequest(request) && isResult(value, isEmptyTrashStatus)
+    case V1_IPC_CHANNELS.library.emptyTrashStatus:
+      return isEmptyTrashStatusRequest(request) && isResult(value, (candidate) =>
+        isEmptyTrashStatus(candidate) && candidate.taskId === request.taskId)
     case V1_IPC_CHANNELS.library.tagPage:
       return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isTag))
     case V1_IPC_CHANNELS.library.organize: {

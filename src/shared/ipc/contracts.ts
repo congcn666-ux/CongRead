@@ -1,6 +1,6 @@
-import type { BookMetadata, BookMetadataSnapshot, BookRecord, BookStatus, ShelfBook, Tag, TaskSnapshot, TrashBook } from '../domain'
+import type { BookMetadata, BookMetadataSnapshot, BookRecord, BookStatus, ShelfBook, Tag, TaskSnapshot, TaskState, TrashBook } from '../domain'
 import type { Locator } from '../locator'
-import type { IpcResult } from './result'
+import type { IpcErrorCode, IpcResult } from './result'
 import type { SearchIndexStatus, SearchPage, SearchQueryInput } from '../search'
 
 export interface PageRequest {
@@ -55,6 +55,34 @@ export interface PurgeBookRequest extends RestoreBookRequest {
 }
 
 export type PurgeBookResponse = IpcResult<RestoreBookRequest>
+
+export interface EmptyTrashRequest {
+  confirmed: true
+}
+
+export interface EmptyTrashFailure {
+  bookId: string
+  title: string
+  code: IpcErrorCode
+  message: string
+}
+
+export interface EmptyTrashStatus {
+  taskId: string
+  state: TaskState
+  total: number
+  processed: number
+  succeeded: number
+  failed: number
+  cancelled: number
+  failures: EmptyTrashFailure[]
+}
+
+export type EmptyTrashResponse = IpcResult<EmptyTrashStatus>
+
+export interface EmptyTrashStatusRequest {
+  taskId: string
+}
 
 export interface OrganizeRequest {
   bookId: string

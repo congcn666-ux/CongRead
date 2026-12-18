@@ -5,7 +5,15 @@
 }
 .trash-content { max-width: 940px; margin: auto; }
 .trash-page .trash-back { margin-left: -8px; padding: 7px 8px; font-size: 14px; }
-.trash-content h1 { margin: 12px 0 24px; font: 600 clamp(26px, 3vw, 36px)/1.3 Georgia, "Songti SC", serif; }
+.trash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 24px;
+}
+.trash-content h1 { margin: 0; font: 600 clamp(26px, 3vw, 36px)/1.3 Georgia, "Songti SC", serif; }
 .trash-list {
   list-style: none;
   margin: 0 0 16px;
@@ -27,6 +35,26 @@
 .trash-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .trash-danger { color: var(--color-error); border-color: var(--color-error-border); }
 .trash-danger:hover { background: var(--color-error-surface); }
+.trash-empty-task {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-divider);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+.trash-empty-task-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.trash-empty-task progress { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--color-accent); }
+.trash-failure-list { margin-top: 12px; }
+.trash-failure-list p { margin: 0 0 8px; color: var(--color-error); font-size: 14px; }
+.trash-failure-list ul { list-style: none; margin: 0; padding: 0; }
+.trash-failure-list li { padding: 8px 0; border-top: 1px solid var(--color-divider); overflow-wrap: anywhere; }
+.trash-failure-list small { display: block; margin-top: 2px; color: var(--color-muted); }
 .trash-confirm { width: min(440px, calc(100% - 32px)); border-radius: 16px; border-width: 1px; padding: 24px; }
 .trash-confirm h2 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
 .trash-confirm p { font-size: 14px; line-height: 1.7; color: var(--color-muted); }

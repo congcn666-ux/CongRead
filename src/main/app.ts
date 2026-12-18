@@ -200,7 +200,7 @@ app.whenReady().then(async () => {
       ? (id, encoding, signal, confirmedRevision) => switchEncoding(
         userData, storage.repositories, __dirname, id, encoding, signal, confirmedRevision,
       )
-      : undefined, bookId => chaptersCommitted(bookId), bookId => bookTrashed(bookId))
+      : undefined, bookId => chaptersCommitted(bookId), bookId => bookTrashed(bookId), coordinator)
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
