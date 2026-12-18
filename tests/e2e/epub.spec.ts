@@ -11,7 +11,7 @@ const executablePath = packaged
   ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe')
   : (require('electron') as string)
 
-async function launchApp(profile: string): Promise<{ app: ElectronApplication; page: Page }> {
+async function launchApp(profile: string, importPath = ''): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     executablePath,
     args: packaged ? [] : [root],
@@ -19,12 +19,93 @@ async function launchApp(profile: string): Promise<{ app: ElectronApplication; p
       ...process.env,
       CONGREAD_E2E_MODE: '1',
       CONGREAD_E2E_USER_DATA: profile,
-      CONGREAD_E2E_IMPORT_PATH: '',
+      CONGREAD_E2E_IMPORT_PATH: importPath,
     },
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page }
+}
+
+for (const format of ['txt', 'epub'] as const) {
+  test(`分页边界 ${format} 长段缩放后连续往返不漏行${format === 'epub' ? '，图片完整显示' : ''}`, async ({}, info) => {
+    const text = '潮声穿过薄雾，远方的灯塔照亮回家的路。'.repeat(260)
+    const source = info.outputPath('分页样书.' + format)
+    await mkdir(path.dirname(source), { recursive: true })
+    await writeFile(source, format === 'txt' ? text : fixtureZip(epubEntries('epub3').map(([name, data]) => {
+      if (name === 'OPS/text/a.xhtml') return [name, String(data).replace('潮水在石阶上写了一行字。', text)] as const
+      if (name === 'OPS/book.css') return [name, data + ' img { width: 350px; height: 920px; }'] as const
+      return [name, data] as const
+    })))
+    const { app, page } = await launchApp(info.outputPath('profile'), source)
+    try {
+      await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+      await page.getByRole('button', { name: format === 'txt' ? '打开《分页样书》' : '打开《潮声手记》' }).press('Enter')
+      await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+      await page.getByRole('radio', { name: '左右分页' }).press('Enter')
+      await expect(page.getByRole('radio', { name: '左右分页' })).toBeEnabled()
+      await page.getByRole('radio', { name: '左右分页' }).press('Escape')
+      const scroll = page.getByTestId('reader-scroll')
+      const next = page.getByRole('button', { name: '下一页', exact: true })
+      const prev = page.getByRole('button', { name: '上一页', exact: true })
+      await expect(next).toBeEnabled()
+      for (const [w, h] of [[850, 640], [1040, 780], [900, 650]] as const) {
+        await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0]!.setSize(width, height),
+          [w, h] as const)
+      }
+      await scroll.evaluate(async () => {
+        for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame)
+      })
+      await expect(prev).toBeDisabled()
+      await expect(next).toBeEnabled()
+      const starts: number[] = []
+      const lines: number[] = []
+      let images = 0
+      const total = Number((await page.getByTestId('reader-page-footer').innerText()).match(/\/ (\d+) 页/)?.[1])
+      expect(total).toBeGreaterThan(3)
+      expect(total).toBeLessThan(60)
+      for (let i = 1; i <= total; i++) {
+        await expect(page.getByTestId('reader-page-footer')).toContainText(`第 ${i} / ${total} 页`)
+        const result = await scroll.evaluate(el => {
+          const top = el.getBoundingClientRect().top
+          const bottom = top + el.clientHeight - parseFloat(el.style.getPropertyValue('--paged-bottom-clip'))
+          const rects = Array.from(el.querySelectorAll('.text-block,.congread-epub-content p')).flatMap(p => {
+            const range = document.createRange()
+            range.selectNodeContents(p)
+            return Array.from(range.getClientRects()).filter(r => r.width > 1)
+          })
+          const images = Array.from(el.querySelectorAll('img'), img => img.getBoundingClientRect())
+          const inside = (r: DOMRect) => r.top >= top - 1 && r.bottom <= bottom + 1
+          return {
+            top: el.scrollTop, lines: rects.flatMap((r, index) => inside(r) ? [index] : []), count: rects.length,
+            images: images.filter(r => inside(r) && r.height > 100).length,
+            cut: [...rects, ...images].filter(r => r.bottom > top + 1 && r.top < bottom - 1 && !inside(r)).length,
+          }
+        })
+        expect(result.cut, JSON.stringify(result)).toBe(0)
+        expect(result.top).toBeGreaterThan(starts.at(-1) ?? -1)
+        starts.push(result.top)
+        lines.push(...result.lines)
+        images += result.images
+        if (result.images) await expect.poll(() => scroll.locator('img').evaluate((img: HTMLImageElement) =>
+          img.complete && img.naturalWidth === 1)).toBe(true)
+        if (i < total) await scroll.press(i % 2 ? 'PageDown' : 'ArrowRight')
+        else {
+          expect(result.count).toBeGreaterThan(80)
+          expect(lines).toEqual(Array.from({ length: result.count }, (_, index) => index))
+        }
+      }
+      expect(images).toBe(format === 'epub' ? 1 : 0)
+      await expect(next).toBeDisabled()
+      await scroll.press('PageDown')
+      for (const start of starts.reverse()) {
+        expect(await scroll.evaluate(el => el.scrollTop)).toBe(start)
+        await scroll.press('PageUp')
+      }
+      await expect(prev).toBeDisabled()
+      expect(await scroll.evaluate(el => el.scrollTop)).toBe(0)
+    } finally { await app.close() }
+  })
 }
 
 function customEpub(sample: EpubCase, title: string): Buffer {
