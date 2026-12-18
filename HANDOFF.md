@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f18-backup-restore` 已完成 [F18-10](docs/tasks/f18-backup-restore.md)，实现 `b3a06d8`。
+分支 `codex/f19-epub` 已完成 [F19-01](docs/tasks/f19-epub.md)，实现 `fb6e4a7`。
 
 ## 工作现场
 
-补充确认后候选库、资源或自动快照损坏，冲突合并中断及已提交资源冷启动清理测试。F18-09 已核对远端 b6fb7da。
+按技术方案 7.4 生成确定性、自建 EPUB 2/3 样本，供后续容器、安全、解析和桌面回归复用。
 
 ## 验证与阻塞
 
-专项 69 项通过，搜索回车后重复查询已修复（f34eb30）。批注 E2E 首次等待样书超时，单独复跑及完整 npm run verify 均通过（2366 项 Vitest、文档、85 项桌面测试和搜索基准）。资源发布需文件系统支持硬链接。
+EPUB 专项 14 项、PNG 分块 CRC 和 npm run verify 通过（2377 项 Vitest、文档、85 项桌面测试、搜索基准）。
 
 
 
 ## 下一步
 
-核对分支同步后切换到 [F19 EPUB](docs/tasks/f19-epub.md)，从 F19-01 自建样本矩阵开始。
+推进 F19-02 ZIP 边界校验，待运行专项及 npm run verify。
 
 ## 持续约束
 
