@@ -5,6 +5,7 @@ import { BatchStatus } from './BatchStatus'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
 import { TrashPage } from './TrashPage'
+import { LibrarySearchPage } from './LibrarySearchPage'
 import type { RestoreBookRequest } from '../../shared/ipc'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
 import { ShelfFilters } from '../features/library/ShelfFilters'
@@ -30,8 +31,10 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
   const [details, setDetails] = useState<Book | null>(null)
   const [showTrash, setShowTrash] = useState(false)
+  const searchButton = useRef<HTMLButtonElement>(null)
   const trashButton = useRef<HTMLButtonElement>(null)
   const [undo, setUndo] = useState<{ title: string; request: RestoreBookRequest } | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -52,14 +55,26 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     }, 10_000)
     return () => clearTimeout(timer)
   }, [undo])
-  const drop = useShelfDrop(showTrash || loading || !!editing || !!details)
+  const drop = useShelfDrop(showTrash || showSearch || loading || !!editing || !!details)
   useEffect(() => {
-    if (showTrash || showStats || editing || details || loading) return
+    if (showTrash || showStats || showSearch || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
       else setError('未收到本地文件，请拖入 TXT 文件或文件夹。')
     })
-  }, [showTrash, showStats, editing, details, loading, importBook, setError])
+  }, [showTrash, showStats, showSearch, editing, details, loading, importBook, setError])
+  useEffect(() => {
+    if (showTrash || showStats || showSearch || editing || details) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setUndo(null)
+        setShowSearch(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showTrash, showStats, showSearch, editing, details])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
@@ -97,6 +112,15 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     setUndo(null)
   }
 
+  if (showSearch) return <LibrarySearchPage
+    books={books}
+    onSelectHit={hit => { void openBook(hit.bookId) }}
+    onBack={() => {
+      setShowSearch(false)
+      requestAnimationFrame(() => searchButton.current?.focus())
+    }}
+  />
+
   if (showTrash) return <TrashPage onRestored={refreshShelf} onBack={() => {
     setShowTrash(false)
     requestAnimationFrame(() => trashButton.current?.focus())
@@ -117,6 +141,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
         <div className="library-actions">
+          <button type="button" ref={searchButton} className="secondary-button" disabled={loading || restoring}
+            onClick={() => { setUndo(null); setShowSearch(true) }}>全库搜索</button>
           <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}
             onClick={() => { setUndo(null); setShowTrash(true) }}>回收站</button>
           <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
