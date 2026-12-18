@@ -332,3 +332,108 @@ test('按需渲染仅加载千页文档可见页附近，缩放取消过期任�
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
   } finally { await app.close() }
 })
+
+test('千页样本在有限 LRU 页面缓存下受控淘汰并释放资源，回看被淘汰页仍可准确重绘', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const result = await page.evaluate(async largeSource => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+
+      const waitUntil = async (predicate: () => boolean, timeoutMs = 10_000) => {
+        const deadline = performance.now() + timeoutMs
+        while (!predicate()) {
+          if (performance.now() > deadline) throw new Error('等待千页缓存验证超时')
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      }
+
+      const session = engine.openPdf(new TextEncoder().encode(largeSource))
+      try {
+        const doc = await session.ready
+        let realCleanupSucceeded = 0
+        const trackedDoc: import('../../src/renderer/features/pdf/renderer').PdfDocumentLike<any> = {
+          numPages: doc.numPages,
+          cleanup: (keepLoadedFonts?: boolean) => doc.cleanup(keepLoadedFonts),
+          async getPage(pageNumber: number) {
+            const pdfPage = await doc.getPage(pageNumber)
+            const originalCleanup = pdfPage.cleanup.bind(pdfPage)
+            pdfPage.cleanup = (resetStats?: boolean) => {
+              const ok = originalCleanup(resetStats)
+              if (ok) realCleanupSucceeded += 1
+              return ok
+            }
+            return pdfPage
+          },
+        }
+
+        const maxCachedPages = 6
+        const maxCachedBytes = 2 * 1024 * 1024
+        const controller = new engine.PdfPageRenderController(trackedDoc, {
+          scale: 1,
+          devicePixelRatio: 1,
+          overscan: 1,
+          maxConcurrentRenders: 3,
+          maxCachedPages,
+          maxCachedBytes,
+        })
+
+        const canvases = new Map<number, HTMLCanvasElement>()
+        const visit = async (center: number) => {
+          const targets = [center - 1, center, center + 1].filter(i => i >= 0 && i < doc.numPages)
+          for (const index of targets) {
+            let canvas = canvases.get(index)
+            if (!canvas) {
+              canvas = document.createElement('canvas')
+              canvases.set(index, canvas)
+            }
+            controller.attachCanvas(index, canvas)
+          }
+          controller.setWindow([center], 1)
+          await waitUntil(() => targets.every(index => controller.getPageState(index).status === 'rendered'))
+        }
+
+        // 在 1,000 页范围内跨区间翻阅 15 个窗口（覆盖第 1 页至第 1,000 页）
+        const checkpoints = [0, 50, 120, 200, 280, 360, 440, 500, 580, 660, 740, 820, 900, 960, 999]
+        for (const center of checkpoints) {
+          await visit(center)
+        }
+        const midStats = controller.getCacheStats()
+
+        // 回看最初已被淘汰的第 1 页，确认可无错重新加载并渲染
+        await visit(0)
+        const revisitedCanvas = canvases.get(0)!
+        const revisitedSize = [revisitedCanvas.width, revisitedCanvas.height]
+        const revisitedState = controller.getPageState(0).status
+
+        controller.dispose()
+        const finalStats = controller.getCacheStats()
+        return {
+          maxCachedPages,
+          maxCachedBytes,
+          midStats,
+          realCleanupSucceeded,
+          revisitedSize,
+          revisitedState,
+          finalStats,
+        }
+      } finally {
+        await session.close()
+      }
+    }, pdfFixture('large'))
+
+    expect(result.midStats.pageCount).toBeLessThanOrEqual(result.maxCachedPages)
+    expect(result.midStats.peakPageCount).toBeLessThanOrEqual(result.maxCachedPages)
+    expect(result.midStats.estimatedBytes).toBeLessThanOrEqual(result.maxCachedBytes)
+    expect(result.midStats.peakEstimatedBytes).toBeLessThanOrEqual(result.maxCachedBytes)
+    expect(result.midStats.evictions).toBeGreaterThanOrEqual(20)
+    expect(result.midStats.cleanupCount).toBeGreaterThanOrEqual(result.midStats.evictions)
+    expect(result.realCleanupSucceeded).toBeGreaterThanOrEqual(20)
+    expect(result.revisitedState).toBe('rendered')
+    expect(result.revisitedSize).toEqual([180, 100])
+    expect(result.finalStats.pageCount).toBe(0)
+    expect(result.finalStats.estimatedBytes).toBe(0)
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
+  } finally { await app.close() }
+})

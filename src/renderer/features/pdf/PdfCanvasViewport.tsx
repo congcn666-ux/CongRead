@@ -15,6 +15,8 @@ export interface PdfCanvasViewportProps<V extends PdfViewportLike = PdfViewportL
   readonly visiblePages: readonly number[]
   readonly overscan?: number
   readonly devicePixelRatio?: number
+  readonly maxCachedPages?: number
+  readonly maxCachedBytes?: number
   readonly defaultPageSize?: { readonly width: number; readonly height: number }
   readonly onControllerReady?: (controller: PdfPageRenderController<V> | null) => void
 }
@@ -81,6 +83,8 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
   visiblePages,
   overscan = DEFAULT_PDF_OVERSCAN,
   devicePixelRatio,
+  maxCachedPages,
+  maxCachedBytes,
   defaultPageSize = DEFAULT_PLACEHOLDER,
   onControllerReady,
 }: PdfCanvasViewportProps<V>) {
@@ -88,8 +92,8 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
   const [, setRevision] = useState(0)
   const [controller, setController] = useState<PdfPageRenderController<V> | null>(null)
 
-  const initialConfigRef = useRef({ scale, effectiveDpr, overscan, visiblePages })
-  initialConfigRef.current = { scale, effectiveDpr, overscan, visiblePages }
+  const initialConfigRef = useRef({ scale, effectiveDpr, overscan, visiblePages, maxCachedPages, maxCachedBytes })
+  initialConfigRef.current = { scale, effectiveDpr, overscan, visiblePages, maxCachedPages, maxCachedBytes }
   const readyCallbackRef = useRef(onControllerReady)
   readyCallbackRef.current = onControllerReady
 
@@ -99,12 +103,20 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
       readyCallbackRef.current?.(null)
       return
     }
-    const { scale: initialScale, effectiveDpr: initialDpr, overscan: initialOverscan, visiblePages: initialVisible } =
-      initialConfigRef.current
+    const {
+      scale: initialScale,
+      effectiveDpr: initialDpr,
+      overscan: initialOverscan,
+      visiblePages: initialVisible,
+      maxCachedPages: initialMaxPages,
+      maxCachedBytes: initialMaxBytes,
+    } = initialConfigRef.current
     const next = new PdfPageRenderController(document, {
       scale: initialScale,
       devicePixelRatio: initialDpr,
       overscan: initialOverscan,
+      maxCachedPages: initialMaxPages,
+      maxCachedBytes: initialMaxBytes,
     })
     next.setWindow(initialVisible, initialOverscan)
     const unsubscribe = next.subscribe(() => setRevision(v => v + 1))

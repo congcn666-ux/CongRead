@@ -1,4 +1,11 @@
 import { PdfError, pdfError } from '../../../shared/pdf/inspection'
+import {
+  DEFAULT_PDF_CACHE_MAX_BYTES,
+  DEFAULT_PDF_CACHE_MAX_PAGES,
+  PdfPageCache,
+  estimateCanvasBytes,
+  type PdfPageCacheStats,
+} from './cache'
 
 export const DEFAULT_PDF_OVERSCAN = 1
 export const MIN_PDF_SCALE = 0.25
@@ -33,6 +40,7 @@ export interface PdfPageLike<V extends PdfViewportLike = PdfViewportLike> {
 export interface PdfDocumentLike<V extends PdfViewportLike = PdfViewportLike> {
   readonly numPages: number
   getPage(pageNumber: number): Promise<PdfPageLike<V>>
+  cleanup?(keepLoadedFonts?: boolean): Promise<unknown>
 }
 
 export type PdfPageRenderStatus = 'idle' | 'rendering' | 'rendered' | 'error'
@@ -68,7 +76,10 @@ export interface PdfPageRenderControllerOptions<V extends PdfViewportLike = PdfV
   readonly overscan?: number
   readonly maxConcurrentRenders?: number
   readonly maxCanvasPixels?: number
-  /** Hook for F21-05 page cache integration; defaults to doc.getPage(pageIndex + 1). */
+  readonly maxCachedPages?: number
+  readonly maxCachedBytes?: number
+  readonly cache?: PdfPageCache<V>
+  /** Custom page loader override; defaults to the bounded PdfPageCache. */
   readonly loadPage?: (pageIndex: number) => Promise<PdfPageLike<V>>
 }
 
@@ -187,6 +198,8 @@ function idleState(pageIndex: number): PdfPageRenderState {
  */
 export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike> {
   readonly #doc: PdfDocumentLike<V>
+  readonly #cache: PdfPageCache<V>
+  readonly #ownsCache: boolean
   readonly #loadPage: (pageIndex: number) => Promise<PdfPageLike<V>>
   readonly #maxConcurrent: number
   readonly #maxCanvasPixels: number
@@ -206,7 +219,12 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
 
   constructor(doc: PdfDocumentLike<V>, options: PdfPageRenderControllerOptions<V> = {}) {
     this.#doc = doc
-    this.#loadPage = options.loadPage ?? ((pageIndex) => doc.getPage(pageIndex + 1))
+    this.#ownsCache = !options.cache
+    this.#cache = options.cache ?? new PdfPageCache(doc, {
+      maxPages: options.maxCachedPages ?? DEFAULT_PDF_CACHE_MAX_PAGES,
+      maxBytes: options.maxCachedBytes ?? DEFAULT_PDF_CACHE_MAX_BYTES,
+    })
+    this.#loadPage = options.loadPage ?? ((pageIndex) => this.#cache.acquire(pageIndex))
     this.#scale = clampPdfScale(options.scale ?? 1)
     this.#devicePixelRatio = normalizeDpr(options.devicePixelRatio ?? 1)
     this.#overscan = normalizeOverscan(options.overscan ?? DEFAULT_PDF_OVERSCAN)
@@ -226,6 +244,10 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
 
   getPageState(pageIndex: number): PdfPageRenderState {
     return this.#entries.get(pageIndex)?.state ?? idleState(pageIndex)
+  }
+
+  getCacheStats(): PdfPageCacheStats {
+    return this.#cache.getStats()
   }
 
   getStats(): PdfRenderStats {
@@ -266,6 +288,7 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
       if (this.#cancelEntry(entry, true)) changed = true
       if (!entry.canvas) this.#entries.delete(pageIndex)
     }
+    this.#cache.setPinnedPages(nextWindow)
 
     if (changed) this.#notify()
     this.#pump()
@@ -338,6 +361,8 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
     }
     this.#entries.clear()
     this.#listeners.clear()
+    if (this.#ownsCache) this.#cache.dispose()
+    else this.#cache.setPinnedPages([])
   }
 
   #renderKey(): string {
@@ -378,6 +403,7 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
     }
     if (resetCanvas || entry.state.status === 'error') {
       if (resetCanvas && entry.canvas && !entry.inFlight) clearCanvasBackingStore(entry.canvas)
+      if (resetCanvas) this.#cache.clearCanvasAccounting(entry.state.pageIndex)
       entry.state = idleState(entry.state.pageIndex)
     }
     return wasActive || hadState
@@ -471,6 +497,17 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
         cssHeight: dimensions.cssHeight,
         error: null,
       }
+      this.#cache.recordRenderedCanvas(
+        pageIndex,
+        estimateCanvasBytes(dimensions.pixelWidth, dimensions.pixelHeight),
+        () => {
+          if (entry.canvas === targetCanvas && !entry.inFlight) {
+            clearCanvasBackingStore(targetCanvas)
+            entry.renderedKey = null
+            entry.state = idleState(pageIndex)
+          }
+        },
+      )
       this.#completedCount += 1
       this.#notify()
     })()
@@ -496,6 +533,7 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
         this.#activeCount = Math.max(0, this.#activeCount - 1)
         if (!this.#disposed && !this.#windowSet.has(pageIndex) && entry.canvas === targetCanvas) {
           clearCanvasBackingStore(targetCanvas)
+          this.#cache.clearCanvasAccounting(pageIndex)
         }
         if (!this.#disposed) this.#pump()
       })
