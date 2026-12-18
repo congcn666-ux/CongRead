@@ -70,8 +70,8 @@ export function withSqliteChapterIncrementalSources(source: IncrementalIndexSour
   }
 }
 
-/** Maintenance source for committed chapter and annotation rows. */
-export function createChapterOnlyIncrementalIndexSource(
+/** Maintenance source for committed titles, chapters, annotations and tags. */
+export function createMetadataIncrementalIndexSource(
   library: Pick<LibraryRepositoryContract, 'getIndexFactSnapshot'>,
   chapters: (bookId: string) => ChapterSearchSources): IncrementalIndexSource {
   const source: IncrementalIndexSource = {
@@ -79,7 +79,11 @@ export function createChapterOnlyIncrementalIndexSource(
       const book = library.getIndexFactSnapshot(update.bookId)
       if (book.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持章节索引。')
       return { facts: { bookId: book.id, contentHash: book.contentHash, contentLength: book.contentLength,
-        format: 'txt', revision: book.revision }, documents: [] }
+        format: 'txt', revision: book.revision },
+        documents: update.fields.includes('title') ? [{ field: 'title', source: {
+          id: `${book.id}:title`, bookId: book.id, text: book.title,
+          locator: { schemaVersion: 1, format: 'txt', offset: 0 },
+        } }] : [] }
     },
     isCurrent(stamp) {
       try { return library.getIndexFactSnapshot(stamp.bookId).revision === stamp.revision } catch { return false }

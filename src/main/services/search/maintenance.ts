@@ -9,7 +9,7 @@ import { MAX_INDEX_BOOK_PAGE } from './index-facts'
 import { createRebuildIndexProcessor } from './rebuild-processor'
 import { verifyPublishedSearchCache } from './verify-cache'
 import type { ChapterSearchSources } from './chapter-sources'
-import { createChapterOnlyIncrementalIndexSource, createIncrementalIndexProcessor } from './incremental-processor'
+import { createMetadataIncrementalIndexSource, createIncrementalIndexProcessor } from './incremental-processor'
 import { SearchCacheFiles } from './cache-files'
 import { ReadOnlySearchConnection } from './read-only-connection'
 import { SearchRepository } from './repository'
@@ -41,7 +41,7 @@ export class SearchMaintenance {
   private readonly owned = new Set<string>()
   private readonly rebuild: PostImportProcessor
   private readonly verify: typeof verifyPublishedSearchCache
-  private readonly refreshChapters: ReturnType<typeof createIncrementalIndexProcessor> | null
+  private readonly refreshMetadata: ReturnType<typeof createIncrementalIndexProcessor> | null
   private readonly unsubscribe: () => void
   private batch: { readonly controller: AbortController; readonly handle: SearchMaintenanceBatch } | null = null
   private disposed = false
@@ -53,8 +53,8 @@ export class SearchMaintenance {
     this.rebuild = options.rebuild ?? createRebuildIndexProcessor(userData, library, workerFile,
       { chapters: options.chapters })
     this.verify = options.verify ?? verifyPublishedSearchCache
-    this.refreshChapters = options.chapters ? createIncrementalIndexProcessor(userData, workerFile,
-      createChapterOnlyIncrementalIndexSource(library, options.chapters), { retainPrevious: true }) : null
+    this.refreshMetadata = options.chapters ? createIncrementalIndexProcessor(userData, workerFile,
+      createMetadataIncrementalIndexSource(library, options.chapters), { retainPrevious: true }) : null
     this.unsubscribe = coordinator.subscribe((snapshots) => {
       const retained = new Map(snapshots.map((snapshot) => [snapshot.id, snapshot]))
       for (const id of this.owned) if (!active(retained.get(id) ?? null)) this.owned.delete(id)
@@ -124,25 +124,28 @@ export class SearchMaintenance {
       }
     }
     current(); progress(3)
-    if (mode === 'check' && this.refreshChapters) {
+    if (mode === 'check' && this.refreshMetadata) {
       let enteredCommit = false
       try {
-        // The chapter-inclusive check failed. First prove the retained body/title independently.
-        const verified = await this.verify(this.userData, this.workerFile, facts, context.signal,
-          () => progress(3))
-        current()
-        if (verified) {
-          const cache = await SearchCacheFiles.open(this.userData)
-          const published = await cache.inspectPublished(job.bookId)
-          if (published) {
-            const reader = new ReadOnlySearchConnection(published.filename)
-            let generation: string
-            try { generation = new SearchRepository(reader, { readOnly: true }).getGeneration() }
-            finally { reader.close() }
+        const cache = await SearchCacheFiles.open(this.userData)
+        const published = await cache.inspectPublished(job.bookId)
+        if (published) {
+          const reader = new ReadOnlySearchConnection(published.filename)
+          let generation: string, title: string
+          try {
+            generation = new SearchRepository(reader, { readOnly: true }).getGeneration()
+            const row = reader.run(db => db.prepare(
+              "SELECT body FROM search_chunks WHERE book_id=? AND field='title' AND length(body)<=1000 LIMIT 1"
+            ).get(job.bookId))
+            title = typeof row?.body === 'string' ? row.body : facts.title
+          } finally { reader.close() }
+          // Check the previous title before replacement. Publication verifies the new facts.
+          current()
+          if (await this.verify(this.userData, this.workerFile, { ...facts, title }, context.signal, () => progress(3))) {
             current()
-            await this.refreshChapters({ bookId: job.bookId, contentHash: facts.contentHash,
+            await this.refreshMetadata({ bookId: job.bookId, contentHash: facts.contentHash,
               expectedContentHash: facts.contentHash, expectedGeneration: generation,
-              fields: ['chapter', ...(chapters?.marks ? ['note' as const] : []), ...(chapters?.tags ? ['tag' as const] : [])] }, {
+              fields: [...(title !== facts.title ? ['title' as const] : []), 'chapter', ...(chapters?.marks ? ['note' as const] : []), ...(chapters?.tags ? ['tag' as const] : [])] }, {
               signal: context.signal,
               reportProgress: () => context.reportProgress({ completedUnits: 3, totalUnits: 9 }),
               enterCommit: () => { enteredCommit = true; current(); return context.enterCommit() },

@@ -53,7 +53,7 @@ export function coverHandler(profile: string, repositories: RepositoryContext | 
       return preview(null)
     } catch (error) {
       if (error instanceof AppError && error.code === 'INVALID_REQUEST') {
-        return { ok: false, error: { code: 'INVALID_REQUEST', message: error.message } }
+        return { ok: false, error: { code: 'INVALID_REQUEST', message: '封面无效，请选择不超过 8 MiB、800 万像素、单边 8192 像素的 PNG 或 JPEG。' } }
       }
       return { ok: false, error: { code: 'STORAGE_FAILED', message: '无法读取或保存封面，请检查图片后重试。' } }
     } finally {

@@ -76,6 +76,21 @@ async function fixture() {
   return { context, book, text, chapters, cache, adapted, current, request, rows, published }
 }
 
+it('编辑与恢复书名走增量发布，保留正文和目录', async () => {
+  const f = await fixture(), tasks = new TaskCoordinator()
+  const before = f.rows().filter(row => row.field !== 'title')
+  const maintenance = new SearchMaintenance(userData, f.context.library, workerFile, tasks,
+    { chapters: f.chapters, rebuild: async () => { throw new Error('不应全量重建') } })
+  try {
+    for (const metadata of [{ title: '溪谷新书名', author: '作者', description: null }, null]) {
+      f.context.books.setMetadata(f.book.id, metadata)
+      expect(await maintenance.startAll('check').done).toMatchObject({ succeeded: 1 })
+      expect(f.rows().filter(row => row.field === 'title').map(row => row.body)).toEqual([metadata?.title ?? f.book.title])
+      expect(f.rows().filter(row => row.field !== 'title')).toEqual(before)
+    }
+  } finally { maintenance.dispose(); await tasks.beginShutdown() }
+})
+
 it('标签增量替换保留正文、书名和章节，改名后只留下新词，删除后清空', async () => {
   const f = await fixture()
   const bookId = f.book.id
@@ -235,7 +250,7 @@ it('维护检查仅刷新章节字段，保留正文/书名行和旧缓存字节
   } finally { maintenance.dispose(); await tasks.beginShutdown() }
 })
 
-it.each(['old-schema', 'stale-title'] as const)('维护增量遇到 %s 时在提交前全量修复，保留原缓存', async (mode) => {
+it.each(['old-schema', 'stale-title'] as const)('维护增量遇到 %s 时在提交前修复，保留原缓存', async (mode) => {
   const f = await fixture(), previous = await f.published()
   if (mode === 'old-schema') {
     const writer = new DatabaseConnection(previous.filename, 1000, 'DELETE').open()
