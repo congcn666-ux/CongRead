@@ -184,7 +184,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
   const effectiveReadingMode = visibleContent ? resolveEffectiveReadingMode(visibleContent.book.format, readingMode) : 'scroll'
   const isPaged = effectiveReadingMode === 'paged'
+  const layoutAnchor = useRef<{ content: BookContent; locator: Locator; revision: number; generation?: number } | null>(null)
   const pagination = useReflowPagination({
+    onReflow(generation) {
+      if (!visibleContent) return
+      const previous = layoutAnchor.current
+      const locator = previous?.content === visibleContent && previous.revision === scrollRevisionRef.current
+        ? previous.locator
+        : visibleContent.epub ? pendingEpubLocatorRef.current : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
+      if (!locator) return
+      if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
+      layoutAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current, generation }
+    },
     enabled: isPaged,
     bookKey: visibleContent ? `${visibleContent.book.id}:${visibleContent.book.contentHash}` : null,
     isEpub: Boolean(visibleContent?.epub),
@@ -444,33 +455,33 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     return () => cancelAnimationFrame(frame)
   }, [blocks, content, virtualizer, selectedBookId, positionAt])
 
-  const modeAnchor = useRef<{ content: BookContent; locator: Locator; revision: number } | null>(null)
   const lastLayout = useRef({ content: visibleContent, isPaged })
   const captureModeAnchor = () => {
     if (!visibleContent) return
     const locator = visibleContent.epub
       ? epubViewRef.current?.getCurrentLocator() ?? pendingEpubLocatorRef.current
       : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
-    if (locator) modeAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current }
+    if (locator) layoutAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current }
   }
 
   useLayoutEffect(() => {
     const previous = lastLayout.current
     lastLayout.current = { content: visibleContent, isPaged }
     if (!visibleContent || previous.content !== visibleContent) {
-      modeAnchor.current = null
+      layoutAnchor.current = null
       return
     }
     // A failed settings write can roll back the mode without a second button click.
-    if (previous.isPaged !== isPaged && !modeAnchor.current) captureModeAnchor()
-    const pending = modeAnchor.current
+    if (previous.isPaged !== isPaged && !layoutAnchor.current) captureModeAnchor()
+    const pending = layoutAnchor.current
     if (!pending) return
     if (pending.content !== visibleContent || pending.revision !== scrollRevisionRef.current) {
-      modeAnchor.current = null
+      layoutAnchor.current = null
       return
     }
-    if (isPaged && (!pagination.snapshot || pagination.snapshot.calculating)) return
-    modeAnchor.current = null
+    if (isPaged && (!pagination.snapshot || pagination.snapshot.calculating ||
+      (pending.generation !== undefined && pending.generation !== pagination.snapshot.generation))) return
+    layoutAnchor.current = null
     const { locator } = pending
     const revision = ++scrollRevisionRef.current
     const alignPage = () => {
@@ -498,7 +509,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const article = scrollElementRef.current?.querySelector('article')
     if (!visibleContent || !article) return
     if (visibleContent.epub) {
-      if (!initial && pendingEpubLocatorRef.current) {
+      if (!isPaged && !initial && pendingEpubLocatorRef.current) {
         const targetLocator = pendingEpubLocatorRef.current
         const frame = requestAnimationFrame(() => { epubViewRef.current?.scrollToLocator(targetLocator) })
         return () => cancelAnimationFrame(frame)
@@ -510,10 +521,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       const revision = scrollRevisionRef.current
       const anchor = pendingAnchorRef.current
       // A taller viewport can clamp scrollTop before the first measurement.
-      if (anchor > 0) exactAnchorRef.current = true
-      reflowRevisionRef.current = anchor > 0 ? revision : null
+      // In paged mode the latest pagination generation owns position restoration.
+      if (!isPaged) {
+        if (anchor > 0) exactAnchorRef.current = true
+        reflowRevisionRef.current = anchor > 0 ? revision : null
+        if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
+      }
       if (frame !== null) cancelAnimationFrame(frame)
-      if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
       frame = requestAnimationFrame(() => {
         frame = null
         // Drop stale offscreen estimates, then restore mounted heights even if
@@ -526,7 +540,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           if (height > 0) virtualizer.resizeItem(index, height)
         }
         virtualizer.getTotalSize()
-        if (revision !== scrollRevisionRef.current) return
+        if (isPaged || revision !== scrollRevisionRef.current) return
         if (anchor > 0) positionAt(anchor, revision)
         else virtualizer.scrollToIndex(0, { align: 'start' })
       })
@@ -543,7 +557,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       resize?.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [visibleContent, immersive, fullscreen, typography.fontFamily, typography.fontSize, typography.lineHeight,
+  }, [visibleContent, isPaged, immersive, fullscreen, typography.fontFamily, typography.fontSize, typography.lineHeight,
     typography.paragraphSpacing, typography.contentWidth, typography.textAlign])
 
   useEffect(() => {
@@ -577,7 +591,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
-    if (modeAnchor.current?.revision === scrollRevisionRef.current) return
+    if (layoutAnchor.current?.revision === scrollRevisionRef.current) return
     if (isPaged) pagination.syncToScrollTop(scrollElement.scrollTop)
     if (content?.epub) {
       const position = epubViewRef.current?.getVisiblePosition()

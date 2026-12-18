@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ReaderTypography } from '../../../shared/reader-typography'
 import {
   PaginationScheduler,
@@ -24,6 +24,7 @@ export interface UseReflowPaginationOptions {
   readonly isEpub: boolean
   readonly scrollRef: RefObject<HTMLDivElement | null>
   readonly typography: ReaderTypography
+  readonly onReflow?: (generation: number) => void
   readonly contentVersion: number
 }
 
@@ -46,7 +47,12 @@ export function useReflowPagination({
   scrollRef,
   typography,
   contentVersion,
+  onReflow,
 }: UseReflowPaginationOptions): ReflowPaginationController {
+  const beforeReflow = useRef(onReflow)
+  useLayoutEffect(() => { beforeReflow.current = onReflow })
+  const measuredBook = useRef<string | null>(null)
+  const measuring = useRef(false)
   const schedulerRef = useRef<PaginationScheduler | null>(null)
   if (!schedulerRef.current) schedulerRef.current = new PaginationScheduler()
 
@@ -94,6 +100,8 @@ export function useReflowPagination({
     const scheduler = schedulerRef.current!
     if (!enabled || !bookKey) {
       scheduler.cancel()
+      measuredBook.current = null
+      measuring.current = false
       exactPagesRef.current = null
       setSnapshot(null)
       return
@@ -101,17 +109,21 @@ export function useReflowPagination({
     const scroll = scrollRef.current
     if (!scroll) return
 
+    const nextGeneration = scheduler.currentGeneration + 1
+    if (measuredBook.current === bookKey) beforeReflow.current?.(nextGeneration)
+    measuredBook.current = bookKey
+    measuring.current = true
     const initialViewport = Math.max(1, scroll.clientHeight)
     setViewportHeightPx(initialViewport)
 
     setSnapshot(prev => prev
-      ? Object.freeze({ ...prev, calculating: true, generation: scheduler.currentGeneration + 1 })
+      ? Object.freeze({ ...prev, calculating: true, generation: nextGeneration })
       : buildPaginationSnapshot({
         scrollTop: scroll.scrollTop,
         viewportHeight: initialViewport,
         contentHeight: Math.max(initialViewport, documentHeight(scroll)),
         calculating: true,
-        generation: scheduler.currentGeneration + 1,
+        generation: nextGeneration,
       }))
 
     scheduler.schedule((isCancelled, generation) => {
@@ -136,13 +148,14 @@ export function useReflowPagination({
       setTailSpace(last ? Math.max(0, Math.ceil(last.startTop + viewportHeight - contentHeight)) : 0)
       exactPagesRef.current = exactPages
       const next = measureCurrentSnapshot(el, el.scrollTop, exactPages, generation)
+      measuring.current = false
       setSnapshot(next)
       return next
     })
   }, [bookKey, enabled, isEpub, measureCurrentSnapshot, scrollRef])
 
   const syncToScrollTop = useCallback((scrollTop: number): PaginationSnapshot | null => {
-    if (!enabled) return null
+    if (!enabled || measuring.current) return null
     const scroll = scrollRef.current
     if (!scroll) return null
     const exactPages = exactPagesRef.current
@@ -170,7 +183,7 @@ export function useReflowPagination({
 
   const turn = (direction: 1 | -1) => {
     const el = scrollRef.current
-    if (!enabled || !el || !snapshot || snapshot.calculating) return false
+    if (!enabled || measuring.current || !el || !snapshot || snapshot.calculating) return false
     const top = el.scrollTop
     const pages = exactPagesRef.current
     let target: number
@@ -196,7 +209,7 @@ export function useReflowPagination({
     schedulerRef.current?.cancel()
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     recompute()
     const scroll = scrollRef.current
     if (!enabled || !bookKey || !scroll || typeof ResizeObserver !== 'function') {

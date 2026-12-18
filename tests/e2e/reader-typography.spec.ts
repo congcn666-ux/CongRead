@@ -67,7 +67,7 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
     await anchored()
     await page.getByRole('radio', { name: '左右分页' }).press('Enter')
     await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
-    await expect.poll(() => row.evaluate(async (p, index) => {
+    const pageContainsAnchor = () => expect.poll(() => row.evaluate(async (p, index) => {
       for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
       const scroll = p.closest<HTMLElement>('.reader-scroll')
       if (!scroll || !p.isConnected) return false
@@ -79,6 +79,17 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
       const clip = parseFloat(scroll.style.getPropertyValue('--paged-bottom-clip')) || 0
       return rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom - clip + 1
     }, offset)).toBe(true)
+    await pageContainsAnchor()
+    const pagedSize = page.getByRole('spinbutton', { name: '字号' })
+    await pagedSize.fill('28')
+    await expect(row).toHaveCSS('font-size', '28px')
+    await pageContainsAnchor()
+    for (const [w, h] of [[920, 720], [810, 630], [940, 600], [940, 780]] as const) await setSize(app, w, h)
+    await pageContainsAnchor()
+    await pagedSize.fill('20')
+    await setSize(app, 1080, 800)
+    await expect(row).toHaveCSS('font-size', '20px')
+    await pageContainsAnchor()
     await page.getByRole('radio', { name: '纵向滚动' }).press('Enter')
     await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
     await anchored()

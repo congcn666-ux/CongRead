@@ -1,6 +1,7 @@
 import { createRef } from 'react'
-import type { ReaderViewHandle } from '../../src/renderer/features/pagination'
-import { act, fireEvent, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { useReflowPagination, type ReaderViewHandle } from '../../src/renderer/features/pagination'
+import { DEFAULT_READER_TYPOGRAPHY } from '../../src/shared/reader-typography'
+import { act, fireEvent, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import { DEFAULT_READER_SETTINGS, type Book, type BookContent } from '../../src/shared/models'
@@ -42,7 +43,38 @@ afterEach(() => {
   })
 })
 
-describe('F20-02 分页视图与零页码持久化约束', () => {
+describe('分页视图与零页码持久化约束', () => {
+  it('F20-06 重排中忽略旧滚动事件和过期帧，只发布最新尺寸的页表', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    const el = document.createElement('div')
+    const scrollRef = { current: el }
+    const onReflow = vi.fn()
+    let height = 200
+    Object.defineProperties(el, {
+      clientHeight: { get: () => height },
+      scrollHeight: { value: 1000 },
+    })
+    const { result, rerender } = renderHook((fontSize: number) => useReflowPagination({
+      enabled: true, bookKey: BOOK_ID, isEpub: false, scrollRef, contentVersion: 1,
+      typography: { ...DEFAULT_READER_TYPOGRAPHY, fontSize }, onReflow,
+    }), { initialProps: 20 })
+    act(() => frames.shift()!(0))
+    expect(result.current.snapshot?.totalPages).toBe(5)
+    rerender(24)
+    height = 400
+    rerender(28)
+    expect(result.current.syncToScrollTop(200)).toBeNull()
+    expect(result.current.turn(1)).toBe(false)
+    act(() => frames.shift()!(10))
+    expect(result.current.snapshot?.calculating).toBe(true)
+    act(() => frames.shift()!(20))
+    expect(onReflow).toHaveBeenCalledTimes(2)
+    expect(result.current.snapshot).toMatchObject({
+      generation: onReflow.mock.calls[1]![0], calculating: false, totalPages: 3,
+    })
+  })
+
   function setup() {
     const content = createTxtContent()
     const updateProgress = vi.fn(async (input: unknown) => ({
