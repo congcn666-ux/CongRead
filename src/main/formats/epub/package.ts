@@ -1,5 +1,6 @@
 import { ImportError } from '../../services/import/errors'
-import { safeEpubPath, type EpubArchive } from './archive'
+import type { EpubArchive } from './archive'
+import { resolveEpubReference } from './resources'
 import { child, children, ensure, parseXml, textOf, type XmlElement } from './xml'
 
 export interface EpubItem {
@@ -36,18 +37,8 @@ function tokens(value?: string) {
 }
 
 function reference(base: string, href: string) {
-  ensure(href && !href.startsWith('/') && !/[%](?:2f|5c|00)/i.test(href), 'PATH_NOT_ALLOWED')
-  const parts = base.split('/').slice(0, -1)
-  let decoded: string
-  try { decoded = decodeURIComponent(href) } catch { throw new ImportError('INVALID_CONTENT') }
-  for (const part of decoded.split('/')) {
-    if (part === '.') continue
-    if (part === '..') ensure(parts.pop(), 'PATH_NOT_ALLOWED')
-    else parts.push(part)
-  }
-  const path = parts.join('/').normalize('NFC')
-  ensure(safeEpubPath(path), 'PATH_NOT_ALLOWED')
-  return path
+  ensure(href && !href.includes('#'))
+  return resolveEpubReference(base, href).path
 }
 
 function navigation(files: EpubArchive, item: EpubItem, spine: readonly EpubItem[], modern: boolean) {
@@ -64,12 +55,9 @@ function navigation(files: EpubArchive, item: EpubItem, spine: readonly EpubItem
       const href = modern ? label.attrs.href : child(point, 'content').attrs.src
       const start = result.length
       if (href) {
-        const [resource, anchor = ''] = href.split('#', 2)
-        const path = resource ? reference(item.path, resource) : item.path
+        const { path, fragment } = resolveEpubReference(item.path, href)
         const spineIndex = positions.get(path)
         if (spineIndex !== undefined && title) {
-          let fragment: string
-          try { fragment = decodeURIComponent(anchor) } catch { throw new ImportError('INVALID_CONTENT') }
           result.push({ title, level, spineIndex, fragment })
         }
       }
