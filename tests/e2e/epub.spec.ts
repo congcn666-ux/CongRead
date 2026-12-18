@@ -1,0 +1,417 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { epubEntries, epubFixture, type EpubCase } from '../fixtures/epub'
+import { fixtureZip } from '../fixtures/epub/zip'
+
+const root = path.resolve(__dirname, '../..')
+const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
+const executablePath = packaged
+  ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe')
+  : (require('electron') as string)
+
+async function launchApp(profile: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({
+    executablePath,
+    args: packaged ? [] : [root],
+    env: {
+      ...process.env,
+      CONGREAD_E2E_MODE: '1',
+      CONGREAD_E2E_USER_DATA: profile,
+      CONGREAD_E2E_IMPORT_PATH: '',
+    },
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  return { app, page }
+}
+
+function customEpub(sample: EpubCase, title: string): Buffer {
+  const entries = epubEntries(sample).map(([entryPath, content]) => {
+    if (entryPath === 'OPS/book.opf' || entryPath === 'OPS/toc.ncx') {
+      return [entryPath, String(content).replace('潮声手记', title)] as const
+    }
+    return [entryPath, content] as const
+  })
+  return fixtureZip(entries)
+}
+
+async function listDirSafe(target: string): Promise<string[]> {
+  try {
+    return await readdir(target)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+test('EPUB 2/3 与无封面样本端到端阅读、封面、目录、搜索、书签、批注与冷重启续读', async ({}, info) => {
+  test.setTimeout(90_000)
+  const profile = info.outputPath('profile')
+  const booksDir = info.outputPath('books')
+  await mkdir(profile, { recursive: true })
+  await mkdir(booksDir, { recursive: true })
+
+  const epub3Bytes = epubFixture('epub3')
+  const epub2Bytes = customEpub('epub2', '潮声古卷')
+  const noCoverBytes = customEpub('noCover', '无封潮声')
+
+  const epub3Path = path.join(booksDir, 'coast-v3.epub')
+  const epub2Path = path.join(booksDir, 'coast-v2.epub')
+  const noCoverPath = path.join(booksDir, 'coast-nocover.epub')
+  await Promise.all([
+    writeFile(epub3Path, epub3Bytes),
+    writeFile(epub2Path, epub2Bytes),
+    writeFile(noCoverPath, noCoverBytes),
+  ])
+
+  let { app, page } = await launchApp(profile)
+  let epub3Id = ''
+  try {
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, [epub3Path, epub2Path, noCoverPath])
+
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByText('已导入 3 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: '关闭结果' }).click()
+
+    await expect(page.getByRole('heading', { name: '潮声手记' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '潮声古卷' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '无封潮声' })).toBeVisible()
+
+    // 验证窗口保持后台不可聚焦（遵守 docs/test-window-behavior.md）
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isFocused())).toBe(false)
+
+    // 校验原文件完全不被修改
+    expect((await readFile(epub3Path)).equals(epub3Bytes)).toBe(true)
+    expect((await readFile(epub2Path)).equals(epub2Bytes)).toBe(true)
+    expect((await readFile(noCoverPath)).equals(noCoverBytes)).toBe(true)
+
+    // 校验元数据与内嵌封面（epub3/epub2 提取封面，noCover 无封面）
+    const shelf = await page.evaluate(() => window.congRead.library.shelfPage({ cursor: null, pageSize: 20 }))
+    if (!shelf.ok) throw new Error(shelf.error.message)
+    const byTitle = new Map(shelf.value.items.map(item => [item.title, item]))
+    expect(byTitle.get('潮声手记')?.author).toBe('岑舟')
+    expect(byTitle.get('潮声手记')?.coverAssetId).toBeTruthy()
+    expect(byTitle.get('潮声古卷')?.coverAssetId).toBeTruthy()
+    expect(byTitle.get('无封潮声')?.coverAssetId).toBeUndefined()
+    epub3Id = byTitle.get('潮声手记')!.id
+
+    // 等待全部 EPUB 搜索索引完成
+    await expect.poll(async () => {
+      const statuses = await page.evaluate(async (ids) => {
+        const list = []
+        for (const id of ids) list.push(await window.congRead.search.status({ schemaVersion: 1, bookId: id }))
+        return list
+      }, [...byTitle.values()].map(item => item.id))
+      return statuses.every(res => res.ok && res.value.state === 'ready')
+    }, { timeout: 20_000 }).toBe(true)
+
+    // 打开 EPUB 3 阅读页，验证正文与书内 congread-epub:// 图片真实加载
+    await page.getByRole('button', { name: '打开《潮声手记》' }).click()
+    const epubView = page.getByTestId('epub-reflow-view')
+    await expect(epubView).toBeVisible()
+    await expect(epubView.getByText('潮水在石阶上写了一行字。')).toBeVisible()
+    await expect(epubView.getByText('暮色里，灯塔先眨了眼。🌊')).toBeVisible()
+    await expect.poll(() => epubView.locator('img').first().evaluate((img: HTMLImageElement) =>
+      img.src.startsWith('congread-epub://book/') && img.complete && img.naturalWidth === 1,
+    )).toBe(true)
+
+    // 多级目录导航
+    await page.getByRole('button', { name: '目录', exact: true }).click()
+    const toc = page.getByRole('region', { name: '目录' })
+    await expect(toc).toBeVisible()
+    await expect(toc.getByRole('button', { name: '渡口' })).toBeVisible()
+    await expect(toc.getByRole('button', { name: '灯塔' })).toBeVisible()
+    await toc.getByRole('button', { name: '灯塔' }).click()
+
+    // 单书搜索命中并跳转
+    await page.getByRole('button', { name: '搜索', exact: true }).click()
+    const searchPanel = page.getByRole('region', { name: '书内搜索' })
+    await expect(searchPanel).toBeVisible()
+    await searchPanel.getByLabel('搜索正文').fill('灯塔先眨了眼')
+    await searchPanel.getByRole('button', { name: '查找', exact: true }).click()
+    const hitButton = searchPanel.getByRole('button', { name: /第1处匹配/ })
+    await expect(hitButton).toBeVisible({ timeout: 10_000 })
+    await hitButton.click()
+
+    // 添加书签并在书签面板可见
+    await page.getByRole('button', { name: '添加书签' }).click()
+    await page.getByRole('button', { name: '书签', exact: true }).click()
+    const bookmarkPanel = page.getByRole('region', { name: '书签列表' })
+    await expect(bookmarkPanel).toBeVisible()
+    await expect(bookmarkPanel.getByRole('listitem')).toHaveCount(1)
+
+    // 选区划线与写笔记
+    const paragraph = epubView.locator('p').filter({ hasText: '潮水在石阶上写了一行字。' })
+    await paragraph.evaluate((el) => {
+      const textNode = el.firstChild
+      const selection = document.getSelection()
+      if (!(textNode instanceof Text) || !selection) throw new Error('EPUB 段落文本节点不可用')
+      const quote = '潮水在石阶上写了一行字'
+      const start = textNode.data.indexOf(quote)
+      selection.setBaseAndExtent(textNode, start, textNode, start + quote.length)
+    })
+    const toolbar = page.getByRole('group', { name: '选区批注' })
+    await expect(toolbar).toBeVisible()
+    await toolbar.getByRole('button', { name: '写笔记', exact: true }).click()
+    const noteDialog = page.getByRole('dialog', { name: '写笔记' })
+    await expect(noteDialog).toBeVisible()
+    await noteDialog.getByRole('textbox', { name: '笔记内容' }).fill('端到端 EPUB 海岸批注')
+    await noteDialog.getByRole('button', { name: '保存笔记', exact: true }).click()
+    await expect(noteDialog).toBeHidden()
+
+    await page.getByRole('button', { name: '批注', exact: true }).click()
+    await expect(page.getByRole('region', { name: '批注列表' })).toContainText('端到端 EPUB 海岸批注')
+
+    // 保存位于第二章的 EPUB Locator 进度并返回书架
+    const targetLocator = {
+      schemaVersion: 1 as const,
+      format: 'epub' as const,
+      cfi: 'epubcfi(/6/4!/4/2[lamp])',
+      spineIndex: 1,
+      quote: { exact: '灯塔' },
+    }
+    const savedProgress = await page.evaluate(
+      ({ bookId, locator }) => window.congRead.updateProgress({ bookId, anchorOffset: 0, locator, percentage: 64.5 }),
+      { bookId: epub3Id, locator: targetLocator },
+    )
+    expect(savedProgress.ok).toBe(true)
+
+    await page.getByRole('button', { name: /书架/ }).click()
+    await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+
+    // 验证全书库搜索可命中 EPUB 书名和正文并打开书籍
+    await page.getByRole('button', { name: '全库搜索' }).click()
+    await page.getByRole('searchbox', { name: '全书库搜索关键词' }).fill('潮声古卷')
+    await expect(page.getByText(/共找到 .* 条结果/)).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: /潮声古卷/ }).first().click()
+    await expect(page.getByTestId('epub-reflow-view')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '潮声古卷' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+
+  // 冷重启后验证 EPUB 书架、进度和批注持久化恢复
+  ;({ app, page } = await launchApp(profile))
+  try {
+    await expect(page.getByRole('heading', { name: '潮声手记' })).toBeVisible()
+    const reloaded = await page.evaluate(() => window.congRead.listBooks())
+    if (!reloaded.ok) throw new Error(reloaded.error.message)
+    const resumed = reloaded.value.find(book => book.id === epub3Id)
+    expect(resumed?.format).toBe('epub')
+    expect(resumed?.progress.locator).toMatchObject({ format: 'epub', spineIndex: 1 })
+
+    await page.getByRole('button', { name: '打开《潮声手记》' }).click()
+    await expect(page.getByTestId('epub-reflow-view')).toBeVisible()
+    await page.getByRole('button', { name: '批注', exact: true }).click()
+    await expect(page.getByRole('region', { name: '批注列表' })).toContainText('端到端 EPUB 海岸批注')
+  } finally {
+    await app.close()
+  }
+})
+
+test('危险样本与资源缺失样本在真实 Electron 沙箱下零脚本执行、零远程请求并保持正文可读', async ({}, info) => {
+  test.setTimeout(60_000)
+  const profile = info.outputPath('profile')
+  const booksDir = info.outputPath('books')
+  await mkdir(profile, { recursive: true })
+  await mkdir(booksDir, { recursive: true })
+
+  const hazardousPath = path.join(booksDir, 'hazardous.epub')
+  const missingImagePath = path.join(booksDir, 'missing-image.epub')
+  await writeFile(hazardousPath, customEpub('hazardous', '危险样书'))
+  await writeFile(missingImagePath, customEpub('missingImage', '缺图样书'))
+
+  const { app, page } = await launchApp(profile)
+  try {
+    // 拦截主进程网络层记录一切外联尝试（不得向 example.invalid 或任何远程主机发起请求）
+    await app.evaluate(({ session }) => {
+      const globalBag = globalThis as { __congreadExternalRequests?: string[] }
+      globalBag.__congreadExternalRequests = []
+      session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        if (/^https?:/i.test(details.url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(details.url)) {
+          globalBag.__congreadExternalRequests!.push(details.url)
+          callback({ cancel: true })
+          return
+        }
+        callback({})
+      })
+    })
+
+    const rendererExternalRequests: string[] = []
+    page.on('request', req => {
+      const url = req.url()
+      if (/^https?:/i.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url)) {
+        rendererExternalRequests.push(url)
+      }
+    })
+
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, [hazardousPath, missingImagePath])
+
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await expect(page.getByText('已导入 2 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: '关闭结果' }).click()
+
+    // 1. 打开危险样本并校验全部安全不变量
+    await page.getByRole('button', { name: '打开《危险样书》' }).click()
+    const epubView = page.getByTestId('epub-reflow-view')
+    await expect(epubView).toBeVisible()
+    await expect(epubView.getByText('潮水在石阶上写了一行字。')).toBeVisible()
+    await expect(epubView.getByText('保留链接文字')).toBeVisible()
+
+    const securityAudit = await page.evaluate(() => {
+      const view = document.querySelector('[data-testid="epub-reflow-view"]')!
+      const inlineHandlers = [...view.querySelectorAll('*')].filter(el =>
+        [...el.attributes].some(attr => attr.name.toLowerCase().startsWith('on')),
+      ).length
+      const unsafeLinks = [...view.querySelectorAll('a')].filter(a => {
+        const href = a.getAttribute('href') ?? ''
+        return /^(javascript|data|vbscript|file|https?):/i.test(href)
+      }).length
+      const imgs = [...view.querySelectorAll('img')]
+      return {
+        fixtureExecuted: (window as { fixtureExecuted?: unknown }).fixtureExecuted ?? null,
+        nodeRequireType: typeof (window as { require?: unknown }).require,
+        scripts: view.querySelectorAll('script').length,
+        forms: view.querySelectorAll('form, input, textarea, select, button[type="submit"]').length,
+        iframes: view.querySelectorAll('iframe, object, embed').length,
+        inlineHandlers,
+        unsafeLinks,
+        remoteImgs: imgs.filter(img => /^https?:/i.test(img.getAttribute('src') ?? '')).length,
+        validBookImgs: imgs.filter(img => (img.getAttribute('src') ?? '').startsWith('congread-epub://book/')).length,
+        bookId: view.getAttribute('data-epub-book-id') ?? '',
+      }
+    })
+    expect(securityAudit.fixtureExecuted).toBeNull()
+    expect(securityAudit.nodeRequireType).toBe('undefined')
+    expect(securityAudit.scripts).toBe(0)
+    expect(securityAudit.forms).toBe(0)
+    expect(securityAudit.iframes).toBe(0)
+    expect(securityAudit.inlineHandlers).toBe(0)
+    expect(securityAudit.unsafeLinks).toBe(0)
+    expect(securityAudit.remoteImgs).toBe(0)
+    expect(securityAudit.validBookImgs).toBe(1)
+
+    // 验证书内合法图片可加载，而非法/敏感协议路径（目录穿越、META-INF）被主进程协议拒绝
+    await expect.poll(() => epubView.locator('img').first().evaluate((img: HTMLImageElement) =>
+      img.complete && img.naturalWidth === 1,
+    )).toBe(true)
+    const blockedStatus = await page.evaluate(async (bookId) => {
+      const probeImage = (src: string) => new Promise<'loaded' | 'error'>(resolve => {
+        const img = new Image()
+        img.onload = () => resolve('loaded')
+        img.onerror = () => resolve('error')
+        img.src = src
+      })
+      return {
+        traversal: await probeImage(`congread-epub://book/${bookId}/../outside.txt`),
+        metaInf: await probeImage(`congread-epub://book/${bookId}/META-INF/container.xml`),
+        xmlChapter: await probeImage(`congread-epub://book/${bookId}/OPS/text/a.xhtml`),
+      }
+    }, securityAudit.bookId)
+    expect(blockedStatus).toEqual({ traversal: 'error', metaInf: 'error', xmlChapter: 'error' })
+
+    const mainExternalRequests = await app.evaluate(() =>
+      (globalThis as { __congreadExternalRequests?: string[] }).__congreadExternalRequests ?? [],
+    )
+    expect(mainExternalRequests).toEqual([])
+    expect(rendererExternalRequests).toEqual([])
+
+    // 2. 返回书架打开缺图样本，验证缺失提示横幅与占位替代，正文可读
+    await page.getByRole('button', { name: /书架/ }).click()
+    await page.getByRole('button', { name: '打开《缺图样书》' }).click()
+    await expect(page.getByTestId('epub-reflow-view')).toBeVisible()
+    await expect(page.locator('.epub-resource-notice')).toContainText('1 项插图或样式资源缺失')
+    const missingPlaceholder = page.locator('.epub-missing-image[role="img"]')
+    await expect(missingPlaceholder).toHaveCount(1)
+    await expect(missingPlaceholder).toHaveText('海岸')
+    await expect(page.getByTestId('epub-reflow-view')).toContainText('潮水在石阶上写了一行字。')
+    await expect(page.getByTestId('epub-reflow-view')).toContainText('暮色里，灯塔先眨了眼。🌊')
+  } finally {
+    await app.close()
+  }
+})
+
+test('6 类非法与异常 EPUB 样本矩阵全部被拒绝且不留下半导入记录，同时不阻断正常样本', async ({}, info) => {
+  test.setTimeout(60_000)
+  const profile = info.outputPath('profile')
+  const booksDir = info.outputPath('books')
+  await mkdir(profile, { recursive: true })
+  await mkdir(booksDir, { recursive: true })
+
+  const invalidCases: readonly EpubCase[] = [
+    'encrypted',
+    'malformedOpf',
+    'truncated',
+    'missingChapter',
+    'traversal',
+    'compressed',
+  ]
+  const originalMap = new Map<string, Buffer>()
+  const filePaths: string[] = []
+  for (const kind of invalidCases) {
+    const filePath = path.join(booksDir, `${kind}.epub`)
+    const bytes = epubFixture(kind)
+    originalMap.set(filePath, bytes)
+    filePaths.push(filePath)
+    await writeFile(filePath, bytes)
+  }
+  const goodPath = path.join(booksDir, 'valid-epub3.epub')
+  const goodBytes = epubFixture('epub3')
+  originalMap.set(goodPath, goodBytes)
+  filePaths.push(goodPath)
+  await writeFile(goodPath, goodBytes)
+
+  const { app, page } = await launchApp(profile)
+  try {
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, filePaths)
+
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    const batchRegion = page.getByRole('region', { name: '批量导入' })
+    await expect(batchRegion.getByText('已导入 1 本，重复 0 本，失败 6 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
+    await expect(batchRegion.getByText('受 DRM 保护')).toBeVisible()
+    await expect(batchRegion.getByText('文件已损坏或无法解析').first()).toBeVisible()
+    await expect(batchRegion.getByText('文件过大')).toBeVisible()
+
+    // 导出错误码报告
+    const reportPath = info.outputPath('epub-matrix-errors.txt')
+    await app.evaluate(({ dialog }, destination) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination })
+    }, reportPath)
+    await batchRegion.getByRole('button', { name: '导出错误码' }).click()
+    await expect(batchRegion.getByText('已导出错误码')).toBeVisible()
+    const report = await readFile(reportPath, 'utf8')
+    expect(report).toContain('1\tDRM_NOT_SUPPORTED')
+    expect(report).toContain('2\tDECODE_FAILED')
+    expect(report).toContain('6\tFILE_TOO_LARGE')
+
+    await batchRegion.getByRole('button', { name: '关闭结果' }).click()
+    await expect(page.getByRole('article')).toHaveCount(1)
+    await expect(page.getByRole('heading', { name: '潮声手记' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+
+  // 直接校验数据库和磁盘：只保留 1 本正常 EPUB，无任何半导入残留，且 7 个原文件字节完全未改动
+  const db = new DatabaseSync(path.join(profile, 'congread.sqlite'), { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT id, format, title FROM books').all() as Array<{ id: string; format: string; title: string }>
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ format: 'epub', title: '潮声手记' })
+    const storedBookDirs = await listDirSafe(path.join(profile, 'books'))
+    expect(storedBookDirs).toEqual([rows[0]!.id])
+  } finally {
+    db.close()
+  }
+
+  for (const [filePath, expectedBytes] of originalMap) {
+    expect((await readFile(filePath)).equals(expectedBytes)).toBe(true)
+  }
+})
