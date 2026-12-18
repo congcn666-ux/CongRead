@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf`，准备 [F21-11](docs/tasks/f21-pdf.md)，前项实现 `804d98f`。
+分支 `codex/f21-pdf` 已完成 [F21-11](docs/tasks/f21-pdf.md)，实现 `a4f4de4`。下一项 [F22-01](docs/tasks/f22-auto-update.md)。
 
 ## 工作现场
 
-F21-10 关闭 PDF.js 画布原生批注渲染。PdfLinkLayer 仅将每页前 512 个注释中能解析的书内目标投影为按钮，不提供外部网址、附件或脚本执行入口。共享目录目标解析，支持旋转和裁剪。
+F21 样本矩阵见 [测试说明](tests/fixtures/pdf/README.md)。千页真实阅读器覆盖连续滚动、缩放、跨页搜索、切换单页、重开续读和退出释放。内存断言限于页面缓存和估算位图字节。
 
 ## 验证与阻塞
 
-F21-10 混合动作桌面专项和完整 npm run verify 通过，含类型、209 文件 2565 项 Vitest、文档、103 项桌面回归和搜索基准。F21-11 未验证。
+PDF 专项 11 项通过。F21-11 完整 npm run verify 通过，含类型、209 文件 2565 项 Vitest、文档、104 项桌面回归和搜索基准。F21 三项完成标准已核对。F22 未验证。
 
 ## 下一步
 
-按 F21-11 核对 pdf-engine、pdf-features、pdf-resume 与样本矩阵，补齐真实阅读器跨功能测试并运行 npm run verify，复核模块标准。
+核对 F21 远端后从完成提交新建或接续 `codex/f22-auto-update`。按 V1 技术方案 15、18 固化 Windows x64 签名、HTTPS 稳定源、通道及密钥管理方案。开发和测试使用模拟源，禁止连接生产更新源。
 
 ## 持续约束
 
