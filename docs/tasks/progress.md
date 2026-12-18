@@ -28,7 +28,7 @@
 - [x] [F14 拖拽导入](./f14-drag-drop.md)（完成：`1e5b5b5`）
 - [x] [F15 书籍信息与封面管理](./f15-metadata-covers.md)
 - [x] [F16 回收站与撤销删除](./f16-trash.md)（完成：`db33415`）
-- [ ] [F17 全书库统一搜索](./f17-library-search.md)
+- [x] [F17 全书库统一搜索](./f17-library-search.md)（完成：`fa24508`）
 - [ ] [F18 本地数据备份与恢复](./f18-backup-restore.md)
 
 ## 0.4.0：EPUB 与分页

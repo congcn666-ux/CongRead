@@ -2,24 +2,27 @@
 
 ## 当前任务
 
-分支 `codex/f17-library-search` 已完成 [F17-06](docs/tasks/f17-library-search.md)，实现 `9c10374`。
+分支 `codex/f17-library-search` 已完成整个 [F17 全书库统一搜索](docs/tasks/f17-library-search.md) 模块（`F17-01`–`F17-07` 及全部完成标准），最终实现 `fa24508`。
 
 ## 工作现场
 
-`F17-06` 已完成并提交：
-- 在 `src/renderer/stores/app-store.ts` 新增 `ReaderLaunchTarget`、`openBookWithTarget` 与 `consumePreloadedBook`，跳转前预检书籍并零重复读取；
-- 在 `src/renderer/pages/LibraryPage.tsx` 与 `src/renderer/pages/LibrarySearchPage.tsx` 拦截已移入回收站或已删除的书籍（`BOOK_NOT_FOUND`），留在搜索页展示失效告警并自动刷新书架与搜索结果；
-- 在 `src/renderer/pages/ReaderPage.tsx`、`src/renderer/features/annotations/AnnotationPanel.tsx` 与 `src/renderer/styles/app.css` 实现跨类型跳转（元数据打开书、正文/章节校验偏移直达定位、书签定位并展开书签栏、笔记定位并展开批注栏高亮目标条目），处理失效偏移、孤立书签与已删除/修改批注；
-- 扩展 `tests/component/library-search.test.tsx` 并新增 `tests/e2e/library-search.spec.ts`。
+F17 全部 7 项任务均已完成、验证并提交：
+- `F17-01` (`1ce1b77`)：扩展搜索来源、全量/增量/编码切换索引、深校验与单查询 Worker 支持全库 7 类字段；
+- `F17-02` (`6537097`)：支持类型、`bookIds`、格式、状态、标签筛选与默认排除 `deletedAt` 非空书籍；
+- `F17-03` (`a2821b9`)：实现有界 `SearchGroups`、稳定排序、单页响应体积上限与全库 IPC 放开；
+- `F17-04` (`000bafb`)：精确回报未完成/失败/不支持索引数量与 `unavailable`/`partial`/`ready` 状态；
+- `F17-05` (`3cd495b`)：实现书架全局入口、`Ctrl/Cmd+Shift+F` 与全库搜索页（筛选、分组、纯文本高亮、透明索引提示）；
+- `F17-06` (`9c10374`)：实现按结果类型跳转书籍、Reader Locator 与批注详情高亮，优雅处理已删除/失效结果；
+- `F17-07` (`fa24508`)：优化全库批量缓存核验，验证快速查询取消、7 类增量更新可见性、回收站过滤及 1,000 本独立缓存全库检索（1.69s–1.85s）。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、172 文件 2321 项 Vitest、文档测试、84 项桌面 E2E、8 组搜索基准）。
+- 通过：`npm run verify`（类型检查、173 文件 2323 项 Vitest、文档测试、84 项桌面 E2E、8 组搜索基准）。
 - 阻塞：无。
 
 ## 下一步
 
-立即推进 `F17-07`（测试快速查询取消、增量更新可见性、回收站过滤与 1,000 本目标规模），验证通过后勾完 F17 模块完成标准与 `docs/tasks/progress.md`，随后切出 `codex/f18-backup-restore` 推进 F18。
+从 `codex/f17-library-search` 切出新分支 `codex/f18-backup-restore`，按 [F18 本地数据备份与恢复](docs/tasks/f18-backup-restore.md) 清单从 `F18-01` 开始持续推进。
 
 ## 持续约束
 
