@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f15-metadata-covers`，已完成 [F15](docs/tasks/f15-metadata-covers.md) 的 F15-07，实现 7236149。按 [总进度](docs/tasks/progress.md) 继续。
+分支 `codex/f15-metadata-covers`，已完成 [F15](docs/tasks/f15-metadata-covers.md) 的 F15-08，实现 10013ec。按 [总进度](docs/tasks/progress.md) 继续。
 
 ## 工作现场
 
-改名与恢复使用现有 title 索引字段，保留正文。封面错误采用固定提示，相关处理器无原图路径日志。
+F15 清单完成。验证了透明像素、伪造格式、尺寸限制、超长输入及事务失败后的资产保留与重试。
 
 ## 验证与阻塞
 
-16 项针对性测试、npm run verify（2262 项 Vitest、78 项桌面测试、搜索基准）通过。
+npm run verify 通过，2263 项 Vitest、78 项桌面测试、文档与搜索基准通过。
 
 ## 下一步
 
-F15-08 核验封面安全边界、超长输入与故障回滚。
+按 [F16](docs/tasks/f16-trash.md) 从 F16-01 事务软删除继续。
 
 ## 持续约束
 
