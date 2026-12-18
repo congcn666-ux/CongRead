@@ -50,10 +50,13 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
     })
     expect(offset).toBeGreaterThan(700)
     const anchored = () => expect.poll(() => row.evaluate((p, index) => {
+      // Virtualization can replace the row between locator resolution and evaluation.
+      const viewport = p.closest('.reader-scroll')
+      if (!viewport || !p.isConnected) return Number.MAX_SAFE_INTEGER
       const range = document.createRange()
       range.setStart(p.firstChild!, index)
       range.setEnd(p.firstChild!, index + 1)
-      return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
+      return Math.abs(range.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
     }, offset)).toBeLessThan(3)
     const saved = () => expect.poll(() => page.evaluate(async () => {
       const books = await window.congRead.listBooks()
@@ -62,6 +65,24 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
     await saved()
     await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
     await anchored()
+    await page.getByRole('radio', { name: '左右分页' }).press('Enter')
+    await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
+    await expect.poll(() => row.evaluate(async (p, index) => {
+      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+      const scroll = p.closest<HTMLElement>('.reader-scroll')
+      if (!scroll || !p.isConnected) return false
+      const range = document.createRange()
+      range.setStart(p.firstChild!, index)
+      range.setEnd(p.firstChild!, index + 1)
+      const rect = range.getBoundingClientRect()
+      const viewport = scroll.getBoundingClientRect()
+      const clip = parseFloat(scroll.style.getPropertyValue('--paged-bottom-clip')) || 0
+      return rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom - clip + 1
+    }, offset)).toBe(true)
+    await page.getByRole('radio', { name: '纵向滚动' }).press('Enter')
+    await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
+    await anchored()
+    await saved()
     const size = page.getByRole('spinbutton', { name: '字号' })
     await size.fill('32')
     await expect(row).toHaveCSS('font-size', '32px')

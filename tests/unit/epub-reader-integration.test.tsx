@@ -254,5 +254,18 @@ describe('F19-08 ReaderPage EPUB 完整交互集成', () => {
     fireEvent.click(screen.getByRole('button', { name: '排版' }))
     expect(screen.getByRole('region', { name: '正文排版' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /编码/ })).toBeNull()
+
+    // 模拟第二章正文位于视口顶部，切换两次都应定位到该段而非章首。
+    const paragraph = screen.getByText('暮色里，灯塔先眨了眼。🌊')
+    vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 36))
+    const restore = vi.fn()
+    paragraph.scrollIntoView = restore
+    fireEvent.click(screen.getByRole('radio', { name: '左右分页' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledWith({ block: 'start' }))
+    restore.mockClear()
+    const continuous = screen.getByRole('radio', { name: '纵向滚动' })
+    await waitFor(() => expect(continuous).toBeEnabled())
+    fireEvent.click(continuous)
+    await waitFor(() => expect(restore).toHaveBeenCalledWith({ block: 'start' }))
   })
 })

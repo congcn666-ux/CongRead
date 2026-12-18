@@ -18,7 +18,7 @@ import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { EpubChapterPanel } from '../features/epub/EpubChapterPanel'
 import { EpubReflowView, type EpubReflowHandle } from '../features/epub/EpubReflowView'
-import { type ReaderViewHandle, useReflowPagination } from '../features/pagination'
+import { findPageIndexForTop, type ReaderViewHandle, useReflowPagination } from '../features/pagination'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
@@ -369,7 +369,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
-  const positionAt = useCallback((anchor: number, revision: number) => {
+  const positionAt = useCallback((anchor: number, revision: number, onStable?: () => void) => {
     const bookId = selectedBookId
     const session = sessionRevisionRef.current
     const index = findBlockIndexForOffset(blocks, anchor)
@@ -405,7 +405,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
       }
       if (!stable && ++attempts < 12) positionFrameRef.current = requestAnimationFrame(refine)
-      else reflowRevisionRef.current = null
+      else {
+        reflowRevisionRef.current = null
+        onStable?.()
+      }
     }
     if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     positionFrameRef.current = requestAnimationFrame(refine)
@@ -440,6 +443,53 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     })
     return () => cancelAnimationFrame(frame)
   }, [blocks, content, virtualizer, selectedBookId, positionAt])
+
+  const modeAnchor = useRef<{ content: BookContent; locator: Locator; revision: number } | null>(null)
+  const lastLayout = useRef({ content: visibleContent, isPaged })
+  const captureModeAnchor = () => {
+    if (!visibleContent) return
+    const locator = visibleContent.epub
+      ? epubViewRef.current?.getCurrentLocator() ?? pendingEpubLocatorRef.current
+      : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
+    if (locator) modeAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current }
+  }
+
+  useLayoutEffect(() => {
+    const previous = lastLayout.current
+    lastLayout.current = { content: visibleContent, isPaged }
+    if (!visibleContent || previous.content !== visibleContent) {
+      modeAnchor.current = null
+      return
+    }
+    // A failed settings write can roll back the mode without a second button click.
+    if (previous.isPaged !== isPaged && !modeAnchor.current) captureModeAnchor()
+    const pending = modeAnchor.current
+    if (!pending) return
+    if (pending.content !== visibleContent || pending.revision !== scrollRevisionRef.current) {
+      modeAnchor.current = null
+      return
+    }
+    if (isPaged && (!pagination.snapshot || pagination.snapshot.calculating)) return
+    modeAnchor.current = null
+    const { locator } = pending
+    const revision = ++scrollRevisionRef.current
+    const alignPage = () => {
+      const scroll = scrollElementRef.current
+      if (!isPaged || !scroll || revision !== scrollRevisionRef.current) return
+      const pages = pagination.exactPagesRef.current
+      if (pages?.length) scroll.scrollTop = Math.round(pages[findPageIndexForTop(pages, scroll.scrollTop)]!.startTop)
+      programmaticTopRef.current = scroll.scrollTop
+      pagination.syncToScrollTop(scroll.scrollTop)
+    }
+    if (locator.format === 'epub') {
+      epubViewRef.current?.scrollToLocator(locator)
+      alignPage()
+    } else if (locator.format === 'txt') {
+      pendingAnchorRef.current = locator.offset
+      reflowRevisionRef.current = revision
+      positionAt(locator.offset, revision, alignPage)
+    }
+  }, [visibleContent, isPaged, pagination.snapshot, positionAt])
 
   const layoutContentRef = useRef<BookContent | null>(null)
   useLayoutEffect(() => {
@@ -527,6 +577,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
+    if (modeAnchor.current?.revision === scrollRevisionRef.current) return
     if (isPaged) pagination.syncToScrollTop(scrollElement.scrollTop)
     if (content?.epub) {
       const position = epubViewRef.current?.getVisiblePosition()
@@ -973,7 +1024,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           void navigateEpubLocator(locator)
         } : undefined} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
-        readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={setReadingMode}
+        readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={(mode) => {
+          captureModeAnchor()
+          return setReadingMode(mode)
+        }}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-stage">
