@@ -7,7 +7,7 @@
 
 ## 最小任务清单
 
-- [ ] `F20-01` 将 scroll/paged 加入 Reader 设置，明确 TXT/EPUB 支持、PDF 固定页面不参与重排。
+- [x] `F20-01` 将 scroll/paged 加入 Reader 设置，明确 TXT/EPUB 支持、PDF 固定页面不参与重排。（实现：`ee86055`）扩展 `ReaderSettings`、SQLite/JSON 持久化、旧版迁移、IPC 校验与 `TypographyPanel` 模式切换，新增 `supportsReflowReadingMode`/`resolveEffectiveReadingMode` 区分 TXT/EPUB 与 PDF 固定页，并同步修复 `EpubChapterBlock` 挂载时机。专项 58 项及完整验证（2485 项 Vitest、文档、88 项 E2E、搜索基准）全部通过。
 - [ ] `F20-02` 实现基于容器与排版的动态分页，不把临时页码写入领域数据。
 - [ ] `F20-03` 实现下一页、上一页和边界状态，ReaderViewHandle 继续以 Locator 对外。
 - [ ] `F20-04` 接入方向键、Page Up/Down、空格、点击区域和滚轮翻页，处理输入焦点冲突。

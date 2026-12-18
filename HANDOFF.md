@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19 EPUB 格式支持](docs/tasks/f19-epub.md) 全部 10 项任务及模块验收标准，收官实现 `32c2dc3`。
+分支 `codex/f20-pagination` 已完成 [F20-01](docs/tasks/f20-pagination.md)，实现 `ee86055`。
 
 ## 工作现场
 
-完成 `F19-10`：新增 `tests/e2e/epub.spec.ts`（3 组真实 Electron Playwright 端到端回归，覆盖 11 类 EPUB 样本矩阵、内嵌封面、书内 `congread-epub://` 图片、多级目录、单书与全库搜索、书签、选区写笔记、冷重启续读、危险样本零脚本执行与零外部网络请求、缺图占位阅读及 6 类非法包零半导入残留）。
+切出 `codex/f20-pagination` 分支，推进 F20-01：将 `readingMode: 'scroll' | 'paged'` 加入 `ReaderSettings`、SQLite/JSON 持久化、IPC 校验、旧版迁移、`app-store` 及排版面板，并明确 TXT/EPUB 支持重排滚动/分页而 PDF 固定页面不参与重排。
 
 ## 验证与阻塞
 
-F19-10 端到端矩阵回归（3/3）及完整 `npm run verify` 全部通过（193 文件 2480 项 Vitest、文档测试、88 项 Electron E2E 及搜索基准）。
+F20-01 专项测试及完整 `npm run verify` 全部通过（194 文件 2485 项 Vitest、文档测试、88 项 Electron E2E 及搜索基准）。
 
 
 
 ## 下一步
 
-新建并切换至 `codex/f20-pagination` 分支，推进 [F20-01](docs/tasks/f20-pagination.md)（将 scroll/paged 加入 Reader 设置，明确 TXT/EPUB 支持、PDF 固定页面不参与重排）。
+推进 F20-02（实现基于容器与排版的动态分页，不把临时页码写入领域数据），待运行专项及 npm run verify。
 
 ## 持续约束
 
