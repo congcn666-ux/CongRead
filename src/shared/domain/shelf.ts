@@ -1,6 +1,7 @@
 import type { BookRecord, BookStatus } from './book'
 
 export interface ShelfBook extends Pick<BookRecord, 'id' | 'title' | 'author' | 'status' | 'importedAt' | 'lastReadAt'> {
+  coverAssetId?: string
   percentage: number
   tagIds: readonly string[]
 }

@@ -3,13 +3,13 @@ import { constants } from 'node:fs'
 import { mkdir, open, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { NativeImage } from 'electron'
+import { MAX_COVER_THUMBNAIL_BYTES } from '../../../shared/validation'
 import type { BookMetadata } from '../../../shared/domain'
 import { coverPaths, type CoverPair, type SqliteCovers } from '../../db/covers'
 import { inspectImportPath } from '../import/source'
 import { inspectCover } from './select'
 
 const width = 222, height = 294
-const thumbnailLimit = 320 * 1024
 export interface PreparedCover {
   bytes: Buffer
   mediaType: CoverPair['mediaType']
@@ -28,7 +28,7 @@ export function prepareCover({ bytes, mediaType, image }: Omit<PreparedCover, 't
 }
 
 function checkThumbnail(bytes: Buffer) {
-  if (bytes.length > thumbnailLimit) throw new Error('Invalid thumbnail size')
+  if (bytes.length > MAX_COVER_THUMBNAIL_BYTES) throw new Error('Invalid thumbnail size')
   const size = inspectCover(bytes, '.png')
   if (size.width !== width || size.height !== height) throw new Error('Invalid thumbnail dimensions')
 }
@@ -53,7 +53,7 @@ export class CoverStore {
     if (!pair) return null
     const [, file] = this.files(pair)
     const { stats } = await inspectImportPath(file, 'file')
-    if (stats.size !== pair.thumbnail.bytes || stats.size > thumbnailLimit) throw new Error('Invalid cover cache')
+    if (stats.size !== pair.thumbnail.bytes || stats.size > MAX_COVER_THUMBNAIL_BYTES) throw new Error('Invalid cover cache')
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     try {
       const bytes = Buffer.alloc(stats.size)

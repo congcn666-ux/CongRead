@@ -1,9 +1,18 @@
 import type { IpcMainInvokeEvent } from 'electron'
-import { type BookMetadataResponse } from '../../shared/ipc'
+import type { BookMetadata } from '../../shared/domain'
+import type { BookMetadataResponse } from '../../shared/ipc'
 import { isBookMetadataRequest } from '../../shared/validation'
 import { AppError } from '../services/errors'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
+
+export function cleanMetadata(metadata: BookMetadata): BookMetadata {
+  return {
+    title: metadata.title.trim(),
+    author: metadata.author?.trim() || null,
+    description: metadata.description?.replace(/\r\n/g, '\n').trim() || null,
+  }
+}
 
 export function metadataHandler(books: RepositoryContext['books'], disposed: () => boolean, committed?: (id: string) => void) {
   return async (event: IpcMainInvokeEvent, input: unknown): Promise<BookMetadataResponse> => {
@@ -19,11 +28,7 @@ export function metadataHandler(books: RepositoryContext['books'], disposed: () 
     const { bookId } = request
     try {
       if (request.action === 'read') return { ok: true, value: books.metadata(bookId) }
-      const value = books.setMetadata(bookId, request.action === 'save' ? {
-        title: request.metadata.title.trim(),
-        author: request.metadata.author?.trim() || null,
-        description: request.metadata.description?.replace(/\r\n/g, '\n').trim() || null,
-      } : null)
+      const value = books.setMetadata(bookId, request.action === 'save' ? cleanMetadata(request.metadata) : null)
       committed?.(bookId)
       return { ok: true, value }
     } catch (error) {

@@ -17,6 +17,7 @@ import type {
   BookmarkDeleteRequest,
   BackupCreateRequest,
   BackupRestoreRequest,
+  BookCoverRequest,
   BookMetadataRequest,
   ImageMetadata,
   LibraryBookSummary,
@@ -44,6 +45,7 @@ import type { IpcError, IpcErrorCode } from '../ipc/result'
 export const MAX_PAGE_SIZE = 100
 export const MAX_TEXT_SNIPPET_LENGTH = 1_000
 export const MAX_IMAGE_METADATA_BYTES = 16 * 1024
+export const MAX_COVER_THUMBNAIL_BYTES = 320 * 1024
 export const MAX_READER_CONTENT_LENGTH = MAX_BOOK_BYTES
 export const MAX_LOCATOR_CFI_LENGTH = 4_096
 export const MAX_IMAGE_DIMENSION = 16_384
@@ -61,6 +63,8 @@ const MAX_ENCODING_LENGTH = 64
 const MAX_TIMESTAMP_LENGTH = 64
 const MAX_BOOK_DESCRIPTION_LENGTH = 100_000
 const BOOK_METADATA_CONTROL = /[\p{Cc}\p{Cs}\u2028\u2029]/u
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+const MAX_COVER_BASE64_LENGTH = 4 * Math.ceil(MAX_COVER_THUMBNAIL_BYTES / 3)
 
 export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.list
@@ -71,6 +75,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.saveTag
   | typeof V1_IPC_CHANNELS.library.deleteTag
   | typeof V1_IPC_CHANNELS.library.metadata
+  | typeof V1_IPC_CHANNELS.library.cover
   | typeof V1_IPC_CHANNELS.reader.open
   | typeof V1_IPC_CHANNELS.reader.updateProgress
   | typeof V1_IPC_CHANNELS.stats.activity
@@ -193,10 +198,11 @@ function isTagIds(value: unknown): value is string[] {
 }
 
 function isShelfBook(value: unknown): value is ShelfBook {
-  return isRecord(value) && hasExactKeys(value, ['id', 'title', 'author', 'status', 'importedAt', 'lastReadAt', 'percentage', 'tagIds']) &&
+  return isRecord(value) && hasExactKeys(value, ['id', 'title', 'author', 'status', 'importedAt', 'lastReadAt', 'percentage', 'tagIds'], ['coverAssetId']) &&
     isIdentifier(value.id) && isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) &&
     isNullableBoundedString(value.author) && isBookStatus(value.status) && isTimestamp(value.importedAt) &&
     (value.lastReadAt === null || isTimestamp(value.lastReadAt)) &&
+    (!Object.hasOwn(value, 'coverAssetId') || isIdentifier(value.coverAssetId)) &&
     typeof value.percentage === 'number' && value.percentage >= 0 && value.percentage <= 100 && isTagIds(value.tagIds)
 }
 
@@ -228,6 +234,25 @@ export function isBookMetadataRequest(value: unknown): value is BookMetadataRequ
   const { title, author, description } = value.metadata
   return !BOOK_METADATA_CONTROL.test(title) && !BOOK_METADATA_CONTROL.test(author ?? '') &&
     !BOOK_METADATA_CONTROL.test(description?.replace(/\r?\n/g, '') ?? '')
+}
+
+export function isBookCoverRequest(value: unknown): value is BookCoverRequest {
+  if (!isRecord(value)) return false
+  if (value.action === 'thumbnail' || value.action === 'choose' || value.action === 'discard') {
+    return hasExactKeys(value, ['bookId', 'action']) && isTaskId(value.bookId)
+  }
+  return value.action === 'save' && hasExactKeys(value, ['bookId', 'action', 'mode', 'metadata']) &&
+    (value.mode === 'default' || value.mode === 'selected') &&
+    isBookMetadataRequest({ bookId: value.bookId, action: 'save', metadata: value.metadata })
+}
+
+function isCoverThumbnail(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > PNG_DATA_URL_PREFIX.length + MAX_COVER_BASE64_LENGTH ||
+    !value.startsWith(PNG_DATA_URL_PREFIX)) return false
+  const encoded = value.slice(PNG_DATA_URL_PREFIX.length)
+  if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) return false
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+  return encoded.length / 4 * 3 - padding <= MAX_COVER_THUMBNAIL_BYTES
 }
 
 function bookMetadataMatches(value: unknown, request: BookMetadataRequest): boolean {
@@ -559,6 +584,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, ['id']) && isIdentifier(value.id)
     case V1_IPC_CHANNELS.library.metadata:
       return isBookMetadataRequest(value)
+    case V1_IPC_CHANNELS.library.cover:
+      return isBookCoverRequest(value)
     case V1_IPC_CHANNELS.reader.open:
       return hasExactKeys(value, ['bookId']) && isNonEmptyBoundedString(value.bookId, MAX_IDENTIFIER_LENGTH)
     case V1_IPC_CHANNELS.reader.updateProgress:
@@ -649,6 +676,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return validateV1IpcRequest(channel, request) && isResult(value, isDeleteResponse)
     case V1_IPC_CHANNELS.library.metadata:
       return isBookMetadataRequest(request) && isResult(value, (candidate) => bookMetadataMatches(candidate, request))
+    case V1_IPC_CHANNELS.library.cover:
+      return isBookCoverRequest(request) && isResult(value, (candidate) => candidate === null ||
+        ((request.action === 'thumbnail' || request.action === 'choose') && isCoverThumbnail(candidate)))
     case V1_IPC_CHANNELS.reader.open:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['book', 'content', 'locator']) &&
         isBoundedBookRecord(candidate.book) && isBoundedString(candidate.content, MAX_READER_CONTENT_LENGTH) &&

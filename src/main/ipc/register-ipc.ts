@@ -19,6 +19,7 @@ import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
 import { readingActivityHandler } from './reading-activity'
+import { coverHandler } from './cover-handler'
 import { metadataHandler } from './metadata-handler'
 import { batchHandlers } from './batch-handlers'
 
@@ -143,6 +144,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted)
+  register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)

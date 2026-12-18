@@ -5,6 +5,7 @@ import { MAX_BOOK_TAGS, MAX_TAG_NAME_LENGTH } from '../../src/shared/domain'
 import { MAX_CANONICAL_TEXT_UNITS } from '../../src/shared/models'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import {
+  MAX_COVER_THUMBNAIL_BYTES,
   MAX_IMAGE_BYTE_LENGTH,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_METADATA_BYTES,
@@ -36,6 +37,50 @@ const markRequest = { ...markSelection, contentHash: 'a'.repeat(64), kind: 'note
 const mark = { ...markSelection, id: 'mark-1', kind: 'note', note: '我的笔记', createdAt: book.importedAt, updatedAt: book.importedAt }
 
 describe('V1 IPC 运行时校验', () => {
+  it('封面请求仅接收书籍与声明的操作，保存限指定模式和可编辑元数据', () => {
+    const channel = V1_IPC_CHANNELS.library.cover
+    const request = { bookId: book.id, action: 'choose' }
+    const metadata = { title: '书名', author: null, description: '首行\r\n次行' }
+    const save = { ...request, action: 'save', mode: 'selected', metadata }
+    for (const action of ['thumbnail', 'choose', 'discard']) {
+      expect(validateV1IpcRequest(channel, { ...request, action })).toBe(true)
+    }
+    expect(validateV1IpcRequest(channel, save)).toBe(true)
+    expect(validateV1IpcRequest(channel, { ...save, mode: 'default' })).toBe(true)
+    for (const invalid of [{ ...request, path: '/private/cover.png' }, { ...request, mode: 'selected' },
+      { ...request, bookId: '../book' }, { ...request, action: 'read' }, { ...save, mode: 'custom' },
+      { ...save, metadata: { ...metadata, title: '  ' } }, { ...save, metadata: { ...metadata, description: '含\0控制字符' } },
+      { ...save, metadata: { ...metadata, originalPath: '/private/书.txt' } }, { ...save, coverAssetId: 'asset-1' }]) {
+      expect(validateV1IpcRequest(channel, invalid)).toBe(false)
+    }
+  })
+
+  it('封面预览限定 PNG data URI 和 320 KiB 解码上限，保存和丢弃仅返回空值', () => {
+    const channel = V1_IPC_CHANNELS.library.cover
+    const request = { bookId: book.id, action: 'thumbnail' }
+    const prefix = 'data:image/png;base64,'
+    const thumbnail = `${prefix}iVBORw0KGgo=`
+    const ok = (value: unknown) => ({ ok: true, value })
+    for (const action of ['thumbnail', 'choose']) {
+      expect(validateV1IpcResponse(channel, ok(null), { ...request, action })).toBe(true)
+      expect(validateV1IpcResponse(channel, ok(thumbnail), { ...request, action })).toBe(true)
+    }
+    const atLimit = prefix + Buffer.alloc(MAX_COVER_THUMBNAIL_BYTES).toString('base64')
+    const overLimit = prefix + Buffer.alloc(MAX_COVER_THUMBNAIL_BYTES + 1).toString('base64')
+    expect(atLimit.length).toBe(overLimit.length)
+    expect(validateV1IpcResponse(channel, ok(atLimit), request)).toBe(true)
+    expect(validateV1IpcResponse(channel, ok(overLimit), request)).toBe(false)
+    for (const invalid of [prefix, `${prefix}AA=\n`, `${prefix}AQI`, `${prefix}AQI===`, `${prefix}A=QI`,
+      'data:image/jpeg;base64,AAAA', 'file:///private/cover.png', { path: '/private/cover.png' }]) {
+      expect(validateV1IpcResponse(channel, ok(invalid), request)).toBe(false)
+    }
+    for (const mutation of [{ ...request, action: 'discard' }, { ...request, action: 'save', mode: 'default',
+      metadata: { title: '书名', author: null, description: null } }]) {
+      expect(validateV1IpcResponse(channel, ok(null), mutation)).toBe(true)
+      expect(validateV1IpcResponse(channel, ok(thumbnail), mutation)).toBe(false)
+    }
+  })
+
   it('元数据编辑只接受可编辑字段，并按 UTF-16 长度与换行规则校验', () => {
     const channel = V1_IPC_CHANNELS.library.metadata
     const binding = { bookId: book.id }
@@ -176,6 +221,10 @@ describe('V1 IPC 运行时校验', () => {
       importedAt: book.importedAt, lastReadAt: null, percentage: 0, tagIds: [] }
     const tag = { id: 'tag-1', name: '📚'.repeat(MAX_TAG_NAME_LENGTH) }
     const page = (items: unknown[], nextCursor: string | null = null) => ({ ok: true, value: { items, nextCursor } })
+    expect(validateV1IpcResponse(shelfPage, page([{ ...shelfBook, coverAssetId: 'cover-1' }]), request)).toBe(true)
+    for (const coverAssetId of [null, undefined, '', 'cover\0id']) {
+      expect(validateV1IpcResponse(shelfPage, page([{ ...shelfBook, coverAssetId }]), request)).toBe(false)
+    }
     for (const [channel, item] of [[shelfPage, shelfBook], [tagPage, tag]] as const) {
       expect(validateV1IpcRequest(channel, request)).toBe(true)
       for (const invalid of [{ cursor: '' }, { cursor: 'bad\0cursor' }, { cursor: 'x'.repeat(513) },

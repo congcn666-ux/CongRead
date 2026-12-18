@@ -1,4 +1,5 @@
-import { DefaultCover } from '../features/library/DefaultCover'
+import { BookCover } from '../features/library/BookCover'
+import { MetadataDialog } from '../features/library/MetadataDialog'
 import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -26,14 +27,15 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
-  const drop = useShelfDrop(loading || !!editing)
+  const [details, setDetails] = useState<Book | null>(null)
+  const drop = useShelfDrop(loading || !!editing || !!details)
   useEffect(() => {
-    if (showStats || editing || loading) return
+    if (showStats || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
       else setError('未收到本地文件，请拖入 TXT 文件或文件夹。')
     })
-  }, [showStats, editing, loading, importBook, setError])
+  }, [showStats, editing, details, loading, importBook, setError])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
@@ -117,9 +119,10 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                     aria-label={`打开《${book.title}》`}
                     onClick={() => openBook(book.id)}
                   >
-                    <DefaultCover title={book.title} contentHash={book.contentHash} />
+                    <BookCover key={record?.coverAssetId ?? 'default'} book={book} assetId={record?.coverAssetId} />
                     <div className="book-details">
                       <h3>{book.title}</h3>
+                      {record?.author && <p>{record.author}</p>}
                       <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%`
                         : record && record.status !== 'unread' ? '阅读进度 0%' : '尚未开始'}</p>
                       <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
@@ -131,6 +134,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                   {record && <div className="book-organization">
                     <strong>{statusLabels[record.status]}</strong>
                     <span title={names}>{names || '无标签'}</span>
+                    <button type="button" className="toolbar-button" aria-label={'书籍信息《' + book.title + '》'}
+                      aria-haspopup="dialog" onClick={() => setDetails(book)}>书籍信息</button>
                     <button type="button" className="toolbar-button" aria-label={'整理《' + book.title + '》'}
                       aria-haspopup="dialog" onClick={() => setEditing(book.id)}>整理</button>
                   </div>}
@@ -156,6 +161,12 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           }} onClose={() => setEditing(null)} />}
         </section>
       )}
+      {details && <MetadataDialog book={details} onClose={() => setDetails(null)} onSaved={title => {
+        useAppStore.setState(state => ({
+          books: state.books.map(book => book.id === details.id ? { ...book, title } : book),
+        }))
+        setDetails(null)
+      }} />}
       <footer className="privacy-note">书籍与阅读记录只保存在这台设备上</footer>
     </main>
   )

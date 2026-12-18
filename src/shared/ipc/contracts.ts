@@ -69,6 +69,12 @@ export type BookMetadataRequest =
 
 export type BookMetadataResponse = IpcResult<BookMetadataSnapshot>
 
+export type BookCoverRequest =
+  | { bookId: string; action: 'thumbnail' | 'choose' | 'discard' }
+  | { bookId: string; action: 'save'; mode: 'default' | 'selected'; metadata: BookMetadata }
+
+export type BookCoverResponse = IpcResult<string | null>
+
 export interface ReaderOpenRequest {
   bookId: string
 }

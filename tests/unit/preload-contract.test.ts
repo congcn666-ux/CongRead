@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
+    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.stats).sort()).toEqual(['activity', 'clear', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
@@ -96,6 +96,26 @@ describe('Preload 白名单契约', () => {
 
     electronMock.invoke.mockResolvedValueOnce(result)
     await expect(api.metadata(restore)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+  })
+
+  it('封面操作通过固定通道，过滤渲染进程附带的路径和主进程的非图片响应', async () => {
+    const api = exposedApi().library
+    const choose = { bookId: 'book-1', action: 'choose' } as const
+    const save = { bookId: choose.bookId, action: 'save', mode: 'selected',
+      metadata: { title: '书名', author: null, description: null } } as const
+    const withPath = { ...choose, path: 'C:\\private\\cover.png' }
+    await expect(api.cover(withPath)).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    const thumbnail = { ok: true, value: 'data:image/png;base64,iVBORw0KGgo=' }
+    const saved = { ok: true, value: null }
+    electronMock.invoke.mockResolvedValueOnce(thumbnail).mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({ ok: true, value: 'file:///private/cover.png' })
+    await expect(api.cover(choose)).resolves.toEqual(thumbnail)
+    await expect(api.cover(save)).resolves.toEqual(saved)
+    await expect(api.cover(choose)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    const channel = V1_IPC_CHANNELS.library.cover
+    expect(electronMock.invoke.mock.calls).toEqual([[channel, choose], [channel, save], [channel, choose]])
   })
 
   it('阅读活动传到固定通道并拒绝额外请求字段和无效响应', async () => {

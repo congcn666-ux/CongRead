@@ -17,6 +17,8 @@ import {
   type BackupCreateResponse,
   type BackupRestoreRequest,
   type BackupRestoreResponse,
+  type BookCoverRequest,
+  type BookCoverResponse,
   type BookMetadataRequest,
   type BookMetadataResponse,
   type CongReadV1Api,
@@ -183,6 +185,7 @@ const v1Api: CongReadV1Api = Object.freeze({
     saveTag: (request: SaveTagRequest) => invokeV1<SaveTagResponse>(V1_IPC_CHANNELS.library.saveTag, request),
     deleteTag: (request: DeleteTagRequest) => invokeV1<DeleteTagResponse>(V1_IPC_CHANNELS.library.deleteTag, request),
     metadata: (request: BookMetadataRequest) => invokeV1<BookMetadataResponse>(V1_IPC_CHANNELS.library.metadata, request),
+    cover: (request: BookCoverRequest) => invokeV1<BookCoverResponse>(V1_IPC_CHANNELS.library.cover, request),
   }),
   reader: Object.freeze({
     open: (request: ReaderOpenRequest): Promise<ReaderOpenResponse> =>

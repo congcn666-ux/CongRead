@@ -341,17 +341,18 @@ export class SqliteBookRepository {
       throw new AppError('INVALID_REQUEST', '书架分页大小无效。')
     }
     return this.connection.run(db => {
-      const rows = db.prepare(`SELECT b.id,b.title,b.author,b.status,b.imported_at AS importedAt,b.last_read_at AS lastReadAt,
+      const rows = db.prepare(`SELECT b.id,b.title,b.author,b.cover_asset_id AS coverAssetId,b.status,b.imported_at AS importedAt,b.last_read_at AS lastReadAt,
         coalesce(p.percentage,0) AS percentage,
         (SELECT json_group_array(tag_id) FROM (SELECT tag_id FROM book_tags WHERE book_id=b.id ORDER BY tag_id LIMIT ${MAX_BOOK_TAGS + 1})) AS tags
         FROM books b LEFT JOIN reading_progress p ON p.book_id=b.id
         WHERE b.deleted_at IS NULL AND b.id > ? ORDER BY b.id LIMIT ?`).all(cursor ?? '', pageSize + 1)
-      const items = rows.slice(0, pageSize).map(({ id, title, author, status, importedAt, lastReadAt, percentage, tags }) => {
+      const items = rows.slice(0, pageSize).map(({ id, title, author, coverAssetId, status, importedAt, lastReadAt, percentage, tags }) => {
         const tagIds: string[] = JSON.parse(String(tags))
         if (typeof id !== 'string' || typeof title !== 'string' || !(author === null || typeof author === 'string') ||
           !isBookStatus(status) || !isIsoTimestamp(importedAt) || !isNullableIsoTimestamp(lastReadAt) ||
           typeof percentage !== 'number' || tagIds.length > MAX_BOOK_TAGS) return corrupt()
-        return { id, title, author, status, importedAt, lastReadAt, percentage, tagIds }
+        return { id, title, author, status, importedAt, lastReadAt, percentage, tagIds,
+          ...(typeof coverAssetId === 'string' ? { coverAssetId } : {}) }
       })
       return { items, nextCursor: rows.length > pageSize ? items.at(-1)!.id : null }
     })
