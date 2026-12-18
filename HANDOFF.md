@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f15-metadata-covers`，已完成 [F15](docs/tasks/f15-metadata-covers.md) 的 F15-08，实现 10013ec。按 [总进度](docs/tasks/progress.md) 继续。
+分支 `codex/f16-trash` 从 F15 收尾提交 9dc6d67 创建。已完成 [F16-01](docs/tasks/f16-trash.md)，实现 `aba2b5b`。
 
 ## 工作现场
 
-F15 清单完成。验证了透明像素、伪造格式、尺寸限制、超长输入及事务失败后的资产保留与重试。
+SQLite 普通删除只在事务中写入 deleted_at，重复操作保留原时间，内部文件不移动。旧 JSON 后端仍沿用原删除逻辑。尚无回收站界面。
 
 ## 验证与阻塞
 
-npm run verify 通过，2263 项 Vitest、78 项桌面测试、文档与搜索基准通过。
+首次验证中断后已完整重跑 npm run verify，通过类型检查、2264 项 Vitest、文档、78 项桌面测试和搜索基准。无已知阻塞。
 
 ## 下一步
 
-按 [F16](docs/tasks/f16-trash.md) 从 F16-01 事务软删除继续。
+按 [总进度](docs/tasks/progress.md) 继续 F16-02，核验默认书架及搜索过滤，补回收站独立分页查询。
 
 ## 持续约束
 
