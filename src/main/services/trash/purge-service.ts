@@ -208,8 +208,8 @@ export class TrashPurgeService {
     }
     await inspectImportPath(this.trashRoot, 'directory')
     await inspectImportPath(stagingDirectory, 'directory')
-    await rm(stagingDirectory, { recursive: true, force: true })
     await this.cleanupSearchCacheResidues(bookId)
+    await rm(stagingDirectory, { recursive: true, force: true })
   }
 
   async purgeBook(bookId: string, expectedDeletedAt: string, hooks?: PurgeStageHooks): Promise<PurgeBookResult> {

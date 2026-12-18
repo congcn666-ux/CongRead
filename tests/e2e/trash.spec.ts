@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test, type Page, type TestInfo } from '@playwright/test'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskSnapshot } from '../../src/shared/domain'
 
@@ -207,4 +208,61 @@ test('清空回收站经二次确认后作为可观察任务清除全部回收�
   expect(await readdir(path.join(profile, 'trash-purge'))).toEqual([])
   expect(await readFile(firstSource, 'utf8')).toBe('第一章 青松\n\n青松立于崖畔。')
   expect(await readFile(secondSource, 'utf8')).toBe('第一章 寒梅\n\n寒梅傲雪而开。')
+})
+
+test('崩溃遗留的临时垃圾目录在冷重启时自动还原未提交书籍并清理已提交残留', async ({}, info) => {
+  const { profile, source, launch } = await fixture(info)
+  let bookId = ''
+  let deletedAt = ''
+  let app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const tasks = await trackTasks(page)
+    page.on('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await expect(page.getByRole('button', { name: '删除《林间》' })).toBeVisible()
+    await expectRestoredSearch(page)
+    await page.getByRole('button', { name: '删除《林间》' }).press('Enter')
+    await expect(page.getByRole('button', { name: '撤销删除' })).toBeVisible()
+    const trash = await page.evaluate(() => window.congRead.library.trashPage({ cursor: null, pageSize: 10 }))
+    if (!trash.ok || !trash.value.items[0]) throw new Error('Expected soft-deleted book in trash')
+    bookId = trash.value.items[0].id
+    deletedAt = trash.value.items[0].deletedAt
+    await expect.poll(tasks.pending).toEqual([])
+    expect(await tasks.failures()).toEqual([])
+  } finally { await app.close() }
+
+  // 构造两类遗留临时垃圾目录：1) 未提交删库（数据库行仍在）的书籍；2) 已提交删库（数据库行已不在）的孤立暂存目录
+  const trashRoot = path.join(profile, 'trash-purge')
+  const uncommittedStaging = path.join(trashRoot, `${bookId}.${randomUUID()}.purging`)
+  const committedBookId = randomUUID()
+  const committedStaging = path.join(trashRoot, `${committedBookId}.${randomUUID()}.purging`)
+  await mkdir(uncommittedStaging, { recursive: true })
+  await mkdir(committedStaging, { recursive: true })
+  await writeFile(path.join(uncommittedStaging, 'manifest.json'), JSON.stringify({
+    schemaVersion: 1, bookId, deletedAt, coverFiles: [],
+  }), 'utf8')
+  await rename(path.join(profile, 'books', bookId), path.join(uncommittedStaging, 'book'))
+  await writeFile(path.join(committedStaging, 'manifest.json'), JSON.stringify({
+    schemaVersion: 1, bookId: committedBookId, deletedAt, coverFiles: [],
+  }), 'utf8')
+  await writeFile(path.join(committedStaging, 'search-cache.sqlite'), Buffer.from('stale'))
+
+  app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const tasks = await trackTasks(page)
+    expect(await readdir(trashRoot)).toEqual([])
+    await page.getByRole('button', { name: '回收站', exact: true }).press('Enter')
+    const restore = page.getByRole('button', { name: '恢复《林间》' })
+    await expect(restore).toBeVisible()
+    await restore.press('Enter')
+    await expect(restore).toHaveCount(0)
+    await page.getByRole('button', { name: '返回书架' }).press('Enter')
+    await expect(page.getByRole('button', { name: '打开《林间》' })).toBeVisible()
+    await expectRestoredSearch(page)
+    await expect.poll(tasks.pending).toEqual([])
+    expect(await tasks.failures()).toEqual([])
+    expect(await readFile(source, 'utf8')).toBe(text)
+  } finally { await app.close() }
 })
