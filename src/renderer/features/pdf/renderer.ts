@@ -1,4 +1,4 @@
-import { PdfError, pdfError } from '../../../shared/pdf/inspection'
+import { PdfError, pdfError, type PdfDestinationSource } from '../../../shared/pdf/inspection'
 import {
   DEFAULT_PDF_CACHE_MAX_BYTES,
   DEFAULT_PDF_CACHE_MAX_PAGES,
@@ -46,13 +46,17 @@ export interface PdfPageLike<V extends PdfViewportLike = PdfViewportLike> {
   render(params: {
     canvas: HTMLCanvasElement
     viewport: V
+    annotationMode: number
     transform?: number[]
   }): PdfRenderTaskLike
   getTextContent?(): Promise<PdfTextContentLike>
+  getAnnotations?(options: { intent: 'display' }): Promise<unknown[]>
   cleanup?(resetStats?: boolean): boolean
 }
 
 export interface PdfDocumentLike<V extends PdfViewportLike = PdfViewportLike> {
+  getDestination?: PdfDestinationSource['getDestination']
+  getPageIndex?: PdfDestinationSource['getPageIndex']
   readonly numPages: number
   getPage(pageNumber: number): Promise<PdfPageLike<V>>
   cleanup?(keepLoadedFonts?: boolean): Promise<unknown>
@@ -498,7 +502,8 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
       const transform = dimensions.outputScale === 1
         ? undefined
         : [dimensions.outputScale, 0, 0, dimensions.outputScale, 0, 0]
-      const task = page.render({ canvas: targetCanvas, viewport, transform })
+      // PDF.js AnnotationMode.DISABLE. Only our isolated layer handles links.
+      const task = page.render({ canvas: targetCanvas, viewport, transform, annotationMode: 0 })
       entry.activeTask = task
 
       try {

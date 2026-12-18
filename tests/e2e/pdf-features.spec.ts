@@ -1,7 +1,7 @@
 import { _electron as electron, expect, test, type TestInfo } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { pdfFixture } from '../fixtures/pdf'
+import { pdfFixture, pdfWithMixedActions } from '../fixtures/pdf'
 
 const root = path.resolve(__dirname, '../..')
 
@@ -17,6 +17,35 @@ function launchApp(userData: string, importPath?: string) {
     },
   })
 }
+
+test('PDF 隔离混合动作，仅允许书内链接通过键盘翻页', async ({}, info) => {
+  const file = info.outputPath('mixed-actions.pdf')
+  await writeFile(file, pdfWithMixedActions())
+  const app = await launchApp(info.outputPath('profile'), file)
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('heading', { name: 'CongRead', exact: true }).waitFor()
+    const initialUrl = page.url()
+    const requests: string[] = []
+    page.on('request', request => { if (request.url().includes('example.invalid')) requests.push(request.url()) })
+    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '打开《mixed-actions》' }).click()
+    const frame = page.locator('.pdf-page-frame[data-page-index="0"]')
+    const link = frame.getByRole('button', { name: '跳转到第 2 页' })
+    await expect(link).toBeVisible()
+    await expect(frame.locator('.pdf-link-layer > *')).toHaveCount(1)
+    await expect(frame.locator('a, object, embed, iframe, script, input, [href], [src]')).toHaveCount(0)
+    await expect(frame.locator('.pdf-text-layer button')).toHaveCount(0)
+    await link.press('Enter')
+    await expect(page.getByTestId('pdf-page-indicator')).toHaveText('第 2 / 2 页')
+    expect(await page.evaluate(() => 'congReadPdfMarker' in globalThis)).toBe(false)
+    expect(requests).toEqual([])
+    expect(page.url()).toBe(initialUrl)
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
 
 test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批注持久化；扫描型 PDF 搜索明确降级无 OCR', async ({}, info: TestInfo) => {
   const userData = info.outputPath('profile')

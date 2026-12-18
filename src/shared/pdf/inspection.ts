@@ -79,7 +79,13 @@ function clean(value: unknown, limit = 256): string | null {
     .replace(/\s+/g, ' ').trim().slice(0, limit).replace(/[\ud800-\udbff]$/, '').trim() || null
 }
 
-async function destination(doc: PdfSource, item: Outline[number]): Promise<PdfLocator | null> {
+export type PdfDestinationSource = Pick<PdfSource, 'numPages' | 'getDestination' | 'getPageIndex'>
+
+export async function resolvePdfDestination(doc: PdfDestinationSource, item: {
+  dest?: unknown
+  url?: unknown
+  unsafeUrl?: unknown
+}): Promise<PdfLocator | null> {
   if (!item.dest || item.url || item.unsafeUrl) return null
   try {
     const dest = typeof item.dest === 'string' ? await doc.getDestination(item.dest) : item.dest
@@ -118,7 +124,7 @@ export async function readPdfSummary(doc: PdfSource): Promise<PdfSummary> {
       for (const item of items) {
         if (remaining <= 0 || depth >= 32) { outlineTruncated = true; break }
         remaining--
-        const locator = await destination(doc, item)
+        const locator = await resolvePdfDestination(doc, item)
         const children = await visit(item.items ?? [], depth + 1)
         if (locator || children.length) result.push({ title: clean(item.title) ?? '未命名章节', locator, children })
       }

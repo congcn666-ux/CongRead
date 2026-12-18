@@ -1,3 +1,4 @@
+import { PdfLinkLayer } from './PdfLinkLayer'
 import {
   forwardRef,
   useCallback,
@@ -105,6 +106,8 @@ export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike>
 }
 
 interface PageSurfaceProps<V extends PdfViewportLike> {
+  readonly source: PdfDocumentLike<V>
+  readonly onNavigate: (pageIndex: number) => void
   readonly pageIndex: number
   readonly scale: number
   readonly controller: PdfPageRenderController<V>
@@ -151,6 +154,7 @@ function findHighlightedRuns(
 }
 
 function PdfPageSurface<V extends PdfViewportLike>({
+  source, onNavigate,
   pageIndex, scale, controller, state, width, height, top, left, marks, searchHighlight, onTextExtracted,
 }: PageSurfaceProps<V>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -300,6 +304,9 @@ function PdfPageSurface<V extends PdfViewportLike>({
           </span>
         ))}
       </div>
+      {state.status === 'rendered' && (
+        <PdfLinkLayer source={source} controller={controller} pageIndex={pageIndex} onNavigate={onNavigate} />
+      )}
       {state.status === 'rendering' && (
         <div className="pdf-page-status" role="status">
           正在渲染第 {pageIndex + 1} 页…
@@ -922,6 +929,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
               const base = measuredSizesRef.current.get(pageIndex) ?? defaultPageSize
               return (
                 <PdfPageSurface
+                  source={document} onNavigate={goToPage}
                   key={pageIndex}
                   pageIndex={pageIndex}
                   scale={effectiveScale}
@@ -957,6 +965,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
                   const left = Math.max(PDF_PAGE_GAP, Math.floor((trackWidth - pageWidth) / 2))
                   return (
                     <PdfPageSurface
+                      source={document} onNavigate={goToPage}
                       key={pageIndex}
                       pageIndex={pageIndex}
                       scale={effectiveScale}

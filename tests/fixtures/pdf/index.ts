@@ -1,5 +1,20 @@
 import { assemblePdf, minimalPdf } from './minimal'
 
+export function pdfWithMixedActions() {
+  return assemblePdf([
+    '<< /Type /Catalog /Pages 2 0 R /OpenAction 9 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 100] /Annots [5 0 R 6 0 R 7 0 R 8 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 100] >>',
+    '<< /Type /Annot /Subtype /Link /Rect [10 60 70 80] /Dest [4 0 R /Fit] >>',
+    '<< /Type /Annot /Subtype /Link /Rect [90 60 150 80] /A << /S /URI /URI (https://example.invalid/) >> >>',
+    '<< /Type /Annot /Subtype /Link /Rect [10 10 70 30] /A 9 0 R >>',
+    '<< /Type /Annot /Subtype /FileAttachment /Rect [90 10 150 30] /FS << /Type /Filespec /F (note.txt) /EF << /F 10 0 R >> >> >>',
+    '<< /Type /Action /S /JavaScript /JS (globalThis.congReadPdfMarker = 1;) >>',
+    stream('fixture', '/Type /EmbeddedFile'),
+  ])
+}
+
 export const pdfCases = ['text', 'scan', 'outline', 'embedded', 'rotated', 'large', 'damaged', 'script'] as const
 export type PdfCase = typeof pdfCases[number]
 
