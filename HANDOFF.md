@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-04](docs/tasks/f19-epub.md)，实现 `bf7e783`。
+分支 `codex/f19-epub` 已完成 [F19-05](docs/tasks/f19-epub.md)，实现 `d4cc2f5`。
 
 ## 工作现场
 
-resources.ts 规范化包内路径及片段，OPF 与导航使用统一解析。资源查询仅能访问当前书籍清单声明的内部文件。
+`css.ts` 与 `sanitize.ts` 完成 EPUB CSS 词法净化作用域隔离与 XHTML 白名单净化，拦截脚本、表单、内联事件、危险协议与远程资源，安全保留正文、书内链接与包内光栅图片，并识别缺图。
 
 ## 验证与阻塞
 
-EPUB 专项 79 项及 npm run verify 通过（2442 项 Vitest、文档、85 项桌面测试和搜索基准）。
+EPUB 专项 85 项及 npm run verify 通过（2448 项 Vitest、文档、85 项桌面测试和搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-05 HTML/CSS 净化，待运行专项及 npm run verify。
+推进 F19-06 生成可见文字 SearchDocument、层级目录与 CFI/spine Locator，待运行专项及 npm run verify。
 
 ## 持续约束
 
