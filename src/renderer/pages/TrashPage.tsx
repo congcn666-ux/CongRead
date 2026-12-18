@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import type { TrashBook } from '../../shared/domain'
 import type { PageResponse } from '../../shared/ipc'
 import '../styles/trash.css'
@@ -17,7 +17,12 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<{ message: string; retry: () => void }>()
   const [notice, setNotice] = useState('')
+  const [confirming, setConfirming] = useState<TrashBook | null>(null)
+  const [purging, setPurging] = useState(false)
+  const [confirmError, setConfirmError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
+  const confirmDialog = useRef<HTMLDialogElement>(null)
+  const confirmTrigger = useRef<HTMLButtonElement | null>(null)
   const requestInProgress = useRef(true)
 
   useEffect(() => {
@@ -91,8 +96,74 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
     }, retryRefresh)
   }
 
+  function openConfirm(book: TrashBook, button: HTMLButtonElement) {
+    if (requestInProgress.current) return
+    confirmTrigger.current = button
+    setConfirming(book)
+    setConfirmError('')
+    confirmDialog.current?.showModal()
+  }
+
+  function closeConfirm(restoreFocus: boolean) {
+    confirmDialog.current?.close()
+    setConfirming(null)
+    setConfirmError('')
+    if (restoreFocus) confirmTrigger.current?.focus({ preventScroll: true })
+    confirmTrigger.current = null
+  }
+
+  async function refreshAfterPurge(title: string) {
+    try {
+      setPage(await readPage(null))
+    } catch {
+      throw new Error('书籍已彻底删除，刷新失败。')
+    }
+    setNotice(`已彻底删除《${title}》，你的原始文件不受影响。`)
+  }
+
+  async function confirmPurge() {
+    if (!confirming || requestInProgress.current) return
+    const target = confirming
+    requestInProgress.current = true
+    setBusy(true)
+    setPurging(true)
+    setConfirmError('')
+    setError(undefined)
+    setNotice('')
+    let purged = false
+    try {
+      const result = await window.congRead.library.purgeBook({
+        bookId: target.id,
+        deletedAt: target.deletedAt,
+        confirmed: true,
+      }).catch(() => null)
+      if (!result?.ok) {
+        setConfirmError(result?.error.message ?? '无法彻底删除这本书，请稍后重试。')
+        return
+      }
+      purged = true
+      closeConfirm(false)
+      heading.current?.focus({ preventScroll: true })
+      setPage(previous => previous && { ...previous, items: previous.items.filter(item => item.id !== target.id) })
+      await refreshAfterPurge(target.title)
+    } catch (failure) {
+      if (purged) {
+        const retryRefresh = () => { void run(() => refreshAfterPurge(target.title), retryRefresh) }
+        setError({ message: failure instanceof Error ? failure.message : '书籍已彻底删除，刷新失败。', retry: retryRefresh })
+      } else {
+        setConfirmError('无法彻底删除这本书，请稍后重试。')
+      }
+    } finally {
+      requestInProgress.current = false
+      setPurging(false)
+      setBusy(false)
+    }
+  }
+
   const nextCursor = page?.nextCursor
-  return <main className="trash-page" onKeyDown={event => { if (event.key === 'Escape') onBack() }}>
+  return <main className="trash-page" onKeyDown={event => {
+    if (event.key === 'Escape' && !confirmDialog.current?.open) onBack()
+  }}>
     <div className="trash-content">
       <button type="button" className="toolbar-button trash-back" autoFocus onClick={onBack}>
         <span aria-hidden="true">← </span>返回书架
@@ -113,12 +184,32 @@ export function TrashPage({ onBack, onRestored }: { onBack(): void; onRestored()
               {deletedDate.format(new Date(book.deletedAt))}
             </time></small>
           </div>
-          <button type="button" className="secondary-button" aria-disabled={busy} aria-label={`恢复《${book.title}》`}
-            onClick={event => restore(book, event.currentTarget)}>恢复</button>
+          <div className="trash-actions">
+            <button type="button" className="secondary-button" aria-disabled={busy} aria-label={`恢复《${book.title}》`}
+              onClick={event => restore(book, event.currentTarget)}>恢复</button>
+            <button type="button" className="secondary-button trash-danger" aria-disabled={busy} aria-label={`彻底删除《${book.title}》`}
+              onClick={event => openConfirm(book, event.currentTarget)}>彻底删除</button>
+          </div>
         </li>)}
       </ul> : !busy && !error && <p className="trash-empty">回收站为空</p>)}
       {nextCursor && <button type="button" className="secondary-button" aria-disabled={busy}
         onClick={event => loadMore(nextCursor, event.currentTarget)}>加载更多</button>}
     </div>
+    <dialog ref={confirmDialog} className="trash-confirm" aria-labelledby="trash-purge-title" aria-describedby="trash-purge-note"
+      onKeyDown={event => event.stopPropagation()}
+      onCancel={event => {
+        event.preventDefault()
+        if (!purging) closeConfirm(true)
+      }}>
+      <h2 id="trash-purge-title">{confirming ? `彻底删除《${confirming.title}》？` : ''}</h2>
+      <p id="trash-purge-note">将永久删除应用内副本、阅读进度、书签和笔记，无法恢复。不会删除你的原始文件。</p>
+      {confirmError && <p role="alert">{confirmError}</p>}
+      <div className="theme-dialog-actions">
+        <button type="button" className="secondary-button" disabled={purging} onClick={() => closeConfirm(true)}>取消</button>
+        <button type="button" className="primary-button" disabled={purging} onClick={() => void confirmPurge()}>
+          {purging ? '删除中…' : '确认彻底删除'}
+        </button>
+      </div>
+    </dialog>
   </main>
 }

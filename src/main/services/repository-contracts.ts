@@ -54,6 +54,9 @@ export interface RepositoryContext {
   readonly books?: {
     metadata(bookId: string): BookMetadataSnapshot
     setMetadata(bookId: string, metadata: BookMetadata | null): BookMetadataSnapshot
+    exists?(bookId: string): boolean
+    getTrashPurgeTarget?(bookId: string, expectedDeletedAt: string): { bookId: string; deletedAt: string; coverFiles: string[] }
+    purgeTrashed?(bookId: string, expectedDeletedAt: string): { bookId: string; deletedAt: string }
   }
   readonly covers?: SqliteCovers
   readonly importJobs?: SqliteImportJobs

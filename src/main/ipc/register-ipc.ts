@@ -18,6 +18,7 @@ import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
 import { createEncodingSwitchHandlers, type RunEncodingSwitch } from './encoding-switch-handlers'
 import { libraryOrganizationHandlers } from './library-organization-handlers'
+import { trashPurgeHandlers } from './trash-purge-handlers'
 import { readingActivityHandler } from './reading-activity'
 import { coverHandler } from './cover-handler'
 import { metadataHandler } from './metadata-handler'
@@ -152,11 +153,14 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted,
     bookId => { void postImportQueue?.resumeAnalysis(bookId).catch(() => undefined) })
+  const trashPurge = trashPurgeHandlers(userDataPath, repositories?.books, () => disposed,
+    (bookId, action) => encodingSwitch.runBookDeletion(bookId, action), postImportQueue, onTrashed)
   register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.trashPage, organization.trashPage)
   register(V1_IPC_CHANNELS.library.restoreBook, organization.restoreBook)
+  register(V1_IPC_CHANNELS.library.purgeBook, trashPurge.purgeBook)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
   register(V1_IPC_CHANNELS.library.organize, organization.organize)
   register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)

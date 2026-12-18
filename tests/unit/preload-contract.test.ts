@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
+    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'purgeBook', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.stats).sort()).toEqual(['activity', 'clear', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
@@ -235,6 +235,28 @@ describe('Preload 白名单契约', () => {
     await expect(restoreBook(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
     expect(electronMock.invoke.mock.calls).toEqual([
       [V1_IPC_CHANNELS.library.restoreBook, request], [V1_IPC_CHANNELS.library.restoreBook, request],
+    ])
+  })
+
+  it('彻底删除书籍只在明确确认后调用固定通道，并校验成功响应对应原请求', async () => {
+    const target = { bookId: '11111111-1111-4111-8111-111111111111', deletedAt: '2026-12-17T00:00:00.000Z' }
+    const request = { ...target, confirmed: true as const }
+    const response = { ok: true, value: target }
+    const { purgeBook } = exposedApi().library
+
+    await expect(purgeBook({ ...target, confirmed: false } as unknown as typeof request))
+      .resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    await expect(purgeBook({ ...request, extra: true } as unknown as typeof request))
+      .resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce(response).mockResolvedValueOnce({
+      ok: true, value: { ...target, deletedAt: '2026-12-18T00:00:00.000Z' },
+    })
+    await expect(purgeBook(request)).resolves.toEqual(response)
+    await expect(purgeBook(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [V1_IPC_CHANNELS.library.purgeBook, request], [V1_IPC_CHANNELS.library.purgeBook, request],
     ])
   })
 

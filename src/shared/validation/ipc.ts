@@ -26,6 +26,7 @@ import type {
   OrganizeRequest,
   PageRequest,
   PageResponse,
+  PurgeBookRequest,
   RestoreBookRequest,
   SaveTagRequest,
   ReaderOpenRequest,
@@ -73,6 +74,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.shelfPage
   | typeof V1_IPC_CHANNELS.library.trashPage
   | typeof V1_IPC_CHANNELS.library.restoreBook
+  | typeof V1_IPC_CHANNELS.library.purgeBook
   | typeof V1_IPC_CHANNELS.library.tagPage
   | typeof V1_IPC_CHANNELS.library.organize
   | typeof V1_IPC_CHANNELS.library.saveTag
@@ -209,6 +211,13 @@ function isTrashTimestamp(value: unknown): value is string {
 export function isRestoreBookRequest(value: unknown): value is RestoreBookRequest {
   return isRecord(value) && hasExactKeys(value, ['bookId', 'deletedAt']) &&
     isCanonicalUuidV4(value.bookId) && isTrashTimestamp(value.deletedAt)
+}
+
+export function isPurgeBookRequest(value: unknown): value is PurgeBookRequest {
+  if (!isRecord(value) || !hasExactKeys(value, ['bookId', 'deletedAt', 'confirmed']) ||
+    !isCanonicalUuidV4(value.bookId) || !isTrashTimestamp(value.deletedAt)) return false
+  const confirmation = Object.getOwnPropertyDescriptor(value, 'confirmed')
+  return confirmation?.enumerable === true && confirmation.value === true
 }
 
 function isTagIds(value: unknown): value is string[] {
@@ -611,6 +620,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return isTrashPageRequest(value)
     case V1_IPC_CHANNELS.library.restoreBook:
       return isRestoreBookRequest(value)
+    case V1_IPC_CHANNELS.library.purgeBook:
+      return isPurgeBookRequest(value)
     case V1_IPC_CHANNELS.library.organize:
       return isOrganizeRequest(value)
     case V1_IPC_CHANNELS.library.saveTag:
@@ -698,6 +709,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isTrashPageRequest(request) && isResult(value, (candidate) => trashPageMatches(candidate, request))
     case V1_IPC_CHANNELS.library.restoreBook:
       return isRestoreBookRequest(request) && isResult(value, (candidate) => isRestoreBookRequest(candidate) &&
+        candidate.bookId === request.bookId && candidate.deletedAt === request.deletedAt)
+    case V1_IPC_CHANNELS.library.purgeBook:
+      return isPurgeBookRequest(request) && isResult(value, (candidate) => isRestoreBookRequest(candidate) &&
         candidate.bookId === request.bookId && candidate.deletedAt === request.deletedAt)
     case V1_IPC_CHANNELS.library.tagPage:
       return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isTag))

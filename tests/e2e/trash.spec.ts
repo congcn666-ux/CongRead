@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type Page, type TestInfo } from '@playwright/test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskSnapshot } from '../../src/shared/domain'
 
@@ -16,7 +16,7 @@ async function fixture(info: TestInfo) {
   await writeFile(source, text)
   const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root],
     env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source } })
-  return { source, launch }
+  return { profile, source, launch }
 }
 
 async function trackTasks(page: Page) {
@@ -96,6 +96,60 @@ test('导入后立即删除，重启从回收站恢复正文与章节标题搜�
     await expectRestoredSearch(page)
     await expect.poll(tasks.pending).toEqual([])
     expect(await tasks.failures()).toEqual([])
+    expect(await readFile(source, 'utf8')).toBe(text)
+  } finally { await app.close() }
+})
+
+test('回收站彻底删除需二次确认并提示不删原文件，确认后清除内部数据且跨重启保留原文件', async ({}, info) => {
+  const { profile, source, launch } = await fixture(info)
+  let app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const tasks = await trackTasks(page)
+    page.on('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    const remove = page.getByRole('button', { name: '删除《林间》' })
+    await expect(remove).toBeVisible()
+    await expectRestoredSearch(page)
+    await remove.press('Enter')
+    await expect(page.getByRole('button', { name: '撤销删除' })).toBeVisible()
+
+    const trash = page.getByRole('button', { name: '回收站', exact: true })
+    await trash.press('Enter')
+    const purge = page.getByRole('button', { name: '彻底删除《林间》' })
+    await expect(purge).toBeVisible()
+    await purge.press('Enter')
+
+    const confirmDialog = page.getByRole('dialog')
+    await expect(confirmDialog).toBeVisible()
+    await expect(confirmDialog).toContainText('彻底删除《林间》？')
+    await expect(confirmDialog).toContainText('不会删除你的原始文件')
+    await page.screenshot({ path: info.outputPath('trash-confirm.png') })
+    await page.keyboard.press('Escape')
+    await expect(confirmDialog).toBeHidden()
+    await expect(purge).toBeFocused()
+    await expect(purge).toBeVisible()
+
+    await purge.press('Enter')
+    await expect(confirmDialog).toBeVisible()
+    await confirmDialog.getByRole('button', { name: '确认彻底删除' }).press('Enter')
+    await expect(page.getByText('回收站为空')).toBeVisible()
+    await expect(page.getByRole('main').getByRole('status')).toContainText('你的原始文件不受影响')
+    await expect.poll(tasks.pending).toEqual([])
+    expect(await tasks.failures()).toEqual([])
+  } finally { await app.close() }
+
+  expect(await readdir(path.join(profile, 'books'))).toEqual([])
+  expect(await readdir(path.join(profile, 'search-cache'))).toEqual([])
+  expect(await readdir(path.join(profile, 'trash-purge'))).toEqual([])
+  expect(await readFile(source, 'utf8')).toBe(text)
+
+  app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByRole('button', { name: '打开《林间》' })).toHaveCount(0)
+    await page.getByRole('button', { name: '回收站', exact: true }).press('Enter')
+    await expect(page.getByText('回收站为空')).toBeVisible()
     expect(await readFile(source, 'utf8')).toBe(text)
   } finally { await app.close() }
 })

@@ -24,6 +24,14 @@
 }
 .trash-list li + li { border-top: 1px solid var(--color-divider); }
 .trash-list small { display: block; margin-top: 4px; color: var(--color-muted); }
+.trash-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trash-danger { color: var(--color-error); border-color: var(--color-error-border); }
+.trash-danger:hover { background: var(--color-error-surface); }
+.trash-confirm { width: min(440px, calc(100% - 32px)); border-radius: 16px; border-width: 1px; padding: 24px; }
+.trash-confirm h2 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+.trash-confirm p { font-size: 14px; line-height: 1.7; color: var(--color-muted); }
+.trash-confirm [role="alert"] { color: var(--color-error); }
+.trash-confirm .primary-button { background: var(--color-error); color: var(--color-on-accent); }
 .trash-status, .trash-empty { color: var(--color-muted); }
 .trash-status:empty { margin: 0; }
 .trash-empty { padding-block: 14vh; text-align: center; }

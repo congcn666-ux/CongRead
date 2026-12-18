@@ -50,6 +50,12 @@ export interface RestoreBookRequest {
 
 export type RestoreBookResponse = IpcResult<RestoreBookRequest>
 
+export interface PurgeBookRequest extends RestoreBookRequest {
+  confirmed: true
+}
+
+export type PurgeBookResponse = IpcResult<RestoreBookRequest>
+
 export interface OrganizeRequest {
   bookId: string
   status: BookStatus

@@ -5,6 +5,7 @@ export const V1_IPC_CHANNELS = {
     shelfPage: 'library:v1:shelf-page',
     trashPage: 'library:v1:trash-page',
     restoreBook: 'library:v1:restore-book',
+    purgeBook: 'library:v1:purge-book',
     tagPage: 'library:v1:tag-page',
     organize: 'library:v1:organize',
     saveTag: 'library:v1:save-tag',
