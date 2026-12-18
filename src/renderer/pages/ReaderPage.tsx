@@ -18,6 +18,7 @@ import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { EpubChapterPanel } from '../features/epub/EpubChapterPanel'
 import { EpubReflowView, type EpubReflowHandle } from '../features/epub/EpubReflowView'
+import { useReflowPagination } from '../features/pagination'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
@@ -181,6 +182,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     },
   })
   const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
+  const effectiveReadingMode = visibleContent ? resolveEffectiveReadingMode(visibleContent.book.format, readingMode) : 'scroll'
+  const isPaged = effectiveReadingMode === 'paged'
+  const pagination = useReflowPagination({
+    enabled: isPaged,
+    bookKey: visibleContent ? `${visibleContent.book.id}:${visibleContent.book.contentHash}` : null,
+    isEpub: Boolean(visibleContent?.epub),
+    scrollRef: scrollElementRef,
+    typography,
+    contentVersion: encodingRevision + (visibleContent ? 1 : 0),
+  })
   const { recordInteraction, recordPosition, resetReadingPosition, endReadingActivity } =
     useReadingActivity(visibleContent?.book.id ?? null, pendingAnchorRef)
   const virtualItems = visibleContent ? virtualizer.getVirtualItems() : []
@@ -516,6 +527,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
+    if (isPaged) pagination.syncToScrollTop(scrollElement.scrollTop)
     if (content?.epub) {
       const position = epubViewRef.current?.getVisiblePosition()
       if (position) {
@@ -814,8 +826,6 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     '--reader-text-align': typography.textAlign,
   } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
 
-  const effectiveReadingMode = resolveEffectiveReadingMode(content.book.format, readingMode)
-
   return (
     <main className="reader-page" data-immersive={immersive || undefined} data-fullscreen={fullscreen}
       data-reading-mode={effectiveReadingMode}>
@@ -934,7 +944,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={setReadingMode}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
+      <div className="reader-stage">
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
+        data-paged={isPaged || undefined}
+        style={isPaged ? ({
+          '--paged-bottom-clip': `${pagination.bottomClipPx}px`,
+          '--paged-viewport-height': `${pagination.viewportHeightPx || 600}px`,
+        } as CSSProperties) : undefined}
         aria-label="阅读正文"
         onWheel={manualInput}
         onPointerDown={(event) => { if (event.pointerType !== 'touch') manualInput(event) }}
@@ -992,6 +1008,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
             )
           })}
         </article>
+      </div>
+      {isPaged && pagination.snapshot && (
+        <footer className="reader-page-footer" data-testid="reader-page-footer" role="status" aria-live="polite">
+          <span>第 {pagination.snapshot.currentPage} / {pagination.snapshot.totalPages} 页</span>
+        </footer>
+      )}
       </div>
       <SelectionToolbar key={content.book.id + content.book.contentHash} scrollRef={scrollElementRef}
         content={content} blocks={blocks} onCreated={marks.reload} />
