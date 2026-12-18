@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f18-backup-restore` 已完成 [F18-04](docs/tasks/f18-backup-restore.md)，实现 `d80192b`。
+分支 `codex/f18-backup-restore` 已完成 [F18-05](docs/tasks/f18-backup-restore.md)，实现 `b49d8a8`。
 
 ## 工作现场
 
-verify-archive.ts 在独立目录校验 ZIP32 目录与文件头、路径、压缩比、实际输出、CRC 和清单摘要。写入器对高压缩比文件改用 STORE。已补往返、恶意归档和目录清理测试。
+candidate.ts 仅接收备份归档，在隔离目录比对标准结构、完整性及外键，复用数据库迁移并核验资源及清单。新增 backup-candidate.test.ts。
 
 ## 验证与阻塞
 
-专项 14 项通过。首次搜索基准 en-case P95 351.3 ms，原阈值复跑 158.9 ms。npm run verify 全部通过（2337 项 Vitest、文档、84 项桌面测试、8 组基准）。
+专项 23 项及 npm run verify 全部通过（2346 项 Vitest、文档、84 项桌面测试和搜索基准）。
 
 
 
 ## 下一步
 
-推进 [F18-05](docs/tasks/f18-backup-restore.md)，候选数据库完整性及迁移检查。待运行专项及 npm run verify。
+推进 [F18-06](docs/tasks/f18-backup-restore.md)，恢复前生成并验证本地自动快照。待运行专项及 npm run verify。
 
 ## 持续约束
 
