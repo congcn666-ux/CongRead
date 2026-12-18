@@ -8,7 +8,7 @@
 ## 最小任务清单
 
 - [x] `F18-01` 定义 `.congread-backup` manifest、schema 版本、条目清单和 checksums 格式。（实现：`6155e7d`）新增 `src/shared/backup/` 格式常量、大小与压缩比边界、白名单路径校验（防 Zip Slip/盘符/隐藏文件）、深冻结 `BackupManifest`/`BackupChecksums` 解析与一一对应验证，以及 `tests/unit/backup-contracts.test.ts`；`npm run verify`（2327 项 Vitest、文档测试、84 项 E2E、8 组搜索基准）全部通过。
-- [x] `F18-02` 通过数据库一致性快照收集数据库、books、covers，流式生成摘要并写入临时归档。（实现 `5fd3b56`，备份专项 8 项及 `npm run verify` 通过。）
+- [x] `F18-02` 通过数据库一致性快照收集数据库、books、covers，流式生成摘要并写入临时归档。（实现：`5fd3b56`）备份专项 8 项及 `npm run verify` 通过。
 - [ ] `F18-03` 原子保存备份，UI 明确普通备份不加密；取消/失败不留下可误用的目标文件。
 - [ ] `F18-04` 在独立临时目录验证归档类型、条目路径、压缩/解压大小、清单与摘要，阻止 Zip Slip。
 - [ ] `F18-05` 对候选数据库执行完整性检查和必要迁移，任何失败均在触碰现有数据前结束。
