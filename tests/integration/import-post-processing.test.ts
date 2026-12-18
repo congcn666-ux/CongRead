@@ -57,12 +57,12 @@ describe.each(['json', 'sqlite'] as const)('%s 持久化后处理待办', (kind)
     expect(analyze).not.toHaveBeenCalled(); expect(index).not.toHaveBeenCalled()
     expect((await readPostImportWork(userData, book))?.pending).toEqual(['analyze', 'index'])
   })
-  it('重复导入不创建第二份待办，删除书籍同时清理本项待办', async () => {
+  it('重复导入不创建第二份待办，SQLite 软删除保留待办，旧 JSON 删除清理待办', async () => {
     const service = new BookImportService(userData, repository(kind)), book = await service.import(source)
     await expect(service.import(source)).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
     expect(await files.readdir(path.join(userData, 'books'))).toEqual([book.id])
     await service.delete(book.id)
-    expect(await files.readdir(path.join(userData, 'books'))).toEqual([])
+    expect(await files.readdir(path.join(userData, 'books'))).toEqual(kind === 'sqlite' ? [book.id] : [])
   })
   it('取消与发布失败均不会留下与书籍分离的待办', async () => {
     const library = repository(kind), service = new BookImportService(userData, library)

@@ -163,6 +163,10 @@ export class BookImportService {
   }
 
   async delete(bookId: string): Promise<void> {
+    if (this.library.importBackend === 'sqlite') {
+      if (!this.library.moveToTrash) throw new AppError('STORAGE_FAILED', '无法移入回收站。')
+      return this.library.moveToTrash(bookId)
+    }
     const book = await this.library.get(bookId)
     const bookDirectory = path.join(this.booksRoot, book.id)
     const trashDirectory = path.join(this.booksRoot, `.deleted-${book.id}`)

@@ -54,10 +54,32 @@ describe('BookImportService 与 SQLite Repository 组合', () => {
     expect(await readFile(sourcePath, 'utf8')).toBe('事务失败样本')
   })
 
-  it('删除 Repository 故障会把临时垃圾目录移回，数据库与正文保持可用', async () => {
+  it('普通删除仅设置删除时间，重复操作不覆盖时间，保留内部文件和进度', async () => {
+    await writeFile(sourcePath, '保留的正文')
+    const book = await service.import(sourcePath)
+    await context.library.updateProgress(book.id, 2)
+    const before = await context.books.get(book.id)
+    const directory = path.join(userDataPath, 'books', book.id)
+    const files = await readdir(directory)
+    await service.delete(book.id)
+    const deleted = await context.books.get(book.id, true)
+    expect(deleted.book.deletedAt).toBeTruthy()
+    expect(deleted).toEqual({ ...before, book: { ...before.book, deletedAt: deleted.book.deletedAt } })
+    expect(await context.library.list()).toEqual([])
+    connection.database.exec(`CREATE TRIGGER prevent_repeat BEFORE UPDATE OF deleted_at ON books
+      BEGIN SELECT RAISE(ABORT, 'repeated write'); END`)
+    await service.delete(book.id)
+    expect(await context.books.get(book.id, true)).toEqual(deleted)
+    expect(await readdir(directory)).toEqual(files)
+    for (const file of [sourcePath, path.join(directory, 'source.bin'), path.join(directory, 'content.txt')]) {
+      expect(await readFile(file, 'utf8')).toBe('保留的正文')
+    }
+  })
+
+  it('软删除事务故障时数据库与正文保持可用', async () => {
     await writeFile(sourcePath, '删除回滚样本', 'utf8')
     const book = await service.import(sourcePath)
-    connection.database.exec(`CREATE TRIGGER fail_book_delete BEFORE DELETE ON books
+    connection.database.exec(`CREATE TRIGGER fail_book_delete AFTER UPDATE OF deleted_at ON books
       BEGIN SELECT RAISE(ABORT, 'injected book delete failure'); END`)
     await expect(service.delete(book.id)).rejects.toMatchObject({ code: 'STORAGE_FAILED' })
     expect((await context.library.get(book.id)).id).toBe(book.id)

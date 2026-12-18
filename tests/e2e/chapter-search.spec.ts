@@ -61,12 +61,12 @@ test('实际导入与重启返回17章准确起点，隐藏后修复，删除后
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('button', { name: '删除《章节搜索样本》' }).click()
     await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toHaveCount(0)
-    expect(await query(page, book.id)).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await query(page, book.id)).toMatchObject({ ok: true, value: { total: 0, items: [] } })
     const deleted = new DatabaseConnection(path.join(userData, 'congread.sqlite')).open()
-    try { expect(deleted.database.prepare('SELECT count(*) AS n FROM chapters WHERE book_id=?').get(book.id)?.n).toBe(0) }
+    try { expect(deleted.database.prepare('SELECT count(*) AS n FROM chapters WHERE book_id=?').get(book.id)?.n).toBe(17) }
     finally { deleted.close() }
     await app.close(); ({ app, page } = await launch(userData, source))
-    expect(await query(page, book.id)).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await query(page, book.id)).toMatchObject({ ok: true, value: { total: 0, items: [] } })
     expect(await files.readFile(source, 'utf8')).toBe(text)
   } finally { await app.close() }
 })
