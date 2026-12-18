@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf` 准备实现 [F21-05](docs/tasks/f21-pdf.md)，前项实现 `368a33d`。
+分支 `codex/f21-pdf` 准备实现 [F21-06](docs/tasks/f21-pdf.md)，前项实现 `2f34d0e`。
 
 ## 工作现场
 
-F21-04 已实现按需页面画布渲染与过期任务取消（[renderer.ts](src/renderer/features/pdf/renderer.ts)、[PdfCanvasViewport.tsx](src/renderer/features/pdf/PdfCanvasViewport.tsx)、[pdf-view.css](src/renderer/features/pdf/pdf-view.css)），已由 [engine.ts](src/renderer/features/pdf/engine.ts) 导出且不增大主应用启动包；预留了 `loadPage` 注入挂钩供 F21-05 接入有限 LRU 页面缓存。
+F21-05 已实现有限 LRU 页面缓存与资源释放（[cache.ts](src/renderer/features/pdf/cache.ts)），集成至 [renderer.ts](src/renderer/features/pdf/renderer.ts)、[PdfCanvasViewport.tsx](src/renderer/features/pdf/PdfCanvasViewport.tsx) 与 [engine.ts](src/renderer/features/pdf/engine.ts)，在单元和千页样本真实引擎测试中验证了页数上限、位图字节上限、`PDFPageProxy.cleanup(true)` 释放与淘汰后准确重绘。
 
 ## 验证与阻塞
 
-F21-04 完整 `npm run verify` 通过：类型检查通过，Vitest 200 文件 2,536 项全部通过（含 6 项按需渲染控制器单测、2 项 StrictMode 画布视口组件测试），`npm run test:docs` 通过，Electron 端到端 97 项全部通过（含千页按需渲染、缩放取消与旋转页真实引擎验证），搜索基准 8 组查询全部通过。
+F21-05 完整 `npm run verify` 通过：类型检查通过，Vitest 201 文件 2,540 项全部通过（含 4 项 LRU 缓存与千页遍历单测），`npm run test:docs` 通过，Electron 端到端 98 项全部通过（含千页样本有限缓存淘汰与真实 `cleanup` 验证），搜索基准 8 组查询全部通过。
 
 ## 下一步
 
-实现 [F21-05](docs/tasks/f21-pdf.md)：有限 LRU 页面缓存和资源释放，用大页数样本验证内存上限。设计并实现有界页对象与画布像素预算的 LRU 缓存（驱逐时调用 `page.cleanup()` 释放底层页资源、支持固定/保护当前窗口页不被误驱逐、销毁时全量释放），接入 `PdfPageRenderController`，并用 1,000 页样本在单元测试与真实 Electron 引擎中验证缓存条目数与像素内存上限。
+实现 [F21-06](docs/tasks/f21-pdf.md)：适合宽度、自定义缩放、单页/连续显示、页码跳转和当前页反馈。在现有按需画布渲染与缓存底座上构建 PDF 阅读视图状态与交互控制（`fit-width` 自适应视口宽度计算、自定义缩放增减/预设、单页与连续滚动模式切换、键盘与输入框页码跳转、当前页/总页数实时反馈及缩放保持阅读页稳定），补齐单元、组件与真实引擎端到端测试。
 
 ## 持续约束
 
