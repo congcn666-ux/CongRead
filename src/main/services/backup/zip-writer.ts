@@ -3,6 +3,8 @@ import { lstat, open, unlink, type FileHandle } from 'node:fs/promises'
 import { crc32, createDeflateRaw } from 'node:zlib'
 import {
   BACKUP_MAX_ARCHIVE_BYTES,
+  BACKUP_MAX_COMPRESSION_RATIO,
+  BACKUP_MAX_METADATA_BYTES,
   BACKUP_MAX_ENTRY_BYTES,
   BACKUP_MAX_ENTRY_COUNT,
   BACKUP_MAX_UNCOMPRESSED_BYTES,
@@ -261,6 +263,12 @@ export class StreamingZipWriter {
       await sourceHandle.close()
     }
 
+    if (method === METHOD_DEFLATE && uncompressedSize > compressedSize * BACKUP_MAX_COMPRESSION_RATIO) {
+      await this.handle.truncate(localHeaderOffset)
+      this.offset = localHeaderOffset
+      this.totalUncompressed -= uncompressedSize
+      return this.addFile(entryPath, sourceFilePath, { ...options, compress: false })
+    }
     const finalHeader = buildLocalHeader(nameBytes, method, crc, compressedSize, uncompressedSize)
     await writeFull(this.handle, finalHeader, localHeaderOffset)
     this.seenPaths.add(entryPath)
@@ -286,7 +294,7 @@ export class StreamingZipWriter {
     options: { readonly compress?: boolean } = {},
   ): Promise<ZipEntryDigest> {
     const nameBytes = this.assertWritable(entryPath)
-    if (data.length > BACKUP_MAX_ENTRY_BYTES) {
+    if (data.length > BACKUP_MAX_METADATA_BYTES) {
       throw new AppError('STORAGE_FAILED', '单个备份文件超出大小上限。')
     }
     const method = options.compress === false ? METHOD_STORE : METHOD_DEFLATE
@@ -303,6 +311,9 @@ export class StreamingZipWriter {
           deflater.end(data)
         })
 
+    if (data.length > payload.length * BACKUP_MAX_COMPRESSION_RATIO) {
+      return this.addBuffer(entryPath, data, { compress: false })
+    }
     const localHeaderOffset = this.offset
     const header = buildLocalHeader(nameBytes, method, crc, payload.length, data.length)
     this.assertBounds(header.length + payload.length, data.length)

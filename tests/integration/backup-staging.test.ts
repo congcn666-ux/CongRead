@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { saveBackup } from '../../src/main/services/backup/save'
+import { verifyBackupArchive } from '../../src/main/services/backup/verify-archive'
+import { StreamingZipWriter } from '../../src/main/services/backup/zip-writer'
 import { crc32, inflateRawSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
@@ -101,6 +103,11 @@ describe('F18-02 一致性快照收集数据库、books、covers 并流式生成
     const archive = readZipEntries(await files.readFile(target))
     expect(archive.has(BACKUP_MANIFEST_PATH)).toBe(true)
     expect(archive.has(BACKUP_DATABASE_PATH)).toBe(true)
+    const verified = await verifyBackupArchive(target, undefined, root)
+    try {
+      expect(await files.readFile(verified.databasePath)).toEqual(archive.get(BACKUP_DATABASE_PATH))
+      expect(verified.manifest.counts.books).toBe(1)
+    } finally { await verified.cleanup() }
     for (const bytes of archive.values()) expect(bytes.includes(Buffer.from(root))).toBe(false)
     expect(db.prepare('SELECT original_path FROM books').get()).toMatchObject({ original_path: source })
     expect(db.prepare('SELECT source_path FROM import_items').get()).toMatchObject({ source_path: source })
@@ -122,6 +129,62 @@ describe('F18-02 一致性快照收集数据库、books、covers 并流式生成
     expect(await files.readdir(root)).toEqual(before)
     if (exists) expect(await files.readFile(target, 'utf8')).toBe('保留')
     expect(await files.readdir(path.join(userData, 'backup-staging'))).toEqual([])
+  })
+
+  it('F18-04 高压缩比正文回退至 STORE，拒绝路径逃逸、符号链接、伪造大小、坏摘要及截断', async () => {
+    const context = createSqliteRepositoryContext(connection)
+    const source = path.join(root, '重复.txt')
+    const body = '第一章\n' + '重复正文。'.repeat(30000)
+    await files.writeFile(source, body)
+    const book = await new BookImportService(userData, context.library).import(source)
+    const target = path.join(root, '库.congread-backup')
+    await context.saveBackup!(userData, target, '0.3.0', () => {})
+    const scratch = await files.mkdtemp(path.join(root, '验包-'))
+    const verified = await verifyBackupArchive(target, undefined, scratch)
+    const name = 'books/' + book.id + '/content.txt'
+    try {
+      expect(await files.readFile(path.join(verified.root, name), 'utf8')).toBe(body)
+    } finally { await verified.cleanup() }
+    const zip = await files.readFile(target)
+    const central = zip.readUInt32LE(zip.length - 6)
+    const record = zip.indexOf(name, central) - 46
+    const local = zip.readUInt32LE(record + 42)
+    expect(zip.readUInt16LE(record + 10)).toBe(0)
+    async function reject(bytes: Buffer) {
+      await files.writeFile(target, bytes)
+      await expect(verifyBackupArchive(target, undefined, scratch)).rejects.toThrow()
+      expect(await files.readdir(scratch)).toEqual([])
+    }
+    await reject(zip.subarray(0, -1))
+    const slip = Buffer.from(zip)
+    for (const offset of [record + 46, local + 30]) slip.write('../bad', offset)
+    await reject(slip)
+    const link = Buffer.from(zip)
+    link.writeUInt16LE(0o120777, record + 40)
+    await reject(link)
+    const bomb = Buffer.from(zip)
+    const meta = zip.indexOf(BACKUP_MANIFEST_PATH, central) - 46
+    const prefix = zip.readUInt32LE(meta + 42)
+    expect(zip.readUInt16LE(meta + 10)).toBe(8)
+    const packed = bomb.readUInt32LE(meta + 20)
+    bomb.writeUInt32LE(packed * 101, meta + 24)
+    bomb.writeUInt32LE(packed * 101, prefix + 22)
+    await reject(bomb)
+    const mismatch = Buffer.from(zip)
+    mismatch[local + 30] = 65
+    await reject(mismatch)
+    const oversized = Buffer.from(zip)
+    oversized.writeUInt32LE(1, meta + 24)
+    oversized.writeUInt32LE(1, prefix + 22)
+    await reject(oversized)
+    const tampered = path.join(root, '修改.congread-backup')
+    const writer = await StreamingZipWriter.open(tampered)
+    for (const [key, data] of readZipEntries(zip)) {
+      if (key === name) data[0] = 0
+      await writer.addBuffer(key, data)
+    }
+    await writer.finish()
+    await reject(await files.readFile(tampered))
   })
 
   it('收集完整事实库快照（含回收站/封面/标签/批注/统计/设置）、books 与 covers，流式计算摘要且排除 search-cache 与点文件', async () => {

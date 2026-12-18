@@ -64,7 +64,8 @@ export function isSafeBackupEntryPath(value: unknown): value is string {
   if (value.startsWith('/') || value.endsWith('/') || value.includes('//')) return false
   if (value === BACKUP_MANIFEST_PATH || value === BACKUP_DATABASE_PATH || value === BACKUP_CHECKSUMS_PATH) return true
   const segments = value.split('/')
-  if (segments.some(segment => segment === '' || segment === '.' || segment === '..' || !SAFE_SEGMENT.test(segment))) {
+  if (segments.some(segment => !SAFE_SEGMENT.test(segment) || segment.endsWith('.') ||
+    /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment))) {
     return false
   }
   if (segments[0] === 'books') {

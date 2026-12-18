@@ -108,6 +108,7 @@ describe('F18-01 .congread-backup 契约与清单校验', () => {
       'search-cache/index.sqlite',
       'settings.json',
       `covers/${bookId}/a/b/c/d.png`,
+      'covers/CON.png', 'covers/nul', 'covers/COM1.jpg', 'covers/logo.png.',
       `books/${bookId}/content.txt/`,
       `books//${bookId}/content.txt`,
     ]) {
