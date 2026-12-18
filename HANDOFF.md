@@ -2,24 +2,26 @@
 
 ## 当前任务
 
-分支 `codex/f16-trash` 已完成 [F16-08](docs/tasks/f16-trash.md)，实现 `95e8b72`。
+分支 `codex/f16-trash` 已全部完成 [F16 回收站与撤销删除](docs/tasks/f16-trash.md)（含 `F16-01`~`F16-10` 及全部模块完成标准，最后实现提交 `db33415`），并在 [总进度](docs/tasks/progress.md) 勾选。
 
 ## 工作现场
 
-`F16-08` 已完成并提交：
-- 共享任务类型 `TASK_TYPES` 新增 `'purge'`，接入 `TaskCoordinator` 关闭策略与 `TaskStatusPanel`；
-- 共享 IPC 与 Preload 新增 `library.emptyTrash`（强制 `{ confirmed: true }`）与 `library.emptyTrashStatus`；
-- `EmptyTrashService` 按分页快照逐本彻底删除，支持取消、并发去重与逐本失败隔离（记录 `{ bookId, title, code, message }` 且继续处理其余项）；
-- `TrashPage` 增加“清空回收站”二次确认、实时进度、取消与逐本失败可追溯明细展示，并在终态自动刷新列表。
+F16 全部 10 项任务和 3 项模块完成标准均已通过完整验证并独立提交：
+- 普通删除事务设置 `deleted_at`、返回恢复凭据并提供 10 秒键盘撤销；
+- 独立游标分页回收站、单本恢复与摘要冲突处理、导入后立即删除与恢复的后台任务竞争处理；
+- 彻底删除与清空回收站强制二次确认（`confirmed: true`），明确不删除用户原始文件；
+- 彻底删除先移入 `userData/trash-purge/<bookId>.<opId>.purging/`，再事务级联删库，失败移回原位、成功先清残留缓存再删暂存目录，启动前 `recoverPurgeTrash` 幂等恢复未提交遗留并清理已提交残留；
+- 清空回收站接入 `TaskCoordinator`（`'purge'`）与全局任务面板，支持进度观测、取消及逐本失败隔离与明细追溯；
+- 覆盖 8 类全阶段故障注入集成测试及 5 条真实桌面端到端回归（含冷重启恢复）。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、2298 项 Vitest、文档测试、82 项桌面回归测试、8 组搜索基准）。
+- 通过：`npm run typecheck`、2305 项 Vitest、文档测试、83 项桌面回归测试、8 组搜索基准（首轮 `astral` 偶发系统调度抖动，独立重跑 `npm run test:search-benchmark` 全部通过，p95 163 ms）。
 - 阻塞：无。
 
 ## 下一步
 
-立即推进 F16 最后一项 `F16-09`（用各阶段故障注入验证数据/文件一致性、恢复和幂等清理），完成后勾选 F16 模块完成标准和 `docs/tasks/progress.md` 的 F16 条目，推送 `origin/codex/f16-trash`，再切到下一模块 `F17` 分支继续开发。
+从当前已同步的 `codex/f16-trash` 切出新模块分支 `codex/f17-library-search`（先检查 `git branch -a` 确认主线及分支情况），按 [F17 清单](docs/tasks/f17-library-search.md) 从 `F17-01` 开始持续推进。
 
 ## 持续约束
 

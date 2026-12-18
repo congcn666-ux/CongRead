@@ -27,7 +27,7 @@
 - [x] [F13 批量导入与文件夹扫描](./f13-batch-import.md)（完成：`792f9bc`）
 - [x] [F14 拖拽导入](./f14-drag-drop.md)（完成：`1e5b5b5`）
 - [x] [F15 书籍信息与封面管理](./f15-metadata-covers.md)
-- [ ] [F16 回收站与撤销删除](./f16-trash.md)
+- [x] [F16 回收站与撤销删除](./f16-trash.md)（完成：`db33415`）
 - [ ] [F17 全书库统一搜索](./f17-library-search.md)
 - [ ] [F18 本地数据备份与恢复](./f18-backup-restore.md)
 
