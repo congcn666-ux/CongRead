@@ -230,7 +230,26 @@ for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
 }
 
 const relativeLinkPattern = /\[[^\]]+\]\((?!https?:\/\/|#)([^)]+)\)/g
+const rulesPath = path.join(repositoryRoot, 'AGENTS.md')
+const handoffPath = path.join(repositoryRoot, 'HANDOFF.md')
+for (const [file, markers] of [
+  [rulesPath, ['接着干', '(HANDOFF.md)', 'git status -sb', 'git diff --cached', '未跟踪', 'npm run verify']],
+  [vibeCodingPromptPath, ['(../AGENTS.md)', '(../HANDOFF.md)']],
+]) {
+  const content = readFileSync(file, 'utf8')
+  for (const marker of markers) {
+    if (!content.includes(marker)) throw new Error(`${file} 缺少交接规则：${marker}`)
+  }
+}
+const handoff = readFileSync(handoffPath, 'utf8')
+for (const title of ['当前任务', '工作现场', '验证与阻塞', '下一步', '持续约束']) {
+  const section = handoff.split(/^## /m).find(part => part.startsWith(title + '\n') || part.startsWith(title + '\r\n'))
+  if (!section?.slice(title.length).trim()) throw new Error(`交接内容缺失：${title}`)
+}
+if (!/\]\(docs\/tasks\/[^)]+\.md\)/.test(handoff)) throw new Error('交接记录缺少任务清单链接')
 const documentsWithLinks = [
+  rulesPath,
+  handoffPath,
   testWindowBehaviorPath,
   technicalDesignPath,
   enhancedProductDesignPath,
