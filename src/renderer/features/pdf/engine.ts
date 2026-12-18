@@ -1,10 +1,12 @@
 import { getDocument, PDFWorker, version } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { assertPdfHeader, pdfError, readPdfSummary } from '../../../shared/pdf/inspection'
 
 export const pdfEngineVersion = version
 
 /** PDF.js takes ownership of the transferred buffer. Never transfer the caller's copy. */
 export function openPdf(bytes: Uint8Array) {
+  assertPdfHeader(bytes)
   const port = new Worker(workerUrl, { type: 'module', name: 'congread-pdf' })
   const worker = PDFWorker.create({ port })
   let closed = false
@@ -21,7 +23,7 @@ export function openPdf(bytes: Uint8Array) {
       port.onerror = () => reject(new Error('PDF 工作线程无法启动'))
     })
     return {
-      ready: Promise.race([task.promise, failure]),
+      ready: Promise.race([task.promise, failure]).catch(error => { throw pdfError(error) }),
       async close() {
         if (closed) return
         closed = true
@@ -30,6 +32,17 @@ export function openPdf(bytes: Uint8Array) {
     }
   } catch (error) {
     release()
-    throw error
+    throw pdfError(error)
+  }
+}
+
+export async function inspectPdf(bytes: Uint8Array) {
+  try {
+    const session = openPdf(bytes)
+    try {
+      return await readPdfSummary(await session.ready)
+    } finally { await session.close() }
+  } catch (error) {
+    throw pdfError(error)
   }
 }

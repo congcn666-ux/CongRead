@@ -1,7 +1,7 @@
 import { _electron as electron, expect, test, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { minimalPdf } from '../fixtures/pdf/minimal'
+import { assemblePdf, minimalPdf } from '../fixtures/pdf/minimal'
 import { pdfCases, pdfFixture } from '../fixtures/pdf'
 
 const root = path.resolve(__dirname, '../..')
@@ -105,7 +105,7 @@ test('自建 PDF 样本在真实引擎中具备声明的内容、版式和异常
           }
         } catch (error) {
           if (kind !== 'damaged') throw error
-          return { error: (error as Error).name }
+          return { error: (error as Error).name, code: (error as { code: string }).code }
         } finally { await session.close() }
       }, { kind, source: pdfFixture(kind) })
       switch (kind) {
@@ -118,10 +118,104 @@ test('自建 PDF 样本在真实引擎中具备声明的内容、版式和异常
         case 'embedded': expect(result).toMatchObject({ first: 'C', ink: [0, 0, 255, 255], blank: [255, 255, 255, 255] }); break
         case 'rotated': expect(result).toMatchObject({ rotation: 90, size: [100, 180] }); break
         case 'large': expect(result).toMatchObject({ pages: 1000, first: 'Page 1', middle: 'Page 500', last: 'Page 1000' }); break
-        case 'damaged': expect(result).toEqual({ error: 'InvalidPDFException' }); break
+        case 'damaged': expect(result).toEqual({ error: 'PdfError', code: 'INVALID_CONTENT' }); break
         case 'script': expect(result).toMatchObject({ scripts: ['globalThis.congReadPdfMarker = 1;'], executed: false }); break
       }
     })
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
+  } finally { await app.close() }
+})
+
+test('PDF 摘要保留层级与零基页码，损坏文档映射稳定错误并释放工作线程', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const inspect = (source: string) => page.evaluate(async source => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+      try {
+        return await engine.inspectPdf(new TextEncoder().encode(source))
+      } catch (error) {
+        return { code: (error as { code: string }).code, message: (error as Error).message }
+      }
+    }, source)
+    expect(await inspect(pdfFixture('outline'))).toEqual({
+      pageCount: 3, title: 'CongRead outline', author: 'CongRead Fixtures', description: null,
+      outlineTruncated: false,
+      outline: [
+        { title: 'Harbor', locator: { schemaVersion: 1, format: 'pdf', pageIndex: 0 }, children: [
+          { title: 'Pier', locator: { schemaVersion: 1, format: 'pdf', pageIndex: 1 }, children: [] },
+        ] },
+        { title: 'Return', locator: { schemaVersion: 1, format: 'pdf', pageIndex: 2 }, children: [] },
+      ],
+    })
+    expect(await inspect(pdfFixture('large'))).toMatchObject({ pageCount: 1000, outline: [] })
+    expect(await inspect(pdfFixture('scan'))).toMatchObject({ pageCount: 1, title: 'CongRead scan' })
+    expect(await inspect(pdfFixture('text'))).toMatchObject({ title: null, author: null })
+    for (const source of ['plain text', pdfFixture('damaged')]) {
+      expect(await inspect(source)).toEqual({ code: 'INVALID_CONTENT', message: 'PDF 文件头无效、内容损坏或没有可用页面。' })
+    }
+
+    const xmp = [
+      '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>',
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">',
+      '<rdf:Description rdf:about="">',
+      '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">XMP Harbor</rdf:li></rdf:Alt></dc:title>',
+      '<dc:creator><rdf:Seq><rdf:li>Alice</rdf:li><rdf:li>Bob</rdf:li></rdf:Seq></dc:creator>',
+      '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Notes from XMP</rdf:li></rdf:Alt></dc:description>',
+      '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>',
+    ].join('')
+    const namedAndXmpPdf = assemblePdf([
+      '<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /Dests << /chap2 [5 0 R /Fit] >> /Outlines 9 0 R >>',
+      '<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 100] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>',
+      '<< /Length 31 >>\nstream\nBT /F1 14 Tf 10 50 Td (P1) Tj ET\nendstream',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 100] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
+      '<< /Length 31 >>\nstream\nBT /F1 14 Tf 10 50 Td (P2) Tj ET\nendstream',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Type /Metadata /Subtype /XML /Length ${xmp.length} >>\nstream\n${xmp}\nendstream`,
+      '<< /Type /Outlines /First 10 0 R /Last 13 0 R /Count 4 >>',
+      '<< /Title (Group) /Parent 9 0 R /Next 13 0 R /First 11 0 R /Last 12 0 R /Count 2 >>',
+      '<< /Title (Named Pier) /Parent 10 0 R /Next 12 0 R /Dest (chap2) >>',
+      '<< /Title (External) /Parent 10 0 R /Prev 11 0 R /A << /S /URI /URI (https://example.com) >> >>',
+      '<< /Title () /Parent 9 0 R /Prev 10 0 R /Dest [3 0 R /Fit] >>',
+    ])
+    expect(await inspect(namedAndXmpPdf)).toEqual({
+      pageCount: 2,
+      title: 'XMP Harbor',
+      author: 'Alice, Bob',
+      description: 'Notes from XMP',
+      outlineTruncated: false,
+      outline: [
+        {
+          title: 'Group',
+          locator: null,
+          children: [
+            { title: 'Named Pier', locator: { schemaVersion: 1, format: 'pdf', pageIndex: 1 }, children: [] },
+          ],
+        },
+        { title: '未命名章节', locator: { schemaVersion: 1, format: 'pdf', pageIndex: 0 }, children: [] },
+      ],
+    })
+
+    const zeros = '00'.repeat(32)
+    const encryptObj = `<< /Filter /Standard /V 1 /R 2 /O <${zeros}> /U <${zeros}> /P -4 >>`
+    const encryptedBase = assemblePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 100] >>',
+      encryptObj,
+    ])
+    const encryptedPdf = encryptedBase.replace(
+      '/Size 5 >>',
+      '/Size 5 /Encrypt 4 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>] >>',
+    )
+    expect(await inspect(encryptedPdf)).toEqual({
+      code: 'PASSWORD_REQUIRED',
+      message: '此 PDF 需要密码，暂不支持打开。',
+    })
+
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
   } finally { await app.close() }
 })
