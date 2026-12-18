@@ -8,6 +8,14 @@ function label(code: string | null) {
   return '失败'
 }
 
+function itemStatus(code: string | null) {
+  if (code === 'DRM_NOT_SUPPORTED') return '受 DRM 保护'
+  if (code === 'DECODE_FAILED') return '文件已损坏或无法解析'
+  if (code === 'UNSUPPORTED_FILE') return '不支持此格式'
+  if (code === 'FILE_TOO_LARGE') return '文件过大'
+  return label(code)
+}
+
 export function BatchStatus() {
   const { batch, cancelBatch, dismissBatch } = useAppStore()
   const [limit, setLimit] = useState(30)
@@ -43,7 +51,7 @@ export function BatchStatus() {
       </div>}
       {items.length > 0 && <ol>
         {items.slice(0, limit).map(({ index, name, code }) =>
-          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}</span><strong>{code === 'UNSUPPORTED_FILE' ? '不支持此格式' : label(code)}</strong></li>)}
+          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}</span><strong>{itemStatus(code)}</strong></li>)}
         {items.length > limit && <li><button className="secondary-button" onClick={() => setLimit(limit + 30)}>显示更多结果</button></li>}
       </ol>}
     </section>

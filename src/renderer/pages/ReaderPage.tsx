@@ -99,6 +99,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const [encodingRevision, setEncodingRevision] = useState(0)
   const switchingEncoding = useRef(false)
   const [loading, setLoading] = useState(true)
+  const [openError, setOpenError] = useState<{ code: string; message: string } | null>(null)
   const [readingPercentage, setReadingPercentage] = useState(0)
   const [{ immersive, fullscreen }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
   useEffect(() => window.congRead.onFullscreenChanged(fullscreen => {
@@ -223,6 +224,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     pendingLineRef.current = null
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
+    setOpenError(null)
     setAnnotationTarget(null)
     const isEncodingSwitch = switchingEncoding.current
     if (!isEncodingSwitch) setPanel(null)
@@ -330,6 +332,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       void window.congRead.readBook(selectedBookId).then((result) => {
         if (!active) return
         if (!result.ok) {
+          setOpenError(result.error)
           setError(result.error.message)
           setLoading(false)
           return
@@ -770,9 +773,14 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   }
 
   if (!content) {
+    const heading = openError?.code === 'DRM_NOT_SUPPORTED' ? '暂不支持加密书籍'
+      : openError?.code === 'DECODE_FAILED' ? '书籍文件已损坏'
+      : openError?.code === 'UNSUPPORTED_FILE' ? '暂不支持该格式'
+      : '无法打开书籍'
     return (
       <main className="reader-loading">
-        <ErrorBanner message={error ?? '无法打开书籍。'} onDismiss={() => setError(null)} />
+        <h2>{heading}</h2>
+        <ErrorBanner message={error ?? openError?.message ?? '无法打开书籍。'} onDismiss={() => setError(null)} />
         <button className="secondary-button" type="button" onClick={() => void returnToLibrary()}>返回书架</button>
       </main>
     )

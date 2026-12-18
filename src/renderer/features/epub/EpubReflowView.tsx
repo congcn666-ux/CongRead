@@ -200,9 +200,11 @@ function findTextRange(
 const EpubChapterBlock = memo(function EpubChapterBlock({
   chapter,
   registerRef,
+  onImageError,
 }: {
   readonly chapter: EpubRenderedChapter
   readonly registerRef: (spineIndex: number, element: HTMLElement | null) => void
+  readonly onImageError: (resourcePath: string) => void
 }) {
   const hostRef = useRef<HTMLElement | null>(null)
 
@@ -214,7 +216,8 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const fragment = buildSafeEpubFragment(chapter.html, host.ownerDocument)
+    const doc = host.ownerDocument
+    const fragment = buildSafeEpubFragment(chapter.html, doc)
     host.replaceChildren(fragment)
     for (const placeholder of host.querySelectorAll<HTMLElement>('[data-epub-missing-src]')) {
       if (!placeholder.textContent?.trim()) {
@@ -223,10 +226,28 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
       placeholder.setAttribute('role', 'img')
       placeholder.setAttribute('aria-label', placeholder.textContent)
     }
+    const cleanups: Array<() => void> = []
+    for (const img of host.querySelectorAll<HTMLImageElement>('img')) {
+      const resourcePath = img.getAttribute('data-epub-src') || img.getAttribute('src') || `spine-${chapter.spineIndex}-img`
+      const handleError = () => {
+        const placeholder = doc.createElement('span')
+        placeholder.className = 'epub-missing-image'
+        placeholder.setAttribute('data-epub-missing-src', resourcePath)
+        const label = img.alt.trim() || '图片资源缺失'
+        placeholder.textContent = label
+        placeholder.setAttribute('role', 'img')
+        placeholder.setAttribute('aria-label', label)
+        img.replaceWith(placeholder)
+        onImageError(resourcePath)
+      }
+      img.addEventListener('error', handleError, { once: true })
+      cleanups.push(() => img.removeEventListener('error', handleError))
+    }
     return () => {
+      for (const cleanup of cleanups) cleanup()
       host.replaceChildren()
     }
-  }, [chapter.html])
+  }, [chapter.html, chapter.spineIndex, onImageError])
 
   return (
     <section
@@ -245,12 +266,24 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
   const rootRef = useRef<HTMLDivElement>(null)
   const chapterRefs = useRef(new Map<number, HTMLElement>())
   const [noticeDismissed, setNoticeDismissed] = useState(false)
+  const [runtimeMissing, setRuntimeMissing] = useState<readonly string[]>([])
   const [searchHitHighlight, setSearchHitHighlight] = useState<{ spineIndex: number; keyword: string; matchOffset?: number } | null>(null)
 
   useEffect(() => {
     setNoticeDismissed(false)
+    setRuntimeMissing([])
     setSearchHitHighlight(null)
   }, [payload.bookId])
+
+  const handleImageError = useCallback((resourcePath: string) => {
+    setRuntimeMissing(prev => prev.includes(resourcePath) ? prev : [...prev, resourcePath])
+  }, [])
+
+  const totalMissingCount = useMemo(() => {
+    const merged = new Set(payload.missingResources)
+    for (const item of runtimeMissing) merged.add(item)
+    return merged.size
+  }, [payload.missingResources, runtimeMissing])
 
   const registerChapterRef = useCallback((spineIndex: number, element: HTMLElement | null) => {
     if (element) chapterRefs.current.set(spineIndex, element)
@@ -459,9 +492,9 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       onClick={handleClick}
     >
       {combinedCss ? <style data-epub-scoped-css="true">{combinedCss}</style> : null}
-      {payload.missingResources.length > 0 && !noticeDismissed ? (
+      {totalMissingCount > 0 && !noticeDismissed ? (
         <div className="epub-resource-notice" role="status">
-          <span>本书有 {payload.missingResources.length} 项插图或样式资源缺失，其余正文可继续阅读。</span>
+          <span>本书有 {totalMissingCount} 项插图或样式资源缺失，其余正文可继续阅读。</span>
           <button type="button" onClick={() => setNoticeDismissed(true)}>知道了</button>
         </div>
       ) : null}
@@ -470,6 +503,7 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
           key={chapter.spineIndex}
           chapter={chapter}
           registerRef={registerChapterRef}
+          onImageError={handleImageError}
         />
       ))}
     </div>

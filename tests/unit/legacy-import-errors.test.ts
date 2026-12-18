@@ -15,8 +15,16 @@ describe('MVP 导入错误兼容桥', () => {
       expect(JSON.stringify(productError(legacy))).not.toMatch(/private|source\.txt|正文/u)
     }
   })
-  it('保持不支持格式、体积限制、取消与乱码错误的 MVP 错误码', () => {
+  it('保持不支持格式、加密、损坏、体积限制、取消与乱码错误的稳定产品错误码', () => {
     expect(toLegacyImportError(new ImportError('UNSUPPORTED_FORMAT')).code).toBe('UNSUPPORTED_FILE')
+    expect(toLegacyImportError(new ImportError('DRM_NOT_SUPPORTED'))).toMatchObject({
+      code: 'DRM_NOT_SUPPORTED',
+      message: '暂不支持受 DRM 保护的书籍。',
+    })
+    expect(toLegacyImportError(new ImportError('INVALID_CONTENT'))).toMatchObject({
+      code: 'DECODE_FAILED',
+      message: '文件内容损坏或与所选格式不符。',
+    })
     expect(toLegacyImportError(new ImportError('CONTENT_TOO_LARGE'))).toMatchObject({ code: 'FILE_TOO_LARGE',
       message: '文件超过 20 MB，暂时无法导入。' })
     expect(toLegacyImportError(new ImportError('CANCELLED')).code).toBe('CANCELLED')

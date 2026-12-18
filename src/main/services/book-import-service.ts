@@ -226,6 +226,15 @@ export class BookImportService {
       return { book, text }
     } catch (error) {
       if (error instanceof AppError) throw error
+      if (error instanceof ImportError && (
+        error.code === 'DRM_NOT_SUPPORTED' ||
+        error.code === 'INVALID_CONTENT' ||
+        error.code === 'UNSUPPORTED_FORMAT' ||
+        error.code === 'CONTENT_TOO_LARGE' ||
+        error.code === 'EMPTY_FILE'
+      )) {
+        throw toLegacyImportError(error)
+      }
       throw new AppError('STORAGE_FAILED', '书籍内容已丢失或损坏，无法打开。', { cause: error })
     }
   }

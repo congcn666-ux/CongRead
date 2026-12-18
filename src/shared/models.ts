@@ -89,6 +89,7 @@ export interface TextBlock {
 export type ProductErrorCode =
   | 'CANCELLED'
   | 'UNSUPPORTED_FILE'
+  | 'DRM_NOT_SUPPORTED'
   | 'FILE_NOT_FOUND'
   | 'FILE_NOT_READABLE'
   | 'EMPTY_FILE'
