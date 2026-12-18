@@ -108,6 +108,122 @@ for (const format of ['txt', 'epub'] as const) {
   })
 }
 
+for (const format of ['txt', 'epub'] as const) {
+  test(`分页定位 ${format} 目录、书签、搜索、批注、模式切换和冷重启显示同一段原文`, async ({}, info) => {
+    const profile = info.outputPath('profile')
+    const source = info.outputPath('定位样书.' + format)
+    const target = '暮色里，灯塔先眨了眼'
+    const filler = '浪花在防波堤外追逐，白帆渐渐远去。'.repeat(150)
+    await mkdir(path.dirname(source), { recursive: true })
+    await writeFile(source, format === 'txt'
+      ? ['第一章 渡口', filler, '第二章 灯塔', target, filler, '第三章 归途', filler].join('\n\n')
+      : fixtureZip(epubEntries('epub3').map(([name, data]) => {
+        if (/text\/[ab]\.xhtml$/.test(name)) return [name, String(data).replace('</body>', '<p>' + filler + '</p></body>')] as const
+        return [name, data] as const
+      })))
+    let { app, page } = await launchApp(profile, source)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const open = () => button(format === 'txt' ? '打开《定位样书》' : '打开《潮声手记》').press('Enter')
+    const reader = () => page.getByTestId('reader-scroll')
+    const visible = async (select = false) => reader().evaluate(async (el, { target, select }) => {
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame)
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const start = node.textContent?.indexOf(target) ?? -1
+        if (start < 0) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + target.length)
+        const rect = range.getBoundingClientRect()
+        const top = el.getBoundingClientRect().top
+        const clip = parseFloat(el.style.getPropertyValue('--paged-bottom-clip')) || 0
+        if (select) document.getSelection()?.setBaseAndExtent(node, start, node, start + target.length)
+        return rect.height > 0 && rect.top >= top - 1 && rect.bottom <= top + el.clientHeight - clip + 1
+      }
+      return false
+    }, { target, select })
+    const check = (step: string) => expect.poll(() => visible(), { message: step }).toBe(true)
+    const away = async () => {
+      await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
+      await reader().press('PageDown')
+      await reader().press('PageDown')
+      await expect.poll(() => visible()).toBe(false)
+    }
+    const mode = async (name: string) => {
+      await button('排版').press('Enter')
+      const radio = page.getByRole('radio', { name })
+      await radio.press('Enter')
+      await expect(radio).toBeEnabled()
+      await radio.press('Escape')
+      await expect(page.getByTestId('reader-page-footer')).toHaveCount(name === '左右分页' ? 1 : 0)
+    }
+    try {
+      await button('选择 TXT 文件').press('Enter')
+      await open()
+      await mode('左右分页')
+      await button('目录').press('Enter')
+      const toc = format === 'txt' ? page.getByRole('navigation', { name: '书籍目录' }) : page.getByRole('region', { name: '目录' })
+      await toc.getByRole('button', { name: format === 'txt' ? '第二章 灯塔' : '灯塔', exact: true }).press('Enter')
+      await check('目录')
+      await button('添加书签').press('Enter')
+      await reader().evaluate(el => el.focus({ preventScroll: true }))
+      await check('添加书签后')
+      expect(await visible(true)).toBe(true)
+      await page.getByRole('group', { name: '选区批注' }).getByRole('button', { name: '高亮', exact: true }).press('Enter')
+      await expect(page.getByRole('group', { name: '选区批注' })).toBeHidden()
+      await away()
+      await button('书签').press('Enter')
+      await page.getByRole('button', { name: /^跳转到书签/ }).press('Enter')
+      await check('书签')
+      await away()
+      await button('搜索').press('Enter')
+      const search = page.getByRole('region', { name: '书内搜索' })
+      await search.getByLabel('搜索正文').fill(target)
+      await search.getByRole('button', { name: '查找', exact: true }).press('Enter')
+      await search.getByRole('button', { name: /第1处匹配/ }).press('Enter')
+      await check('搜索')
+      await away()
+      await button('批注').press('Enter')
+      await button('跳回原文').press('Enter')
+      await check('批注')
+      await mode('纵向滚动')
+      await check('切回滚动')
+      await mode('左右分页')
+      await check('再次分页')
+      await button('书架').press('Enter')
+      await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+      await app.close()
+      ;({ app, page } = await launchApp(profile))
+      await open()
+      await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+      await check('冷重启')
+      if (format === 'epub') {
+        await away()
+        const paragraph = reader().locator('[data-spine-index="1"] p').last()
+        const offset = await paragraph.evaluate(p => {
+          const range = document.createRange()
+          const top = p.closest('.reader-scroll')!.getBoundingClientRect().top
+          const text = p.firstChild!
+          for (let i = 0; i < text.textContent!.length; i += 5) {
+            range.setStart(text, i)
+            range.setEnd(text, i + 1)
+            if (range.getBoundingClientRect().top >= top - 1) return i
+          }
+          return -1
+        })
+        expect(offset).toBeGreaterThan(100)
+        await mode('纵向滚动')
+        await expect.poll(() => paragraph.evaluate((p, index) => {
+          const range = document.createRange()
+          range.setStart(p.firstChild!, index)
+          range.setEnd(p.firstChild!, index + 1)
+          return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
+        }, offset)).toBeLessThan(3)
+      }
+    } finally { await app.close() }
+  })
+}
+
 function customEpub(sample: EpubCase, title: string): Buffer {
   const entries = epubEntries(sample).map(([entryPath, content]) => {
     if (entryPath === 'OPS/book.opf' || entryPath === 'OPS/toc.ncx') {

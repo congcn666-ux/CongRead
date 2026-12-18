@@ -137,6 +137,54 @@ function collectTextNodes(root: HTMLElement): Text[] {
   return nodes
 }
 
+// An element CFI alone loses the page inside a paragraph spanning many screens.
+function firstVisiblePoint(root: HTMLElement, edge: number) {
+  const range = root.ownerDocument.createRange()
+  if (!range.getBoundingClientRect) return null
+  for (const node of collectTextNodes(root)) {
+    range.selectNodeContents(node)
+    if (range.getBoundingClientRect().bottom <= edge + 1) continue
+    let low = 0
+    let high = node.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      range.setStart(node, mid)
+      range.setEnd(node, mid + 1)
+      if (range.getBoundingClientRect().bottom <= edge + 1) low = mid + 1
+      else high = mid
+    }
+    if (low < node.length) return { node, offset: low }
+  }
+  return null
+}
+
+function resolveTextPoint(parent: HTMLElement, cfi: string) {
+  const match = cfi.match(/\/(\d+):(\d+)\)$/)
+  if (!match || Number(match[1]) % 2 !== 1) return null
+  let step = 1
+  let offset = Number(match[2])
+  for (const node of Array.from(parent.childNodes)) {
+    if (node instanceof Element) step += 2
+    if (!(node instanceof Text) || step !== Number(match[1])) continue
+    if (offset < node.length) {
+      const range = parent.ownerDocument.createRange()
+      range.setStart(node, offset)
+      range.setEnd(node, offset + 1)
+      return range
+    }
+    offset -= node.length
+  }
+  return null
+}
+
+function alignTextRange(chapter: HTMLElement, range: Range | null) {
+  const scroll = chapter.closest<HTMLElement>('.reader-scroll')
+  const rect = range?.getBoundingClientRect?.()
+  if (!scroll || !rect?.height) return false
+  scroll.scrollTop += rect.top - scroll.getBoundingClientRect().top
+  return true
+}
+
 function findTextRange(
   chapterEl: HTMLElement,
   needle: string,
@@ -372,8 +420,10 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       for (const child of Array.from(activeChapterEl.children)) {
         const rect = child.getBoundingClientRect()
         if (rect.height > 0 && rect.bottom > topEdge + 1) {
-          cfi = buildEpubCfiForElement(activeChapterEl, activeChapter.spineIndex, child)
-          const raw = (child.textContent ?? '').replace(/\s+/gu, ' ').trim()
+          const point = rect.top < topEdge - 1 && child instanceof HTMLElement ? firstVisiblePoint(child, topEdge) : null
+          cfi = (point && buildEpubCfiForDomPoint(activeChapterEl, activeChapter.spineIndex, point.node, point.offset))
+            ?? buildEpubCfiForElement(activeChapterEl, activeChapter.spineIndex, child)
+          const raw = (point ? point.node.data.slice(point.offset, point.offset + 160) : child.textContent ?? '').replace(/\s+/gu, ' ').trim()
           if (raw) quoteText = raw.slice(0, 80)
           break
         }
@@ -421,7 +471,9 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       const container = range?.startContainer
       target = container instanceof HTMLElement ? container : container?.parentElement ?? null
     }
-    ;(target ?? chapterEl).scrollIntoView?.({ block: 'start' })
+    if (!target || !alignTextRange(chapterEl, resolveTextPoint(target, locator.cfi))) {
+      (target ?? chapterEl).scrollIntoView?.({ block: 'start' })
+    }
     const chapter = payload.chapters.find(item => item.spineIndex === locator.spineIndex)
     if (chapter && onVisibleLocatorChange) {
       const total = Math.max(1, payload.chapters.length)
@@ -440,7 +492,7 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       const el = range.startContainer instanceof HTMLElement
         ? range.startContainer
         : range.startContainer.parentElement
-      el?.scrollIntoView?.({ block: 'center' })
+      if (!alignTextRange(chapterEl, range)) el?.scrollIntoView?.({ block: 'center' })
       const cfi = buildEpubCfiForDomPoint(chapterEl, spineIndex, range.startContainer, range.startOffset)
         ?? payload.chapters.find(item => item.spineIndex === spineIndex)?.rootCfi
         ?? `epubcfi(/6/${(spineIndex + 1) * 2}!/4)`

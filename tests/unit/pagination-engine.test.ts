@@ -17,6 +17,16 @@ function uniformLines(count: number, lineHeight: number, startY = 0): VerticalBo
 }
 
 describe('F20-02 动态分页核心引擎', () => {
+  it('十万行连续分页保持完整边界并限制扫描耗时', () => {
+    const lines = Array.from({ length: 100_000 }, (_, i) => ({ top: 32 * i, bottom: 32 * (i + 1) }))
+    const start = performance.now()
+    const pages = computePageBreaksFromBoxes(lines, 650, 3_200_000)
+    const elapsed = performance.now() - start
+    expect(pages).toHaveLength(5000)
+    expect(pages.every((page, i) => page.startTop === i * 640 && page.endTop === (i + 1) * 640)).toBe(true)
+    expect(elapsed).toBeLessThan(500)
+  })
+
   it('随容器视口高度与排版行高动态变化页数，绝不在半行处截断', () => {
     // 20 行，每行 36px，总高 720px
     const lines = uniformLines(20, 36)

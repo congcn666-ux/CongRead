@@ -459,7 +459,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const captureModeAnchor = () => {
     if (!visibleContent) return
     const locator = visibleContent.epub
-      ? epubViewRef.current?.getCurrentLocator() ?? pendingEpubLocatorRef.current
+      ? (exactAnchorRef.current ? pendingEpubLocatorRef.current : epubViewRef.current?.getCurrentLocator()) ?? pendingEpubLocatorRef.current
       : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
     if (locator) layoutAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current }
   }
@@ -488,13 +488,15 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       const scroll = scrollElementRef.current
       if (!isPaged || !scroll || revision !== scrollRevisionRef.current) return
       const pages = pagination.exactPagesRef.current
-      if (pages?.length) scroll.scrollTop = Math.round(pages[findPageIndexForTop(pages, scroll.scrollTop)]!.startTop)
+      if (pages?.length) scroll.scrollTop = pages[findPageIndexForTop(pages, scroll.scrollTop)]!.startTop
       programmaticTopRef.current = scroll.scrollTop
       pagination.syncToScrollTop(scroll.scrollTop)
     }
     if (locator.format === 'epub') {
       epubViewRef.current?.scrollToLocator(locator)
       alignPage()
+      exactAnchorRef.current = true
+      programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
     } else if (locator.format === 'txt') {
       pendingAnchorRef.current = locator.offset
       reflowRevisionRef.current = revision
@@ -594,6 +596,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (layoutAnchor.current?.revision === scrollRevisionRef.current) return
     if (isPaged) pagination.syncToScrollTop(scrollElement.scrollTop)
     if (content?.epub) {
+      // A page can start in the preceding chapter. Keep the requested CFI until
+      // the reader actually moves, including scroll events caused by snapping.
+      if (exactAnchorRef.current && Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1) return
+      exactAnchorRef.current = false
       const position = epubViewRef.current?.getVisiblePosition()
       if (position) {
         pendingEpubLocatorRef.current = position.locator
@@ -844,7 +850,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         const moved = epubViewRef.current?.scrollToSearchHit(hit.locator.spineIndex, keyword, hit.matchOffset) ?? false
         if (!moved) return 'mismatch'
         const total = Math.max(1, content.epub.chapters.length)
-        pendingEpubLocatorRef.current = epubViewRef.current?.getVisiblePosition().locator ?? hit.locator
+        // scrollToSearchHit publishes the exact match CFI synchronously.
         pendingEpubPercentageRef.current = Math.round((hit.locator.spineIndex / total) * 10_000) / 100
         setReadingPercentage(pendingEpubPercentageRef.current)
         setActiveEpubSpine(hit.locator.spineIndex)
@@ -950,7 +956,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         <button ref={annotationTrigger} className="toolbar-button annotation-trigger" aria-expanded={panel === 'annotations'}
           aria-controls="book-annotations" onClick={() => togglePanel('annotations')}>批注</button>
         <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource}
-          getEpubBookmark={content.epub ? () => epubViewRef.current?.getVisiblePosition() ?? null : undefined}
+          getEpubBookmark={content.epub ? () => {
+            const locator = pendingEpubLocatorRef.current
+            return exactAnchorRef.current && locator
+              ? { locator, quote: locator.quote?.exact ?? null }
+              : epubViewRef.current?.getVisiblePosition() ?? null
+          } : undefined}
           onAdded={() => setBookmarkRefresh((version) => version + 1)} />
         </div>
         <h1 title={content.book.title}>{content.book.title}</h1>
@@ -1108,6 +1119,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
                 }
               }}
               onVisibleLocatorChange={(locator, percentage) => {
+                exactAnchorRef.current = true
+                programmaticTopRef.current = scrollElementRef.current?.scrollTop ?? 0
                 pendingEpubLocatorRef.current = locator
                 pendingEpubPercentageRef.current = percentage
                 setReadingPercentage(percentage)

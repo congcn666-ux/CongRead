@@ -199,7 +199,7 @@ export function useReflowPagination({
         : computePreviousPageStart(boxes, top, height)
       target = Math.min(target, Math.max(0, el.scrollHeight - height))
     }
-    el.scrollTop = Math.round(target)
+    el.scrollTop = target
     if (el.scrollTop === top) return false
     syncToScrollTop(el.scrollTop)
     return true

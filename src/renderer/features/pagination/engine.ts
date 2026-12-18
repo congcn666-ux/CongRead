@@ -23,6 +23,7 @@ export function computePageBreakAt(
   pageStart: number,
   viewportHeight: number,
   totalHeight: number,
+  firstBox = 0,
 ): { readonly nextStart: number; readonly clipHeight: number; readonly isEnd: boolean } {
   const safeViewport = Math.max(1, viewportHeight)
   const safeStart = Math.max(0, pageStart)
@@ -37,7 +38,8 @@ export function computePageBreakAt(
   let splitTop: number | null = null
   let oversizedBottom: number | null = null
 
-  for (const box of sortedBoxes) {
+  for (let i = firstBox; i < sortedBoxes.length; i++) {
+    const box = sortedBoxes[i]!
     if (box.bottom <= safeStart + EPSILON) continue
     if (box.top >= limit - EPSILON) {
       break
@@ -101,9 +103,12 @@ export function computePageBreaksFromBoxes(
   const sorted = normalizeBoxes(boxes)
   const pages: PageSlice[] = []
   let start = 0
+  let firstBox = 0
 
   while (pages.length < MAX_EXACT_PAGES) {
-    const { nextStart, clipHeight, isEnd } = computePageBreakAt(sorted, start, safeViewport, safeTotal)
+    // Skip only a completed prefix. An oversized image can still overlap the next page.
+    while (firstBox < sorted.length && sorted[firstBox]!.bottom <= start + EPSILON) firstBox++
+    const { nextStart, clipHeight, isEnd } = computePageBreakAt(sorted, start, safeViewport, safeTotal, firstBox)
     pages.push(Object.freeze({
       index: pages.length,
       startTop: start,
