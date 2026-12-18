@@ -2,27 +2,22 @@
 
 ## 当前任务
 
-分支 `codex/f17-library-search` 已完成整个 [F17 全书库统一搜索](docs/tasks/f17-library-search.md) 模块（`F17-01`–`F17-07` 及全部完成标准），最终实现 `fa24508`。
+分支 `codex/f18-backup-restore` 已完成 [F18-01](docs/tasks/f18-backup-restore.md)，实现 `6155e7d`。
 
 ## 工作现场
 
-F17 全部 7 项任务均已完成、验证并提交：
-- `F17-01` (`1ce1b77`)：扩展搜索来源、全量/增量/编码切换索引、深校验与单查询 Worker 支持全库 7 类字段；
-- `F17-02` (`6537097`)：支持类型、`bookIds`、格式、状态、标签筛选与默认排除 `deletedAt` 非空书籍；
-- `F17-03` (`a2821b9`)：实现有界 `SearchGroups`、稳定排序、单页响应体积上限与全库 IPC 放开；
-- `F17-04` (`000bafb`)：精确回报未完成/失败/不支持索引数量与 `unavailable`/`partial`/`ready` 状态；
-- `F17-05` (`3cd495b`)：实现书架全局入口、`Ctrl/Cmd+Shift+F` 与全库搜索页（筛选、分组、纯文本高亮、透明索引提示）；
-- `F17-06` (`9c10374`)：实现按结果类型跳转书籍、Reader Locator 与批注详情高亮，优雅处理已删除/失效结果；
-- `F17-07` (`fa24508`)：优化全库批量缓存核验，验证快速查询取消、7 类增量更新可见性、回收站过滤及 1,000 本独立缓存全库检索（1.69s–1.85s）。
+`F18-01` 已完成并提交：
+- 新增 `src/shared/backup/contracts.ts`、`src/shared/backup/validation.ts`、`src/shared/backup/index.ts`：定义 `.congread-backup` manifest、schema 版本、条目清单、SHA-256 checksums 格式与防路径逃逸白名单校验；
+- 新增 `tests/unit/backup-contracts.test.ts`。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、173 文件 2323 项 Vitest、文档测试、84 项桌面 E2E、8 组搜索基准）。
+- 通过：`npm run verify`（类型检查、174 文件 2327 项 Vitest、文档测试、84 项桌面 E2E、8 组搜索基准）。
 - 阻塞：无。
 
 ## 下一步
 
-从 `codex/f17-library-search` 切出新分支 `codex/f18-backup-restore`，按 [F18 本地数据备份与恢复](docs/tasks/f18-backup-restore.md) 清单从 `F18-01` 开始持续推进。
+立即推进 `F18-02`（通过数据库一致性快照收集数据库、books、covers，流式生成摘要并写入临时归档），随后依次推进 `F18-03`–`F18-10`。
 
 ## 持续约束
 
