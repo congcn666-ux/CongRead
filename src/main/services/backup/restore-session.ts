@@ -3,6 +3,7 @@ import { rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { BACKUP_FILE_EXTENSION } from '../../../shared/backup'
 import { prepareRestoreCandidate } from './candidate'
+import { buildMergePlan } from './merge-plan'
 import { collectBackupToTempArchive, type BackupStagingOptions } from './snapshot-collector'
 
 type RestoreOptions = Omit<BackupStagingOptions, 'stagingRoot'>
@@ -32,7 +33,13 @@ export async function prepareRestoreSession(source: string, options: RestoreOpti
   const candidate = await prepareRestoreCandidate(source, options.signal)
   try {
     const snapshot = await createRollbackSnapshot(options)
-    return { candidate, snapshot }
+    try {
+      const plan = options.connection.transaction(db => buildMergePlan(db, candidate.databasePath), 'deferred')
+      return { candidate, snapshot, plan }
+    } catch (error) {
+      await snapshot.cleanup()
+      throw error
+    }
   } catch (error) {
     await candidate.cleanup()
     throw error

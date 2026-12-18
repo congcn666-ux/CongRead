@@ -42,8 +42,9 @@ it('F18-06 候选通过后快照当前书库，跨连接重开可读且保留本
   await writeFile(source, '第一章\n原始内容。')
   const book = await new BookImportService(profile, context.library).import(source)
   await context.settings.update({ fontSize: 23 })
-  const { candidate, snapshot } = await prepareRestoreSession(target, options)
+  const { candidate, snapshot, plan } = await prepareRestoreSession(target, options)
   try {
+    expect(plan.counts).toEqual({ new: 0, duplicate: 0, conflict: 0 })
     expect(candidate.sourceManifest.counts.books).toBe(0)
     expect(snapshot.manifest.counts.books).toBe(1)
     connection.close()
