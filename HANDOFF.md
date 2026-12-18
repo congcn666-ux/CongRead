@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f15-metadata-covers`，已完成 [F15](docs/tasks/f15-metadata-covers.md) 的 F15-06，实现 68f2696。按 [总进度](docs/tasks/progress.md) 继续。
+分支 `codex/f15-metadata-covers`，已完成 [F15](docs/tasks/f15-metadata-covers.md) 的 F15-07，实现 7236149。按 [总进度](docs/tasks/progress.md) 继续。
 
 ## 工作现场
 
-原 25 个文件均已纳入提交。编辑、预览、恢复、失败保留草稿与损坏封面降级已覆盖，已查看真实窗口截图。
+改名与恢复使用现有 title 索引字段，保留正文。封面错误采用固定提示，相关处理器无原图路径日志。
 
 ## 验证与阻塞
 
-npm run verify 复跑通过，2261 项 Vitest、78 项桌面测试及搜索基准通过。首次目录搜索首窗超时，单跑两次均通过。
+16 项针对性测试、npm run verify（2262 项 Vitest、78 项桌面测试、搜索基准）通过。
 
 ## 下一步
 
-F15-07 核验增量索引和原始路径隐私。
+F15-08 核验封面安全边界、超长输入与故障回滚。
 
 ## 持续约束
 
