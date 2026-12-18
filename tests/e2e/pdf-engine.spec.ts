@@ -437,3 +437,109 @@ test('千页样本在有限 LRU 页面缓存下受控淘汰并释放资源，回
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
   } finally { await app.close() }
 })
+
+test('PDF 适合宽度、自定义缩放与连续/单页跳页在真实引擎中尺寸和当前页准确', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const result = await page.evaluate(async ({ largeSource, rotatedSource }) => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+
+      const waitUntil = async (predicate: () => boolean, timeoutMs = 10_000) => {
+        const deadline = performance.now() + timeoutMs
+        while (!predicate()) {
+          if (performance.now() > deadline) throw new Error('等待视图控制渲染超时')
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      }
+
+      const largeSession = engine.openPdf(new TextEncoder().encode(largeSource))
+      let largeOutcome: Record<string, unknown>
+      try {
+        const doc = await largeSession.ready
+        const firstPage = await doc.getPage(1)
+        const baseViewport = firstPage.getViewport({ scale: 1 })
+        const fitScale = engine.computeFitWidthScale(392, baseViewport.width, 32)
+        const customScale = engine.stepPdfZoom(fitScale, 'in')
+        const layout = engine.computeContinuousPageLayout(
+          doc.numPages,
+          fitScale,
+          new Map([[0, { width: baseViewport.width, height: baseViewport.height }]]),
+          { width: baseViewport.width, height: baseViewport.height },
+        )
+        const targetIndex = engine.parsePdfPageInput('500', doc.numPages)!
+        const targetTop = engine.getContinuousPageTop(layout, targetIndex)
+        const visibleAfterJump = engine.findVisibleContinuousPages(layout, targetTop, 420)
+
+        const controller = new engine.PdfPageRenderController(doc, {
+          scale: fitScale,
+          devicePixelRatio: 1,
+          overscan: 0,
+        })
+        const canvas = document.createElement('canvas')
+        controller.attachCanvas(targetIndex, canvas)
+        controller.setWindow([visibleAfterJump.currentPageIndex], 0)
+        await waitUntil(() => controller.getPageState(targetIndex).status === 'rendered')
+        const fitCanvasSize = [canvas.width, canvas.height]
+
+        controller.setScale(customScale, 1)
+        await waitUntil(() =>
+          controller.getPageState(targetIndex).status === 'rendered' &&
+          controller.getPageState(targetIndex).scale === customScale,
+        )
+        const customCanvasSize = [canvas.width, canvas.height]
+        controller.dispose()
+
+        largeOutcome = {
+          fitScale,
+          customScale,
+          targetIndex,
+          currentPageAfterJump: visibleAfterJump.currentPageIndex,
+          fitCanvasSize,
+          customCanvasSize,
+        }
+      } finally {
+        await largeSession.close()
+      }
+
+      const rotatedSession = engine.openPdf(new TextEncoder().encode(rotatedSource))
+      let rotatedOutcome: Record<string, unknown>
+      try {
+        const doc = await rotatedSession.ready
+        const firstPage = await doc.getPage(1)
+        const baseViewport = firstPage.getViewport({ scale: 1 })
+        const fitScale = engine.computeFitWidthScale(392, baseViewport.width, 32)
+        const controller = new engine.PdfPageRenderController(doc, {
+          scale: fitScale,
+          devicePixelRatio: 1,
+          overscan: 0,
+        })
+        const canvas = document.createElement('canvas')
+        controller.attachCanvas(0, canvas)
+        controller.setWindow([0], 0)
+        await waitUntil(() => controller.getPageState(0).status === 'rendered')
+        rotatedOutcome = { fitScale, canvasSize: [canvas.width, canvas.height] }
+        controller.dispose()
+      } finally {
+        await rotatedSession.close()
+      }
+
+      return { largeOutcome, rotatedOutcome }
+    }, { largeSource: pdfFixture('large'), rotatedSource: pdfFixture('rotated') })
+
+    expect(result.largeOutcome).toEqual({
+      fitScale: 2,
+      customScale: 2.5,
+      targetIndex: 499,
+      currentPageAfterJump: 499,
+      fitCanvasSize: [360, 200],
+      customCanvasSize: [450, 250],
+    })
+    expect(result.rotatedOutcome).toEqual({
+      fitScale: 3.6,
+      canvasSize: [360, 648],
+    })
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
+  } finally { await app.close() }
+})

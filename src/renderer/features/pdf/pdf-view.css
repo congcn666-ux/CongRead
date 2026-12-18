@@ -1,3 +1,111 @@
+.pdf-reader {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--color-text);
+  background: var(--color-canvas);
+}
+
+.pdf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 14px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.pdf-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-tool-btn,
+.pdf-zoom-select,
+.pdf-page-input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-control-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.pdf-tool-btn {
+  cursor: pointer;
+}
+
+.pdf-tool-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+.pdf-tool-btn[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-accent);
+}
+
+.pdf-tool-btn:disabled,
+.pdf-zoom-select:disabled,
+.pdf-page-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pdf-tool-btn:focus-visible,
+.pdf-zoom-select:focus-visible,
+.pdf-page-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.pdf-page-input {
+  width: 64px;
+  text-align: center;
+}
+
+.pdf-page-indicator {
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.pdf-nav-error {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--color-error);
+  background: var(--color-error-surface);
+  border-bottom: 1px solid var(--color-error-border);
+}
+
+.pdf-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-canvas);
+}
+
+.pdf-continuous-canvas-track {
+  min-width: 100%;
+}
+
+.pdf-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .pdf-viewport {
   display: flex;
   flex-direction: column;
