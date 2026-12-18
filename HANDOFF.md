@@ -2,23 +2,24 @@
 
 ## 当前任务
 
-分支 `codex/f16-trash` 已完成 [F16-05](docs/tasks/f16-trash.md)，实现 `2c11159`。
+分支 `codex/f16-trash` 已完成 [F16-08](docs/tasks/f16-trash.md)，实现 `95e8b72`。
 
 ## 工作现场
 
-`F16-05` 已完成并提交：
-- 共享 IPC 新增 `library.purgeBook`，严格要求 `{ bookId, deletedAt, confirmed: true }`，Preload 与主进程双向校验并先取消在途后台任务；
-- 回收站页面新增单本“彻底删除”入口与原生 `<dialog>` 二次确认框，明确告知“将永久删除应用内副本、阅读进度、书签和笔记，无法恢复。不会删除你的原始文件。”，默认聚焦“取消”，支持 Escape 取消并归还焦点、确认失败弹窗告警可重试，成功后刷新列表并保留原文件；
-- 单元、组件、IPC 集成和真实桌面回归测试全部通过，并核验确认框截图。
+`F16-08` 已完成并提交：
+- 共享任务类型 `TASK_TYPES` 新增 `'purge'`，接入 `TaskCoordinator` 关闭策略与 `TaskStatusPanel`；
+- 共享 IPC 与 Preload 新增 `library.emptyTrash`（强制 `{ confirmed: true }`）与 `library.emptyTrashStatus`；
+- `EmptyTrashService` 按分页快照逐本彻底删除，支持取消、并发去重与逐本失败隔离（记录 `{ bookId, title, code, message }` 且继续处理其余项）；
+- `TrashPage` 增加“清空回收站”二次确认、实时进度、取消与逐本失败可追溯明细展示，并在终态自动刷新列表。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、2293 项 Vitest、文档测试、81 项桌面回归测试、8 组搜索基准）。
+- 通过：`npm run verify`（类型检查、2298 项 Vitest、文档测试、82 项桌面回归测试、8 组搜索基准）。
 - 阻塞：无。
 
 ## 下一步
 
-立即推进 `F16-08`（实现清空回收站为可观察任务，逐本失败可追溯且不影响其余项），随后推进 `F16-09`（各阶段故障注入验证数据/文件一致性、恢复和幂等清理）并完成 F16 模块验收。
+立即推进 F16 最后一项 `F16-09`（用各阶段故障注入验证数据/文件一致性、恢复和幂等清理），完成后勾选 F16 模块完成标准和 `docs/tasks/progress.md` 的 F16 条目，推送 `origin/codex/f16-trash`，再切到下一模块 `F17` 分支继续开发。
 
 ## 持续约束
 
