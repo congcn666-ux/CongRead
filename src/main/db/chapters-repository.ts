@@ -247,6 +247,25 @@ export class SqliteChaptersRepository {
     })
   }
 
+  /** Search-only committed chapter pagination that still reads chapters for soft-deleted books when includeDeleted is requested. */
+  getSearchPage(bookId: string, request: ChapterPageRequest): ChapterPage {
+    if (!identifier(bookId) || !chapterRecord(request) || !chapterKeys(request, ['afterOrder', 'limit', 'includeHidden', 'expectedGeneration']) ||
+      !(request.afterOrder === null || chapterInteger(request.afterOrder, MAX_TXT_CHAPTERS - 1)) ||
+      !chapterInteger(request.limit, MAX_CHAPTER_PAGE_SIZE, 1) || typeof request.includeHidden !== 'boolean' ||
+      !nullableGeneration(request.expectedGeneration)) invalid()
+    return this.connection.run((db) => {
+      const book = snapshot(db, bookId), analysis = book.analysis
+      if ((analysis?.generation ?? null) !== request.expectedGeneration) conflict()
+      if (!analysis || book.format !== 'txt' || analysis.contentHash !== book.contentHash ||
+        analysis.contentLength !== book.contentLength || analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION) {
+        return Object.freeze({ generation: analysis?.generation ?? null, items: Object.freeze([]), nextOrder: null })
+      }
+      const parsed = readChapters(db, book, request.afterOrder, request.includeHidden, request.limit + 1)
+      const items = Object.freeze(parsed.slice(0, request.limit))
+      return Object.freeze({ generation: analysis.generation, items, nextOrder: parsed.length > request.limit ? items.at(-1)!.order : null })
+    })
+  }
+
   getHiddenSnapshot(bookId: string): HiddenChapterSnapshot {
     if (!identifier(bookId)) invalid()
     return this.withReadSnapshot(() => this.connection.run((db) => {

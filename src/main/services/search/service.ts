@@ -7,7 +7,7 @@ import type { PostImportQueue } from '../import/post-processing-queue'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { SearchCacheFiles, type CacheFile } from './cache-files'
 import { MAX_INDEX_BOOK_PAGE } from './index-facts'
-import { checkedSearchPage, filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
+import { checkedSearchPage, filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookFilters, matchesBookNavigation, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
 import { libraryGeneration, type LibraryBaseCoverage, type LibraryQueryEntry } from './query-library'
 import { runLibrarySearchQueryWorker, runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
 import type { ChapterSearchSources } from './chapter-sources'
@@ -38,8 +38,7 @@ function unavailable(status: SearchIndexStatus): SearchPage {
       failedBooks: status.state === 'failed' ? 1 : 0, unsupportedBooks: status.state === 'unsupported' ? 1 : 0 }) })
 }
 function includes(snapshot: SearchFactSnapshot, query: SearchQuery): boolean {
-  return query.filters.formats.includes(snapshot.book.format) && query.filters.statuses.includes(snapshot.book.status) &&
-    (query.filters.includeDeleted || snapshot.book.deletedAt === null) && query.filters.tagIds.every((id) => snapshot.book.tagIds.includes(id))
+  return matchesBookFilters(snapshot.book, query.filters)
 }
 
 /** Current facts + immutable cache capability + real worker. No cached metadata becomes fact. */
@@ -139,7 +138,9 @@ export class SearchService {
   }
   private async queryLibrary(query: SearchQuery, signal: AbortSignal): Promise<SearchPage> {
     const supported = this.options.supportedFormats ?? ['txt']
-    const ids = await this.listAllBookIds(signal)
+    const ids = query.filters.bookIds && query.filters.bookIds.length > 0
+      ? [...query.filters.bookIds].filter(id => IMPORT_DIRECTORY_ID.test(id)).sort()
+      : await this.listAllBookIds(signal)
     const snapshots = new Map<string, SearchFactSnapshot>()
     const entries: LibraryQueryEntry[] = []
     const leases: Array<() => void> = []

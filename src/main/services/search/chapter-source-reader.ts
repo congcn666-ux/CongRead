@@ -7,7 +7,7 @@ const MAX_RETAINED_BOOKS = 4
 
 /** Main-only bounded immutable snapshots. No token is derived from search-cache metadata. */
 export function createChapterSearchSourceReader(repository: Pick<SqliteChaptersRepository,
-  'getReadRevision' | 'getSnapshot' | 'getPage' | 'withReadSnapshot'>,
+  'getReadRevision' | 'getSnapshot' | 'getPage' | 'withReadSnapshot'> & Partial<Pick<SqliteChaptersRepository, 'getSearchPage'>>,
   marks?: (bookId: string) => readonly SearchMark[], tags?: (bookId: string) => readonly Tag[],
   bookmarks?: (bookId: string) => readonly SearchBookmark[], author?: (bookId: string) => string | null): (bookId: string) => ChapterSearchSources {
   const retained = new Map<string, ChapterSearchSources>()

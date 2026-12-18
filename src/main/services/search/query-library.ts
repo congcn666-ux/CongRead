@@ -5,7 +5,7 @@ import { createLiteralMatcher } from '../../../shared/search/literal-matcher'
 import { StorageError } from '../../db/connection'
 import { isSearchDocument } from './contracts'
 import { checkedSearchPage, createSearchHit, decodeSearchCursor, foldSearchEnglish, invalidQuery,
-  validateSearchBookFacts, type SearchBookFacts } from './query-book'
+  matchesBookFilters, validateSearchBookFacts, type SearchBookFacts } from './query-book'
 import { ReadOnlySearchConnection } from './read-only-connection'
 import { SearchRepository } from './repository'
 
@@ -31,7 +31,8 @@ export function libraryQueryFingerprint(query: SearchQuery): string {
   return hash([
     query.schemaVersion, query.scope, foldSearchEnglish(query.keyword), query.pageSize, query.sort,
     [...filters.fields].sort(), [...filters.formats].sort(), [...filters.statuses].sort(),
-    [...filters.tagIds].sort(), filters.includeDeleted,
+    [...filters.tagIds].sort(), filters.bookIds && filters.bookIds.length > 0 ? [...filters.bookIds].sort() : [],
+    filters.includeDeleted,
   ])
 }
 
@@ -100,6 +101,7 @@ export function queryCachedLibrary(
 
   for (const entry of entries) {
     validateSearchBookFacts(entry.book)
+    if (!matchesBookFilters(entry.book, query.filters)) continue
     let connection: ReadOnlySearchConnection | undefined
     try {
       inspectEntry(entry)

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookFormat, isBookStatus, MAX_BOOK_TAGS, type BookFormat, type BookStatus } from '../../../shared/domain'
 import { encodeSearchCursor, isSearchHash, isSearchIdentifier, isSearchPage, lastSearchPageStart, MAX_SEARCH_SNIPPET_LENGTH, searchNavigationMatches,
-  type SearchHit, type SearchIndexStatus, type SearchPage, type SearchQuery } from '../../../shared/search'
+  type SearchFilters, type SearchHit, type SearchIndexStatus, type SearchPage, type SearchQuery } from '../../../shared/search'
 import { StorageError } from '../../db/connection'
 import { AppError } from '../errors'
 import { isSearchDocument, type SearchDocument } from './contracts'
@@ -33,12 +33,19 @@ export function validateSearchBookFacts(book: SearchBookFacts): void {
 /** ASCII folding preserves UTF-16 offsets and does not change non-ASCII text. */
 export function foldSearchEnglish(text: string): string { return text.replace(/[A-Z]/g, (character) => character.toLowerCase()) }
 function hash(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
+export function matchesBookFilters(book: SearchBookFacts, filters: SearchFilters): boolean {
+  return filters.formats.includes(book.format) &&
+    filters.statuses.includes(book.status) &&
+    (filters.includeDeleted || book.deletedAt === null) &&
+    filters.tagIds.every((id) => book.tagIds.includes(id)) &&
+    (!filters.bookIds || filters.bookIds.length === 0 || filters.bookIds.includes(book.id))
+}
 function fingerprint(book: SearchBookFacts, query: SearchQuery): string {
   const filters = query.filters
   return hash([query.schemaVersion, query.scope, foldSearchEnglish(query.keyword), query.pageSize, query.sort,
     [...filters.fields].sort(), [...filters.formats].sort(), [...filters.statuses].sort(), [...filters.tagIds].sort(),
     filters.includeDeleted, book.id, book.contentHash, book.format, book.status, book.deletedAt, [...book.tagIds].sort(),
-    book.chapterRevision ?? null])
+    book.chapterRevision ?? null, ...(filters.bookIds && filters.bookIds.length > 0 ? [[...filters.bookIds].sort()] : [])])
 }
 export function decodeSearchCursor(token: string | null, generation: string, queryHash: string): number {
   if (token === null) return 0
@@ -98,9 +105,7 @@ export function checkedSearchPage(page: SearchPage): SearchPage {
 export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, query: SearchQuery,
   status: SearchIndexStatus, generation: string): SearchPage {
   if (query.scope.kind !== 'book' || query.scope.bookId !== book.id) invalidQuery()
-  const included = query.filters.formats.includes(book.format) && query.filters.statuses.includes(book.status) &&
-    (query.filters.includeDeleted || book.deletedAt === null) && query.filters.tagIds.every((id) => book.tagIds.includes(id))
-  if (!included) return filteredSearchPage(book, query, generation)
+  if (!matchesBookFilters(book, query.filters)) return filteredSearchPage(book, query, generation)
   const queryHash = fingerprint(book, query), offset = decodeSearchCursor(query.cursor, generation, queryHash)
   if (query.navigation && query.cursor !== null &&
     (offset % query.pageSize !== 0 || query.cursor !== encodeSearchCursor(generation, queryHash, offset))) invalidQuery()

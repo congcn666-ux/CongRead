@@ -18,6 +18,8 @@ export interface SearchFilters {
   readonly statuses: readonly BookStatus[]
   /** AND semantics: a book must contain every selected tag. An empty array means no tag constraint. */
   readonly tagIds: readonly string[]
+  /** OR semantics: when non-empty, restricts results to listed books. Empty or omitted means no book constraint. */
+  readonly bookIds?: readonly string[]
   readonly includeDeleted: boolean
 }
 export interface SearchQueryInput {

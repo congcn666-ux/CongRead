@@ -46,9 +46,11 @@ export function isSearchLocator(value: unknown): value is Locator {
     .every((part) => part === undefined || (part.length <= 1000 && isSearchText(part)))
 }
 function filters(value: unknown): value is SearchFilters {
-  return record(value) && keys(value, ['fields', 'formats', 'statuses', 'tagIds', 'includeDeleted']) &&
+  return record(value) && keys(value, ['fields', 'formats', 'statuses', 'tagIds', 'includeDeleted'], ['bookIds']) &&
     list(value.fields, isSearchField) && list(value.formats, isBookFormat) && list(value.statuses, isBookStatus) &&
-    list(value.tagIds, isSearchIdentifier, true) && typeof value.includeDeleted === 'boolean'
+    list(value.tagIds, isSearchIdentifier, true) &&
+    (!Object.hasOwn(value, 'bookIds') || list(value.bookIds, isSearchIdentifier, true)) &&
+    typeof value.includeDeleted === 'boolean'
 }
 
 export class SearchContractError extends Error {
@@ -65,13 +67,14 @@ export function parseSearchQuery(value: unknown): SearchQuery {
     !isSearchText(value.keyword) || value.keyword.trim().length === 0 ||
     value.keyword.includes('\0')) throw new SearchContractError()
   if (Object.hasOwn(value, 'filters') && (!record(value.filters) ||
-    !keys(value.filters, [], ['fields', 'formats', 'statuses', 'tagIds', 'includeDeleted']))) throw new SearchContractError()
+    !keys(value.filters, [], ['fields', 'formats', 'statuses', 'tagIds', 'bookIds', 'includeDeleted']))) throw new SearchContractError()
   const inputFilters = (value.filters ?? {}) as RecordValue
   const normalizedFilters = {
     fields: Object.hasOwn(inputFilters, 'fields') ? inputFilters.fields : [...SEARCH_FIELDS],
     formats: Object.hasOwn(inputFilters, 'formats') ? inputFilters.formats : ['txt', 'epub', 'pdf'],
     statuses: Object.hasOwn(inputFilters, 'statuses') ? inputFilters.statuses : ['unread', 'reading', 'finished'],
     tagIds: Object.hasOwn(inputFilters, 'tagIds') ? inputFilters.tagIds : [],
+    ...(Object.hasOwn(inputFilters, 'bookIds') ? { bookIds: inputFilters.bookIds } : {}),
     includeDeleted: Object.hasOwn(inputFilters, 'includeDeleted') ? inputFilters.includeDeleted : false,
   }
   const pageSize = Object.hasOwn(value, 'pageSize') ? value.pageSize : 20
@@ -84,7 +87,9 @@ export function parseSearchQuery(value: unknown): SearchQuery {
     ...(value.navigation === true ? { navigation: true as const } : {}),
     sort: 'document-order', filters: Object.freeze({ fields: Object.freeze([...normalizedFilters.fields]),
       formats: Object.freeze([...normalizedFilters.formats]), statuses: Object.freeze([...normalizedFilters.statuses]),
-      tagIds: Object.freeze([...normalizedFilters.tagIds]), includeDeleted: normalizedFilters.includeDeleted }) })
+      tagIds: Object.freeze([...normalizedFilters.tagIds]),
+      ...(normalizedFilters.bookIds !== undefined ? { bookIds: Object.freeze([...normalizedFilters.bookIds]) } : {}),
+      includeDeleted: normalizedFilters.includeDeleted }) })
 }
 
 export function isSearchIndexStatus(value: unknown): value is SearchIndexStatus {

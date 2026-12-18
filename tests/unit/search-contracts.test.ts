@@ -72,17 +72,21 @@ describe('SEARCH-CORE-02 查询契约', () => {
 
   it('分页和多类过滤可表达，深拷贝并冻结所有输入数组和作用域', () => {
     const input = { ...baseQuery, scope: { ...baseQuery.scope }, pageSize: 100, cursor: 'cursor_123-4',
-      filters: { fields: ['body', 'note'], formats: ['txt'], statuses: ['reading'], tagIds: ['tag-1', 'tag-2'], includeDeleted: true } }
+      filters: { fields: ['body', 'note'], formats: ['txt'], statuses: ['reading'], tagIds: ['tag-1', 'tag-2'], bookIds: ['book-1', 'book-2'], includeDeleted: true } }
     const query = parseSearchQuery(input)
     input.scope.bookId = 'mutated'
     input.filters.fields.push('unknown')
     input.filters.tagIds[0] = 'mutated'
+    input.filters.bookIds[0] = 'mutated'
     expect(query.scope).toEqual({ kind: 'book', bookId: 'book-1' })
     expect(query.filters.fields).toEqual(['body', 'note'])
     expect(query.filters.tagIds).toEqual(['tag-1', 'tag-2'])
-    for (const value of [query, query.scope, query.filters, query.filters.fields, query.filters.formats, query.filters.statuses, query.filters.tagIds]) {
+    expect(query.filters.bookIds).toEqual(['book-1', 'book-2'])
+    for (const value of [query, query.scope, query.filters, query.filters.fields, query.filters.formats, query.filters.statuses, query.filters.tagIds, query.filters.bookIds]) {
       expect(Object.isFrozen(value)).toBe(true)
     }
+    expect(parseSearchQuery(baseQuery).filters).not.toHaveProperty('bookIds')
+    expect(parseSearchQuery({ ...baseQuery, filters: { bookIds: [] } }).filters.bookIds).toEqual([])
   })
 
   it('拒绝未知/越界输入，不接收任意 SQL、路径或模糊 coercion 参数', () => {
@@ -96,6 +100,8 @@ describe('SEARCH-CORE-02 查询契约', () => {
       { filters: { fields: [] } }, { filters: { fields: ['body', 'body'] } }, { filters: { fields: ['sql'] } },
       { filters: { formats: ['mobi'] } }, { filters: { statuses: [] } }, { filters: { tagIds: ['../file'] } },
       { filters: { tagIds: Array.from({ length: 101 }, (_, index) => `tag-${index}`) } },
+      { filters: { bookIds: ['../file'] } }, { filters: { bookIds: ['book-1', 'book-1'] } }, { filters: { bookIds: 'book-1' } },
+      { filters: { bookIds: Array.from({ length: 101 }, (_, index) => `book-${index}`) } },
       { filePath: 'file.txt' }, { sql: 'DROP TABLE books' }, { sort: 'random' },
     ]) expect(() => parseSearchQuery({ ...baseQuery, ...patch }), JSON.stringify(patch)).toThrow('Invalid search contract')
     for (const invalid of [null, [], Object.create(baseQuery), new Date()]) expect(() => parseSearchQuery(invalid)).toThrow()

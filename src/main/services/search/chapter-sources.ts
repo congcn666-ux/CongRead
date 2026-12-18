@@ -12,7 +12,7 @@ import type { IndexWorkerInput } from './worker-protocol'
 import { withAnnotationSources, withBookmarkSources, type SearchBookmark, type SearchMark } from './annotation-sources'
 
 type ChapterRepository = Pick<SqliteChaptersRepository, 'getSnapshot' | 'getPage'> &
-  Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot'>>
+  Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot' | 'getSearchPage'>>
 type ChapterDocument = IndexWorkerInput['documents'][number]
 export interface ChapterSearchSources {
   readonly bookId: string
@@ -69,7 +69,10 @@ function capture(repository: ChapterRepository, bookId: string): ChapterSearchSo
   const before = repository.getSnapshot(bookId)
   if (!before || before.bookId !== bookId || !isChapterHash(before.contentHash) ||
     !chapterInteger(before.contentLength, MAX_BOOK_BYTES * 2)) invalid()
-  const ready = before.format === 'txt' && before.deletedAt === null && before.state === 'ready'
+  const deletedReady = before.format === 'txt' && before.deletedAt !== null && typeof repository.getSearchPage === 'function' &&
+    before.analysis !== null && before.analysis.contentHash === before.contentHash &&
+    before.analysis.contentLength === before.contentLength && before.analysis.ruleVersion === TXT_CHAPTER_RULE_VERSION
+  const ready = (before.format === 'txt' && before.deletedAt === null && before.state === 'ready') || deletedReady
   const analysis = ready ? before.analysis : null
   if (ready && (!analysis || analysis.contentHash !== before.contentHash || analysis.contentLength !== before.contentLength ||
     analysis.ruleVersion !== TXT_CHAPTER_RULE_VERSION || !isChapterGeneration(analysis.generation) ||
@@ -77,8 +80,11 @@ function capture(repository: ChapterRepository, bookId: string): ChapterSearchSo
   const documents: ChapterDocument[] = []
   if (analysis) {
     let afterOrder: number | null = null, previousOrder = -1
+    const readPage = deletedReady
+      ? (req: Parameters<ChapterRepository['getPage']>[1]) => repository.getSearchPage!(bookId, req)
+      : (req: Parameters<ChapterRepository['getPage']>[1]) => repository.getPage(bookId, req)
     do {
-      const page = repository.getPage(bookId, { afterOrder, limit: MAX_CHAPTER_PAGE_SIZE, includeHidden: false,
+      const page = readPage({ afterOrder, limit: MAX_CHAPTER_PAGE_SIZE, includeHidden: false,
         expectedGeneration: analysis.generation })
       if (!page || page.generation !== analysis.generation || !Array.isArray(page.items) || page.items.length > MAX_CHAPTER_PAGE_SIZE ||
         !(page.nextOrder === null || chapterInteger(page.nextOrder, MAX_TXT_CHAPTERS - 1)) ||
