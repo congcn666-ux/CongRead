@@ -124,12 +124,15 @@ export class ImportWorkspace {
   async validateAssets(assets: readonly ImportedAsset[]): Promise<void> {
     await this.assertOwned()
     const isEpub = Array.isArray(assets) && assets.length === 1 && assets[0]?.relativePath === 'source.epub'
+    const isPdf = Array.isArray(assets) && assets.length === 1 && assets[0]?.relativePath === 'source.pdf'
     const isTxt = Array.isArray(assets) && assets.length === 2
-    if (!isEpub && !isTxt) throw new ImportError('INVALID_CONTENT')
+    if (!isEpub && !isPdf && !isTxt) throw new ImportError('INVALID_CONTENT')
     const expected = isEpub
       ? new Map([['source', ['source.epub', 'application/epub+zip']]])
-      : new Map([['source', ['source.bin', 'application/octet-stream']],
-        ['content', ['content.txt', 'text/plain; charset=utf-8']]])
+      : isPdf
+        ? new Map([['source', ['source.pdf', 'application/pdf']]])
+        : new Map([['source', ['source.bin', 'application/octet-stream']],
+          ['content', ['content.txt', 'text/plain; charset=utf-8']]])
     const names = new Set<string>()
     for (const asset of assets) {
       const definition = expected.get(asset?.role)

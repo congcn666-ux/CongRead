@@ -25,9 +25,10 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     } : {
       title: '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: '支持的电子书（TXT / EPUB）', extensions: ['txt', 'epub'] },
+        { name: '支持的电子书（TXT / EPUB / PDF）', extensions: ['txt', 'epub', 'pdf'] },
         { name: 'TXT 文本', extensions: ['txt'] },
         { name: 'EPUB 电子书', extensions: ['epub'] },
+        { name: 'PDF 文档', extensions: ['pdf'] },
       ],
     })
     if (canceled || !filePaths[0] || signal.aborted) return null

@@ -5,7 +5,7 @@ import type { Book, BookContent } from '../../shared/models'
 import { isSourceEncoding } from '../../shared/models'
 import type { RestoreBookRequest } from '../../shared/ipc'
 import { MAX_PREVIEW_UNITS, type EncodingPreview, type EncodingSourceState } from '../../shared/encoding'
-import { BookFormatAdapterRegistry, EpubBookStore, EpubFormatAdapter, TxtFormatAdapter } from '../formats'
+import { BookFormatAdapterRegistry, EpubBookStore, EpubFormatAdapter, PdfBookStore, PdfFormatAdapter, TxtFormatAdapter } from '../formats'
 import type { SqliteCovers } from '../db/covers'
 import { CoverStore, type PreparedCover } from './covers/store'
 import { AppError } from './errors'
@@ -34,6 +34,7 @@ export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoo
 
 export interface BookImportServiceOptions {
   readonly epubStore?: EpubBookStore
+  readonly pdfStore?: PdfBookStore
   readonly covers?: Pick<SqliteCovers, 'current' | 'replace'>
   readonly prepareEpubCover?: (bytes: Buffer, mediaType: string) => PreparedCover | null
 }
@@ -60,6 +61,7 @@ export class BookImportService {
 
   private readonly adapters: BookFormatAdapterRegistry
   private readonly epubStore: EpubBookStore
+  private readonly pdfStore: PdfBookStore
   private readonly coverStore?: CoverStore
   private readonly prepareEpubCover?: (bytes: Buffer, mediaType: string) => PreparedCover | null
 
@@ -71,9 +73,15 @@ export class BookImportService {
   ) {
     this.booksRoot = path.join(userDataPath, 'books')
     this.epubStore = options.epubStore ?? new EpubBookStore(userDataPath)
+    this.pdfStore = options.pdfStore ?? new PdfBookStore(userDataPath)
     if (options.covers) this.coverStore = new CoverStore(userDataPath, options.covers)
     this.prepareEpubCover = options.prepareEpubCover
-    const registered = [new TxtFormatAdapter({ read: (id) => this.read(id) }), ...(library.importBackend === 'sqlite' ? [new EpubFormatAdapter(this.epubStore)] : [])]
+    const registered = [
+      new TxtFormatAdapter({ read: (id) => this.read(id) }),
+      ...(library.importBackend === 'sqlite'
+        ? [new EpubFormatAdapter(this.epubStore), new PdfFormatAdapter(this.pdfStore)]
+        : []),
+    ]
     this.adapters = new BookFormatAdapterRegistry(registered)
   }
 
@@ -94,7 +102,7 @@ export class BookImportService {
       const totalBytes = source.byteLength
       let contentHash: string
       let txtDigest: Awaited<ReturnType<typeof digestTxtSource>> | undefined
-      if (source.format === 'epub') {
+      if (source.format === 'epub' || source.format === 'pdf') {
         contentHash = await digestRawSource(source, signal, (completedBytes) => {
           digestProgress = Math.max(digestProgress, completedBytes)
           options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
@@ -122,13 +130,14 @@ export class BookImportService {
       checkTxtAbort(signal)
       await workspace.validateAssets(parsed.assets)
       let book: Book
-      if (parsed.format === 'epub') {
-        const storedSource = await openImportSource(path.join(temporaryDirectory, 'source.epub'), { allowedRoot: temporaryDirectory, formats: ['epub'] })
+      if (parsed.format === 'epub' || parsed.format === 'pdf') {
+        const assetName = parsed.format === 'epub' ? 'source.epub' : 'source.pdf'
+        const storedSource = await openImportSource(path.join(temporaryDirectory, assetName), { allowedRoot: temporaryDirectory, formats: [parsed.format] })
         let producedHash: string
         try { producedHash = await digestRawSource(storedSource, signal) } finally { await storedSource.close() }
         if (producedHash !== contentHash) throw new ImportError('INVALID_CONTENT')
         book = {
-          id, format: 'epub', title: parsed.title, author: parsed.author, description: parsed.description,
+          id, format: parsed.format, title: parsed.title, author: parsed.author, description: parsed.description,
           originalFileName: source.fileName, originalPath: source.filePath,
           sourceEncoding: 'utf-8', contentHash, contentLength: parsed.contentLength,
           importedAt: new Date().toISOString(), lastReadAt: null,
@@ -215,6 +224,10 @@ export class BookImportService {
       if (book.format === 'epub') {
         const epub = await this.epubStore.loadRenderPayload(book.id)
         return { book, text: '', epub }
+      }
+      if (book.format === 'pdf') {
+        const bytes = await this.pdfStore.readPdfBytes(book.id)
+        return { book, text: '', pdf: { bytes } }
       }
       const text = await readFile(path.join(this.booksRoot, book.id, 'content.txt'), 'utf8')
       if (this.library.importBackend === 'sqlite') {

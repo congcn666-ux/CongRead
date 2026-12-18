@@ -17,9 +17,12 @@ const TXT_ASSETS: readonly ImportedAsset[] = Object.freeze([
 const EPUB_ASSETS: readonly ImportedAsset[] = Object.freeze([
   { role: 'source', relativePath: 'source.epub', mimeType: 'application/epub+zip' },
 ])
+const PDF_ASSETS: readonly ImportedAsset[] = Object.freeze([
+  { role: 'source', relativePath: 'source.pdf', mimeType: 'application/pdf' },
+])
 
-async function digestEpubFile(filePath: string, directory: string): Promise<string> {
-  const source = await openImportSource(filePath, { allowedRoot: directory, formats: ['epub'] })
+async function digestBinaryFile(filePath: string, directory: string, format: 'epub' | 'pdf'): Promise<string> {
+  const source = await openImportSource(filePath, { allowedRoot: directory, formats: [format] })
   try {
     const hash = createHash('sha256')
     for await (const chunk of source.readChunks(new AbortController().signal)) hash.update(chunk)
@@ -68,11 +71,13 @@ export async function recoverImports(userDataPath: string, library: BookImportRe
     const intended = await workspace.readIntent()
     if ((!intended && !published) || (intended && !sameContent(stored, intended))) throw new ImportError('STORAGE_FAILED')
     const isEpub = stored.format === 'epub'
-    const assets = isEpub ? EPUB_ASSETS : TXT_ASSETS
+    const isPdf = stored.format === 'pdf'
+    const assets = isEpub ? EPUB_ASSETS : isPdf ? PDF_ASSETS : TXT_ASSETS
     const folder = published ? workspace.bookDirectory : workspace.temporaryDirectory
     await workspace.validateAssets(assets)
-    if (isEpub) {
-      const contentHash = await digestEpubFile(path.join(folder, 'source.epub'), folder)
+    if (isEpub || isPdf) {
+      const fileName = isEpub ? 'source.epub' : 'source.pdf'
+      const contentHash = await digestBinaryFile(path.join(folder, fileName), folder, isEpub ? 'epub' : 'pdf')
       if (contentHash !== stored.contentHash) throw new ImportError('INVALID_CONTENT')
     } else {
       const contentPath = path.join(folder, 'content.txt')

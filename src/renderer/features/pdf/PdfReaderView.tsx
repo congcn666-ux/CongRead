@@ -10,6 +10,13 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
+import type { PdfLocator } from '../../../shared/locator'
+import {
+  buildPdfProgressLocator,
+  calculatePdfReadingPercentage,
+  computeContinuousScrollTopForLocator,
+  extractNormalizedYFromScroll,
+} from './locator'
 import {
   clampPdfScale,
   computePdfRenderWindow,
@@ -32,7 +39,6 @@ import {
   computeContinuousPageLayout,
   findVisibleContinuousPages,
   formatPdfZoomPercent,
-  getContinuousPageTop,
   parsePdfPageInput,
   PDF_DEFAULT_PAGE_HEIGHT,
   PDF_DEFAULT_PAGE_WIDTH,
@@ -48,12 +54,14 @@ import './pdf-view.css'
 
 export interface PdfReaderViewHandle {
   goToPage(pageIndex: number): boolean
+  goToLocator(locator: PdfLocator): boolean
   nextPage(): boolean
   previousPage(): boolean
   setZoomMode(mode: PdfZoomMode): void
   setCustomScale(scale: number): void
   setDisplayMode(mode: PdfDisplayMode): void
   getCurrentPageIndex(): number
+  getCurrentLocator(): PdfLocator
   getEffectiveScale(): number
   getDisplayMode(): PdfDisplayMode
   getZoomMode(): PdfZoomMode
@@ -64,6 +72,7 @@ export interface PdfReaderViewHandle {
 export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike> {
   readonly document: PdfDocumentLike<V> | null
   readonly initialPageIndex?: number
+  readonly initialLocator?: PdfLocator
   readonly initialDisplayMode?: PdfDisplayMode
   readonly initialZoomMode?: PdfZoomMode
   readonly initialScale?: number
@@ -75,6 +84,7 @@ export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike>
   readonly defaultViewportWidth?: number
   readonly defaultViewportHeight?: number
   readonly onPageChange?: (pageIndex: number, pageCount: number) => void
+  readonly onLocatorChange?: (locator: PdfLocator, percentage: number) => void
   readonly onZoomChange?: (scale: number, zoomMode: PdfZoomMode) => void
   readonly onDisplayModeChange?: (displayMode: PdfDisplayMode) => void
   readonly onTextLayerStateChange?: (state: { readonly pageIndex: number; readonly hasText: boolean; readonly isScanned: boolean }) => void
@@ -89,7 +99,7 @@ interface PageSurfaceProps<V extends PdfViewportLike> {
   readonly height: number
   readonly top?: number
   readonly left?: number
-  readonly onTextExtracted?: (pageIndex: number, hasText: boolean) => void
+  readonly onTextExtracted?: (pageIndex: number, hasText: boolean, text: string) => void
 }
 
 function PdfPageSurface<V extends PdfViewportLike>({
@@ -116,7 +126,7 @@ function PdfPageSurface<V extends PdfViewportLike>({
       .then(extracted => {
         if (stale) return
         setTextExtraction(extracted)
-        extractedCallbackRef.current?.(pageIndex, extracted.hasText)
+        extractedCallbackRef.current?.(pageIndex, extracted.hasText, extracted.text)
       })
       .catch(() => {
         if (!stale) setTextExtraction(null)
@@ -203,6 +213,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>(function PdfReaderView({
   document,
   initialPageIndex = 0,
+  initialLocator,
   initialDisplayMode = 'continuous',
   initialZoomMode = 'fit-width',
   initialScale = 1,
@@ -214,21 +225,24 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   defaultViewportWidth = 800,
   defaultViewportHeight = 600,
   onPageChange,
+  onLocatorChange,
   onZoomChange,
   onDisplayModeChange,
   onTextLayerStateChange,
 }, ref) {
   const pageCount = document && Number.isSafeInteger(document.numPages) && document.numPages > 0 ? document.numPages : 0
   const effectiveDpr = devicePixelRatio ?? (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
+  const resolvedInitialPage = initialLocator ? initialLocator.pageIndex : initialPageIndex
 
   const [displayMode, setDisplayModeState] = useState<PdfDisplayMode>(initialDisplayMode)
   const [zoomMode, setZoomModeState] = useState<PdfZoomMode>(initialZoomMode)
   const [customScale, setCustomScaleState] = useState<number>(() => clampPdfScale(initialScale))
-  const [currentPageIndex, setCurrentPageIndex] = useState<number>(() => clampPdfPageIndex(initialPageIndex, pageCount))
+  const [currentPageIndex, setCurrentPageIndex] = useState<number>(() => clampPdfPageIndex(resolvedInitialPage, pageCount))
+  const [currentNormalizedY, setCurrentNormalizedY] = useState<number>(() => initialLocator?.y ?? 0)
   const [visibleContinuousPages, setVisibleContinuousPages] = useState<number[]>(() =>
-    pageCount > 0 ? [clampPdfPageIndex(initialPageIndex, pageCount)] : [],
+    pageCount > 0 ? [clampPdfPageIndex(resolvedInitialPage, pageCount)] : [],
   )
-  const [pageInput, setPageInput] = useState<string>(() => (pageCount > 0 ? String(clampPdfPageIndex(initialPageIndex, pageCount) + 1) : ''))
+  const [pageInput, setPageInput] = useState<string>(() => (pageCount > 0 ? String(clampPdfPageIndex(resolvedInitialPage, pageCount) + 1) : ''))
   const [pageInputError, setPageInputError] = useState<string | null>(null)
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: defaultViewportWidth,
@@ -241,12 +255,18 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   const [measuredVersion, setMeasuredVersion] = useState(0)
   const measuredSizesRef = useRef<Map<number, PdfPageSize>>(new Map())
   const [pageTextPresence, setPageTextPresence] = useState<ReadonlyMap<number, boolean>>(() => new Map())
+  const pageTextSamplesRef = useRef<Map<number, string>>(new Map())
+  const [textSampleVersion, setTextSampleVersion] = useState(0)
 
   const [, setRenderRevision] = useState(0)
   const [controller, setController] = useState<PdfPageRenderController | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
-  const pendingScrollPageRef = useRef<number | null>(null)
+  const pendingScrollTargetRef = useRef<PdfLocator | null>(null)
   const suppressScrollTrackingRef = useRef(false)
+  const lastReportedLocatorKeyRef = useRef<string | null>(null)
+  const initialLocatorRef = useRef<PdfLocator | undefined>(initialLocator)
+  initialLocatorRef.current = initialLocator
+  const previousScaleRef = useRef<number>(0)
 
   const currentPageSize = measuredSizesRef.current.get(currentPageIndex) ?? defaultPageSize
   const effectiveScale = resolveEffectivePdfScale(
@@ -265,10 +285,15 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   const configRef = useRef({ effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes })
   configRef.current = { effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes }
-  const callbacksRef = useRef({ onPageChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange })
-  callbacksRef.current = { onPageChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
+  const callbacksRef = useRef({ onPageChange, onLocatorChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange })
+  callbacksRef.current = { onPageChange, onLocatorChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
 
-  const handlePageTextExtracted = useCallback((pageIndex: number, hasText: boolean) => {
+  const handlePageTextExtracted = useCallback((pageIndex: number, hasText: boolean, text: string) => {
+    const previousText = pageTextSamplesRef.current.get(pageIndex)
+    if (previousText !== text) {
+      pageTextSamplesRef.current.set(pageIndex, text)
+      setTextSampleVersion(v => v + 1)
+    }
     setPageTextPresence(prev => {
       if (prev.get(pageIndex) === hasText) return prev
       const next = new Map(prev)
@@ -280,15 +305,22 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   // Reset per-document state & probe initial page base size for accurate fit-width sizing.
   useEffect(() => {
     measuredSizesRef.current = new Map()
+    pageTextSamplesRef.current = new Map()
+    lastReportedLocatorKeyRef.current = null
     setMeasuredVersion(v => v + 1)
+    setTextSampleVersion(v => v + 1)
     setPageTextPresence(new Map())
     setDefaultPageSize({ width: PDF_DEFAULT_PAGE_WIDTH, height: PDF_DEFAULT_PAGE_HEIGHT })
-    const startPage = clampPdfPageIndex(initialPageIndex, pageCount)
+    const startPage = clampPdfPageIndex(resolvedInitialPage, pageCount)
+    const startY = initialLocator?.y ?? 0
     setCurrentPageIndex(startPage)
+    setCurrentNormalizedY(startY)
     setVisibleContinuousPages(pageCount > 0 ? [startPage] : [])
     setPageInput(pageCount > 0 ? String(startPage + 1) : '')
     setPageInputError(null)
-    pendingScrollPageRef.current = startPage > 0 ? startPage : null
+    pendingScrollTargetRef.current = startPage > 0 || startY > 0
+      ? buildPdfProgressLocator(startPage, { y: startY > 0 ? startY : undefined })
+      : null
 
     if (!document || pageCount <= 0) {
       setController(null)
@@ -331,6 +363,9 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
         measuredSizesRef.current.set(startPage, size)
         setDefaultPageSize(size)
         setMeasuredVersion(v => v + 1)
+        if (startPage > 0 || startY > 0) {
+          pendingScrollTargetRef.current = buildPdfProgressLocator(startPage, { y: startY > 0 ? startY : undefined })
+        }
       }
     }).catch(() => undefined)
 
@@ -401,10 +436,44 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller, visibleKey, effectiveOverscan])
 
-  const scrollToContinuousPage = useCallback((targetIndex: number, layout = continuousLayout) => {
+  const buildCurrentLocator = useCallback((pageIndex = currentPageIndex, y = currentNormalizedY): PdfLocator => {
+    const pageText = pageTextSamplesRef.current.get(pageIndex)
+    const fallbackQuote = !pageText && initialLocatorRef.current?.pageIndex === pageIndex
+      ? initialLocatorRef.current.quote
+      : undefined
+    return buildPdfProgressLocator(pageIndex, {
+      y: y > 0 ? y : undefined,
+      pageText,
+      quote: fallbackQuote,
+    })
+  }, [currentPageIndex, currentNormalizedY])
+
+  useEffect(() => {
+    if (pageCount <= 0) return
+    const locator = buildCurrentLocator(currentPageIndex, currentNormalizedY)
+    const percentage = calculatePdfReadingPercentage(currentPageIndex, pageCount, currentNormalizedY)
+    const key = `${locator.pageIndex}:${locator.y ?? ''}:${locator.quote?.exact ?? ''}:${percentage}`
+    if (lastReportedLocatorKeyRef.current === null) {
+      lastReportedLocatorKeyRef.current = key
+      // Still publish if we started from a non-initial state or once text quote enriches the saved locator.
+      if (initialLocatorRef.current &&
+        initialLocatorRef.current.pageIndex === locator.pageIndex &&
+        (initialLocatorRef.current.y ?? 0) === (locator.y ?? 0) &&
+        (initialLocatorRef.current.quote?.exact ?? '') === (locator.quote?.exact ?? '')) {
+        return
+      }
+    } else if (lastReportedLocatorKeyRef.current === key) {
+      return
+    }
+    lastReportedLocatorKeyRef.current = key
+    callbacksRef.current.onLocatorChange?.(locator, percentage)
+  }, [pageCount, currentPageIndex, currentNormalizedY, textSampleVersion, buildCurrentLocator])
+
+  const scrollToContinuousLocator = useCallback((target: PdfLocator, layout = continuousLayout) => {
     const node = scrollerRef.current
     if (!node || layout.pageCount <= 0) return
-    const targetTop = getContinuousPageTop(layout, targetIndex)
+    const targetIndex = clampPdfPageIndex(target.pageIndex, layout.pageCount)
+    const targetTop = computeContinuousScrollTopForLocator(layout, target)
     suppressScrollTrackingRef.current = true
     node.scrollTop = targetTop
     const { visiblePages } = findVisibleContinuousPages(layout, targetTop, containerSize.height)
@@ -412,47 +481,77 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     queueMicrotask(() => { suppressScrollTrackingRef.current = false })
   }, [continuousLayout, containerSize.height])
 
-  // Keep current page aligned after mode switch, initial page jump, or zoom change in continuous mode.
+  // Keep current page & normalized Y aligned after mode switch, initial restore, or container/scale resize.
   useLayoutEffect(() => {
-    if (displayMode !== 'continuous' || pageCount <= 0) return
-    const target = pendingScrollPageRef.current
-    if (target === null) return
-    pendingScrollPageRef.current = null
-    scrollToContinuousPage(target, continuousLayout)
-  }, [displayMode, pageCount, continuousLayout, scrollToContinuousPage])
+    if (displayMode !== 'continuous' || pageCount <= 0) {
+      previousScaleRef.current = effectiveScale
+      return
+    }
+    const scaleChanged = previousScaleRef.current > 0 && previousScaleRef.current !== effectiveScale
+    previousScaleRef.current = effectiveScale
+    const target = pendingScrollTargetRef.current ?? (
+      scaleChanged && (currentPageIndex > 0 || currentNormalizedY > 0)
+        ? buildPdfProgressLocator(currentPageIndex, { y: currentNormalizedY > 0 ? currentNormalizedY : undefined })
+        : null
+    )
+    if (!target) return
+    pendingScrollTargetRef.current = null
+    scrollToContinuousLocator(target, continuousLayout)
+  }, [displayMode, pageCount, effectiveScale, currentPageIndex, currentNormalizedY, continuousLayout, scrollToContinuousLocator])
+
+  const goToLocator = useCallback((locator: PdfLocator): boolean => {
+    if (pageCount <= 0 || !Number.isSafeInteger(locator.pageIndex) || locator.pageIndex < 0 || locator.pageIndex >= pageCount) {
+      return false
+    }
+    const nextY = locator.y !== undefined && Number.isFinite(locator.y) ? locator.y : 0
+    setCurrentPageIndex(locator.pageIndex)
+    setCurrentNormalizedY(nextY)
+    setPageInput(String(locator.pageIndex + 1))
+    setPageInputError(null)
+    if (displayMode === 'continuous') {
+      scrollToContinuousLocator(locator)
+    }
+    return true
+  }, [pageCount, displayMode, scrollToContinuousLocator])
 
   const goToPage = useCallback((pageIndex: number): boolean => {
     if (pageCount <= 0 || !Number.isSafeInteger(pageIndex) || pageIndex < 0 || pageIndex >= pageCount) {
       return false
     }
-    setCurrentPageIndex(pageIndex)
-    setPageInput(String(pageIndex + 1))
-    setPageInputError(null)
-    if (displayMode === 'continuous') {
-      scrollToContinuousPage(pageIndex)
-    }
-    return true
-  }, [pageCount, displayMode, scrollToContinuousPage])
+    return goToLocator(buildPdfProgressLocator(pageIndex))
+  }, [pageCount, goToLocator])
 
   const nextPage = useCallback(() => goToPage(currentPageIndex + 1), [goToPage, currentPageIndex])
   const previousPage = useCallback(() => goToPage(currentPageIndex - 1), [goToPage, currentPageIndex])
 
   const setZoomMode = useCallback((mode: PdfZoomMode) => {
-    if (displayMode === 'continuous') pendingScrollPageRef.current = currentPageIndex
+    if (displayMode === 'continuous') {
+      pendingScrollTargetRef.current = buildPdfProgressLocator(currentPageIndex, {
+        y: currentNormalizedY > 0 ? currentNormalizedY : undefined,
+      })
+    }
     if (mode === 'custom') setCustomScaleState(effectiveScale)
     setZoomModeState(mode)
-  }, [displayMode, currentPageIndex, effectiveScale])
+  }, [displayMode, currentPageIndex, currentNormalizedY, effectiveScale])
 
   const setCustomScale = useCallback((scale: number) => {
-    if (displayMode === 'continuous') pendingScrollPageRef.current = currentPageIndex
+    if (displayMode === 'continuous') {
+      pendingScrollTargetRef.current = buildPdfProgressLocator(currentPageIndex, {
+        y: currentNormalizedY > 0 ? currentNormalizedY : undefined,
+      })
+    }
     setCustomScaleState(clampPdfScale(scale))
     setZoomModeState('custom')
-  }, [displayMode, currentPageIndex])
+  }, [displayMode, currentPageIndex, currentNormalizedY])
 
   const setDisplayMode = useCallback((mode: PdfDisplayMode) => {
-    if (mode === 'continuous') pendingScrollPageRef.current = currentPageIndex
+    if (mode === 'continuous') {
+      pendingScrollTargetRef.current = buildPdfProgressLocator(currentPageIndex, {
+        y: currentNormalizedY > 0 ? currentNormalizedY : undefined,
+      })
+    }
     setDisplayModeState(mode)
-  }, [currentPageIndex])
+  }, [currentPageIndex, currentNormalizedY])
 
   const currentHasText = pageTextPresence.get(currentPageIndex)
   const inferredScanned = isScanned ?? (
@@ -470,18 +569,20 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   useImperativeHandle(ref, () => ({
     goToPage,
+    goToLocator,
     nextPage,
     previousPage,
     setZoomMode,
     setCustomScale,
     setDisplayMode,
     getCurrentPageIndex: () => currentPageIndex,
+    getCurrentLocator: () => buildCurrentLocator(),
     getEffectiveScale: () => effectiveScale,
     getDisplayMode: () => displayMode,
     getZoomMode: () => zoomMode,
     getSelectedText: () => readPdfTextSelection(window.getSelection(), scrollerRef.current),
     getController: () => controller,
-  }), [goToPage, nextPage, previousPage, setZoomMode, setCustomScale, setDisplayMode, currentPageIndex, effectiveScale, displayMode, zoomMode, controller])
+  }), [goToPage, goToLocator, nextPage, previousPage, setZoomMode, setCustomScale, setDisplayMode, currentPageIndex, buildCurrentLocator, effectiveScale, displayMode, zoomMode, controller])
 
   const handleScroll = useCallback(() => {
     if (displayMode !== 'continuous' || suppressScrollTrackingRef.current || pageCount <= 0) return
@@ -493,10 +594,12 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
       node.scrollTop,
       height,
     )
+    const nextY = extractNormalizedYFromScroll(continuousLayout, nextCurrent, node.scrollTop)
     setVisibleContinuousPages(prev =>
       prev.length === visiblePages.length && prev.every((p, idx) => p === visiblePages[idx]) ? prev : visiblePages,
     )
     setCurrentPageIndex(nextCurrent)
+    setCurrentNormalizedY(nextY)
   }, [displayMode, pageCount, containerSize.height, continuousLayout])
 
   const handlePageSubmit = useCallback((event: FormEvent) => {

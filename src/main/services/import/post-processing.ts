@@ -44,7 +44,9 @@ export async function readPostImportWork(userDataPath: string, book: Pick<Book, 
 export async function createPostImportWork(directory: string, book: Pick<Book, 'id' | 'contentHash' | 'format'>): Promise<void> {
   validateIdentity(book)
   await inspectImportPath(normalizeImportPath(directory), 'directory')
-  const pending: readonly PostImportType[] = book.format === 'epub' ? ['index'] : POST_IMPORT_TYPES
+  const pending: readonly PostImportType[] = book.format === 'epub' ? ['index']
+    : book.format === 'pdf' ? []
+    : POST_IMPORT_TYPES
   const handle = await open(path.join(directory, POST_IMPORT_FILE), 'wx', 0o600)
   try {
     await handle.writeFile(JSON.stringify(snapshot(book, pending)), 'utf8')

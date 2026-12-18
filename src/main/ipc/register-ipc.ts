@@ -1,6 +1,6 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
-import { isEpubLocator, isTxtLocator } from '../../shared/locator'
+import { isEpubLocator, isPdfLocator, isTxtLocator } from '../../shared/locator'
 import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, isReadingMode, isThemeMode } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
@@ -44,7 +44,7 @@ function assertProgress(value: unknown): asserts value is UpdateProgressInput {
   if (typeof progress.anchorOffset !== 'number' || !Number.isFinite(progress.anchorOffset)) {
     throw new Error('Invalid anchor offset')
   }
-  if (progress.locator !== undefined && !isEpubLocator(progress.locator) && !isTxtLocator(progress.locator)) {
+  if (progress.locator !== undefined && !isEpubLocator(progress.locator) && !isPdfLocator(progress.locator) && !isTxtLocator(progress.locator)) {
     throw new Error('Invalid locator')
   }
   if (progress.percentage !== undefined &&

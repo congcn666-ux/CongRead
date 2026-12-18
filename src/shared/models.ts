@@ -94,10 +94,15 @@ export interface SettingsData {
   reader: ReaderSettings
 }
 
+export interface PdfRenderPayload {
+  readonly bytes: Uint8Array
+}
+
 export interface BookContent {
   book: Book
   text: string
   epub?: EpubRenderPayload
+  pdf?: PdfRenderPayload
 }
 
 export interface TextBlock {

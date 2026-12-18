@@ -248,12 +248,12 @@ function validateLocator(value: unknown, contentLength: number, format: BookReco
 }
 
 function toLegacyBook(stored: StoredBook): Book {
-  if (stored.book.format === 'epub') {
+  if (stored.book.format === 'epub' || stored.book.format === 'pdf') {
     const locator = stored.progress?.locator
-    if (locator !== undefined && locator !== null && locator.format !== 'epub') throw new StorageError('CORRUPT')
+    if (locator !== undefined && locator !== null && locator.format !== stored.book.format) throw new StorageError('CORRUPT')
     return {
       id: stored.book.id,
-      format: 'epub',
+      format: stored.book.format,
       title: stored.book.title,
       author: stored.book.author,
       description: stored.book.description,
@@ -300,14 +300,16 @@ function bookStatus(book: Book): BookRecord['status'] {
 }
 
 function legacyCreateInput(book: Book): CreateStoredBookInput {
-  if (book.format === 'epub') {
-    const locator: Locator = book.progress.locator && book.progress.locator.format === 'epub'
+  if (book.format === 'epub' || book.format === 'pdf') {
+    const locator: Locator = book.progress.locator && book.progress.locator.format === book.format
       ? book.progress.locator
-      : { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'epub', cfi: 'epubcfi(/6/2!/4)', spineIndex: 0 }
+      : book.format === 'epub'
+        ? { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'epub', cfi: 'epubcfi(/6/2!/4)', spineIndex: 0 }
+        : { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'pdf', pageIndex: 0 }
     return {
       book: {
         id: book.id,
-        format: 'epub',
+        format: book.format,
         title: book.title,
         author: book.author ?? null,
         description: book.description ?? null,
@@ -710,6 +712,13 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
     const current = await this.books.get(bookId)
     if (current.book.format === 'epub') {
       if (!incomingLocator || !isEpubLocator(incomingLocator)) throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+      const pct = typeof incomingPercentage === 'number' && Number.isFinite(incomingPercentage)
+        ? Math.min(100, Math.max(0, Math.round(incomingPercentage * 100) / 100))
+        : 0
+      return toLegacyBook(await this.books.updateProgress(bookId, incomingLocator, pct))
+    }
+    if (current.book.format === 'pdf') {
+      if (!incomingLocator || !isPdfLocator(incomingLocator)) throw new AppError('INVALID_REQUEST', '阅读位置无效。')
       const pct = typeof incomingPercentage === 'number' && Number.isFinite(incomingPercentage)
         ? Math.min(100, Math.max(0, Math.round(incomingPercentage * 100) / 100))
         : 0

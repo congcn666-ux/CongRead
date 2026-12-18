@@ -1,6 +1,6 @@
 import { constants, type Stats } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { isEpubLocator } from '../../../shared/locator'
+import { isEpubLocator, isPdfLocator } from '../../../shared/locator'
 import type { Book } from '../../../shared/models'
 import { MAX_CANONICAL_TEXT_UNITS, isSourceEncoding } from '../../../shared/models'
 import { ImportError } from './errors'
@@ -52,28 +52,28 @@ export function parseImportIntent(value: unknown, id: string): Book {
   }
   const book = value.book, progress = book.progress
   if (!record(progress)) throw new ImportError('INVALID_CONTENT')
-  const isEpub = book.format === 'epub'
+  const isRichFormat = book.format === 'epub' || book.format === 'pdf'
   const baseKeys = ['id', 'title', 'originalFileName', 'originalPath', 'sourceEncoding', 'contentHash', 'contentLength',
     'importedAt', 'lastReadAt', 'progress']
-  const epubOptionalKeys = ['format', 'author', 'description']
-  const validKeys = isEpub
-    ? baseKeys.every(k => Object.hasOwn(book, k)) && Object.keys(book).every(k => baseKeys.includes(k) || epubOptionalKeys.includes(k))
+  const richOptionalKeys = ['format', 'author', 'description']
+  const validKeys = isRichFormat
+    ? baseKeys.every(k => Object.hasOwn(book, k)) && Object.keys(book).every(k => baseKeys.includes(k) || richOptionalKeys.includes(k))
     : exactKeys(book, baseKeys)
-  const validProgressKeys = isEpub
+  const validProgressKeys = isRichFormat
     ? ['anchorOffset', 'percentage', 'updatedAt'].every(k => Object.hasOwn(progress, k)) &&
       Object.keys(progress).every(k => ['anchorOffset', 'percentage', 'updatedAt', 'locator'].includes(k)) &&
-      (progress.locator === undefined || isEpubLocator(progress.locator))
+      (progress.locator === undefined || (book.format === 'epub' ? isEpubLocator(progress.locator) : isPdfLocator(progress.locator)))
     : exactKeys(progress, ['anchorOffset', 'percentage', 'updatedAt'])
   if (!validKeys || book.id !== id ||
     typeof book.title !== 'string' || book.title.trim().length === 0 || book.title.length > 1000 ||
-    (isEpub && book.author !== undefined && book.author !== null && (typeof book.author !== 'string' || book.author.length > 1000)) ||
-    (isEpub && book.description !== undefined && book.description !== null && (typeof book.description !== 'string' || book.description.length > 100000)) ||
+    (isRichFormat && book.author !== undefined && book.author !== null && (typeof book.author !== 'string' || book.author.length > 1000)) ||
+    (isRichFormat && book.description !== undefined && book.description !== null && (typeof book.description !== 'string' || book.description.length > 100000)) ||
     typeof book.originalFileName !== 'string' || book.originalFileName.length < 1 || book.originalFileName.length > 1000 ||
     typeof book.originalPath !== 'string' || book.originalPath.length < 1 || book.originalPath.length > 32767 ||
     !isSourceEncoding(book.sourceEncoding) ||
     typeof book.contentHash !== 'string' || !/^[0-9a-f]{64}$/.test(book.contentHash) ||
     typeof book.contentLength !== 'number' || !Number.isSafeInteger(book.contentLength) ||
-    book.contentLength < (isEpub ? 0 : 1) || book.contentLength > MAX_CANONICAL_TEXT_UNITS ||
+    book.contentLength < (isRichFormat ? 0 : 1) || book.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     typeof book.importedAt !== 'string' || !Number.isFinite(Date.parse(book.importedAt)) || new Date(book.importedAt).toISOString() !== book.importedAt ||
     book.lastReadAt !== null || !validProgressKeys ||
     progress.anchorOffset !== 0 || progress.percentage !== 0 || progress.updatedAt !== null) throw new ImportError('INVALID_CONTENT')
