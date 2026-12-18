@@ -47,7 +47,7 @@ function errorCode(channel: OrganizationChannel, error: unknown): OrganizationEr
 }
 
 export function libraryOrganizationHandlers(repository: LibraryOrganizationRepositoryContract | undefined, isDisposed: () => boolean,
-  committed?: (bookId: string) => void) {
+  committed?: (bookId: string) => void, restored?: (bookId: string) => void) {
   const handle = <Request>(channel: OrganizationChannel, run: (repository: LibraryOrganizationRepositoryContract, request: Request) => unknown) =>
     async (event: IpcMainInvokeEvent, request: unknown): Promise<IpcResult<unknown>> => {
       try { assertTrustedSender(event) } catch { return failure(channel, 'PERMISSION_DENIED') }
@@ -66,7 +66,11 @@ export function libraryOrganizationHandlers(repository: LibraryOrganizationRepos
   return {
     shelfPage: handle(library.shelfPage, (repo, request: PageRequest) => repo.shelfPage(request)),
     trashPage: handle(library.trashPage, (repo, request: PageRequest) => repo.trashPage(request)),
-    restoreBook: handle(library.restoreBook, (repo, request: RestoreBookRequest) => repo.restoreBook(request, committed)),
+    restoreBook: handle(library.restoreBook, (repo, request: RestoreBookRequest) => {
+      const receipt = repo.restoreBook(request, committed)
+      restored?.(receipt.bookId)
+      return receipt
+    }),
     tagPage: handle(library.tagPage, (repo, request: PageRequest) => repo.tagPage(request)),
     organize: handle(library.organize, (repo, request: OrganizeRequest) => repo.organize(request, committed)),
     saveTag: handle(library.saveTag, (repo, request: SaveTagRequest) => repo.saveTag(request, committed)),

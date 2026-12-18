@@ -114,6 +114,7 @@ export class ChapterSearchRecheckQueue {
       for (;;) {
         if (this.stop.signal.aborted) return
         const facts = this.library.getIndexFactSnapshot(bookId)
+        if (facts.deletedAt) return
         const job = { bookId, contentHash: facts.contentHash }
         // A previous task may have captured facts before the commit. Its success is not our check.
         if (this.blocked(job)) {

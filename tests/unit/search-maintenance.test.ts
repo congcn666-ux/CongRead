@@ -102,6 +102,18 @@ describe('Main 索引维护调度', () => {
     expect((await f.terminal(task.id)).state).toBe('failed'); expect(f.rebuild).not.toHaveBeenCalled()
     expect(f.facts.get(id(1))!.title).toBe('更晚标题')
   })
+  it('移入回收站只取消目标书当前的维护任务', async () => {
+    const f = fixture(), waiting = gate()
+    f.verify.mockImplementation(async () => { await waiting.promise; return healthy })
+    const task = f.maintenance.enqueue(id(1), 'check')
+    await vi.waitFor(() => expect(f.verify).toHaveBeenCalledOnce())
+    f.maintenance.cancelForTrash(id(2))
+    expect(f.tasks.get(task.id)?.state).toBe('running')
+    f.maintenance.cancelForTrash(id(1))
+    waiting.resolve()
+    expect((await f.terminal(task.id)).state).toBe('cancelled')
+    expect(f.rebuild).not.toHaveBeenCalled()
+  })
   it('章节检查过程中修订变化时拒绝旧证明，不启动重建', async () => {
     const f = fixture()
     f.maintenance.dispose()

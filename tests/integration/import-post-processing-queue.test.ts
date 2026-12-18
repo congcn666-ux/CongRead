@@ -219,6 +219,36 @@ it('正式目录仍带导入归属凭据时不运行后台处理，避免与导�
   expect(await queue.dispatch(book)).toEqual([]); expect(coordinator.list()).toEqual([])
 })
 
+it('软删除取消计算和等待中的任务，恢复等待旧分析退出后再派发一次', async () => {
+  const { service, queue, coordinator } = setup('sqlite')
+  const book = await service.import(source)
+  const books = createSqliteRepositoryContext(connection!).books
+  const started = deferred(), release = deferred()
+  const analyze = vi.fn(async () => undefined).mockImplementationOnce(async () => {
+    started.resolve()
+    await release.promise
+  })
+  queue.register('analyze', analyze)
+  queue.register('index', async () => undefined)
+  try {
+    const [analysis, index] = await queue.dispatch(book)
+    await started.promise
+    await service.delete(book.id)
+    queue.cancelForTrash(book.id)
+    expect(coordinator.get(analysis!)?.state).toBe('cancelling')
+    expect(coordinator.get(index!)?.state).toBe('cancelled')
+    expect(await queue.dispatch(book)).toEqual([])
+    await books.restoreDeleted(book.id)
+    const resumed = queue.resumeAnalysis(book.id)
+    release.resolve()
+    await resumed
+    await terminal(coordinator, analysis!, 'cancelled')
+    await vi.waitFor(async () => expect((await readPostImportWork(userData, book))?.pending).toEqual(['index']))
+    expect(analyze).toHaveBeenCalledTimes(2)
+    expect(coordinator.list().some(task => task.state === 'failed')).toBe(false)
+  } finally { release.resolve(); queue.dispose(); await coordinator.beginShutdown() }
+})
+
 it('不允许重复或未知处理器注册', () => {
   const { queue } = setup('json')
   queue.register('index', async () => undefined)

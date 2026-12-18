@@ -58,7 +58,8 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
 }
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
-  runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void) {
+  runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void,
+  onTrashed?: (bookId: string) => void) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue)
@@ -105,7 +106,14 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     assertTrustedSender(event)
     return asResult(async () => {
       assertBookId(bookId)
-      return encodingSwitch.runBookDeletion(bookId, () => books.delete(bookId))
+      return encodingSwitch.runBookDeletion(bookId, async () => {
+        const receipt = await books.delete(bookId)
+        if (receipt !== true) {
+          postImportQueue?.cancelForTrash(bookId)
+          onTrashed?.(bookId)
+        }
+        return receipt
+      })
     }, '无法删除书籍，请稍后重试。')
   })
 
@@ -142,7 +150,8 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
 
-  const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted)
+  const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted,
+    bookId => { void postImportQueue?.resumeAnalysis(bookId).catch(() => undefined) })
   register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)

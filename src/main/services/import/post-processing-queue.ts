@@ -9,6 +9,7 @@ import { MAX_RETAINED_TASK_SNAPSHOTS, TaskCoordinator, TaskCoordinatorCapacityEr
 import type { TaskSnapshot } from '../../../shared/domain'
 import { readImportControl } from './control'
 import { ImportError } from './errors'
+import { AppError } from '../errors'
 import { parsePostImportWork, POST_IMPORT_FILE, readPostImportWork, type PostImportType } from './post-processing'
 import { inspectImportPath, normalizeImportPath } from './source'
 import { IMPORT_DIRECTORY_ID, IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from './workspace'
@@ -41,7 +42,7 @@ export class PostImportQueue {
   private readonly stop = new AbortController()
   private readonly booksRoot: string
 
-  constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'list' | 'listIndexBookIds' | 'importBackend'>,
+  constructor(userDataPath: string, private readonly library: Pick<LibraryRepositoryContract, 'get' | 'getForImportRecovery' | 'getIndexFactSnapshot' | 'list' | 'listIndexBookIds' | 'importBackend'>,
     private readonly coordinator: TaskCoordinator) {
     this.booksRoot = path.join(normalizeImportPath(userDataPath), 'books')
   }
@@ -115,6 +116,25 @@ export class PostImportQueue {
     return this.dispatchInternal(book, false)
   }
 
+  cancelForTrash(bookId: string): void {
+    for (const [key, id] of this.claims) {
+      if (!key.startsWith(bookId + ':')) continue
+      this.coordinator.cancel(id)
+      if (this.coordinator.get(id)?.finishedAt !== null) this.claims.delete(key)
+    }
+  }
+
+  /** Index retries belong to the search recheck queue. Wait for the old analysis to release its claim. */
+  async resumeAnalysis(bookId: string): Promise<void> {
+    const book = await this.library.get(bookId)
+    const job = { bookId, contentHash: book.contentHash }
+    const previous = this.getTask(job, 'analyze')
+    if (previous?.finishedAt === null) {
+      await this.waitUntil(() => this.coordinator.get(previous.id)?.finishedAt !== null)
+    }
+    await this.dispatchInternal(book, true, 'analyze')
+  }
+
   /** Chapter refresh retries only the durable index item, never a failed analysis. */
   async dispatchIndex(book: Book): Promise<readonly string[]> {
     return this.dispatchInternal(book, true, 'index')
@@ -125,7 +145,7 @@ export class PostImportQueue {
     return snapshots.length < MAX_RETAINED_TASK_SNAPSHOTS || snapshots.some((task) => task.finishedAt !== null)
   }
 
-  private waitForCapacity(): Promise<void> {
+  private waitUntil(ready: () => boolean): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false, unsubscribe = () => undefined as void
       const finish = () => {
@@ -133,7 +153,7 @@ export class PostImportQueue {
         settled = true; unsubscribe(); this.stop.signal.removeEventListener('abort', finish); resolve()
       }
       const check = () => {
-        if (this.canEnqueue()) finish()
+        if (ready()) finish()
       }
       this.stop.signal.addEventListener('abort', finish, { once: true })
       if (this.stop.signal.aborted) finish()
@@ -157,6 +177,7 @@ export class PostImportQueue {
       if (previous && (previous.state === 'queued' || previous.state === 'running' || previous.state === 'cancelling')) continue
       for (;;) {
         if (this.stop.signal.aborted) break
+        if (this.library.importBackend === 'sqlite' && this.library.getIndexFactSnapshot(book.id).deletedAt) break
         const id = randomUUID(), job = Object.freeze({ bookId: book.id, contentHash: book.contentHash })
         this.claims.set(key, id)
         try {
@@ -167,6 +188,9 @@ export class PostImportQueue {
               await processor(job, context)
               if (!context.enterFinalize() && this.coordinator.get(id)?.phase !== 'finalizing') throw new ImportError('CANCELLED')
               await this.acknowledge(current, type)
+            } catch (error) {
+              if (error instanceof AppError && error.code === 'CANCELLED') this.coordinator.cancel(id)
+              throw error
             } finally { if (this.claims.get(key) === id) this.claims.delete(key) }
           } })
           this.latestTasks.delete(key); this.latestTasks.set(key, id)
@@ -183,7 +207,7 @@ export class PostImportQueue {
             void this.resume().catch(() => undefined)
             break
           }
-          await this.waitForCapacity()
+          await this.waitUntil(() => this.canEnqueue())
         }
       }
     }
@@ -207,7 +231,7 @@ export class PostImportQueue {
   }
 
   private async writeAcknowledgement(book: Book, type: PostImportType): Promise<void> {
-    const latest = await this.library.get(book.id)
+    const latest = await this.library.getForImportRecovery(book.id)
     if (latest.contentHash !== book.contentHash) throw new ImportError('INVALID_CONTENT')
     const directory = path.join(this.booksRoot, book.id)
     if (!await settledDirectory(directory)) throw new ImportError('STORAGE_FAILED')
@@ -231,7 +255,7 @@ export class PostImportQueue {
         folder.stats.dev !== currentFolder.stats.dev || folder.stats.ino !== currentFolder.stats.ino) throw new ImportError('PATH_NOT_ALLOWED')
       const current = await readImportControl(filename, 1024)
       if (!current || !same(current.identity, control.identity)) throw new ImportError('INVALID_CONTENT')
-      const currentBook = await this.library.get(book.id)
+      const currentBook = await this.library.getForImportRecovery(book.id)
       if (currentBook.contentHash !== book.contentHash || !await settledDirectory(directory)) throw new ImportError('INVALID_CONTENT')
       const staging = await inspectImportPath(temporary, 'file')
       if (!written || !same(written, staging.stats) || staging.stats.nlink !== 1) throw new ImportError('INVALID_CONTENT')

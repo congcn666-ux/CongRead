@@ -96,7 +96,7 @@ it.each(['index-first', 'analysis-first'] as const)('%s：真实SQLite/两个Wor
   for (const hit of page.items) expect(hit.locator).toEqual(f.chapters(f.book.id).documents.find(({ source }) => source.id === hit.sourceId)!.source.locator)
   expect(f.retry).toHaveBeenCalled()
   if (order === 'analysis-first') {
-    expect(f.tasks.get(initialIndex)?.state).toBe('failed')
+    expect(f.tasks.get(initialIndex)?.state).toBe('cancelled')
     expect(f.queue.getTask(f.job, 'index')).toMatchObject({ state: 'succeeded' })
     expect(f.queue.getTask(f.job, 'index')!.id).not.toBe(initialIndex)
   }

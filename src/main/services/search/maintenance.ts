@@ -90,6 +90,11 @@ export class SearchMaintenance {
     return snapshot
   }
 
+  cancelForTrash(bookId: string): void {
+    const task = this.previous(bookId)
+    if (task?.finishedAt === null) this.coordinator.cancel(task.id)
+  }
+
   private async execute(job: PostImportJob, mode: SearchMaintenanceMode, context: TaskExecutionContext): Promise<void> {
     this.check(context.signal)
     const facts = this.library.getIndexFactSnapshot(job.bookId)
