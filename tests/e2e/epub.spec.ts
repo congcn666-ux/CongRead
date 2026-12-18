@@ -166,19 +166,15 @@ test('EPUB 2/3 与无封面样本端到端阅读、封面、目录、搜索、�
     await page.getByRole('button', { name: '批注', exact: true }).click()
     await expect(page.getByRole('region', { name: '批注列表' })).toContainText('端到端 EPUB 海岸批注')
 
-    // 保存位于第二章的 EPUB Locator 进度并返回书架
-    const targetLocator = {
-      schemaVersion: 1 as const,
-      format: 'epub' as const,
-      cfi: 'epubcfi(/6/4!/4/2[lamp])',
-      spineIndex: 1,
-      quote: { exact: '灯塔' },
-    }
-    const savedProgress = await page.evaluate(
-      ({ bookId, locator }) => window.congRead.updateProgress({ bookId, anchorOffset: 0, locator, percentage: 64.5 }),
-      { bookId: epub3Id, locator: targetLocator },
-    )
-    expect(savedProgress.ok).toBe(true)
+    // 通过目录跳转到第二章并持久化该 EPUB Locator，再返回书架
+    await page.getByRole('button', { name: '目录', exact: true }).click()
+    await page.getByRole('region', { name: '目录' }).getByRole('button', { name: '灯塔' }).click()
+    await expect.poll(async () => {
+      const list = await page.evaluate(() => window.congRead.listBooks())
+      if (!list.ok) return -1
+      const target = list.value.find(book => book.id === epub3Id)
+      return target?.progress.locator?.format === 'epub' ? target.progress.locator.spineIndex : -1
+    }).toBe(1)
 
     await page.getByRole('button', { name: /书架/ }).click()
     await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()

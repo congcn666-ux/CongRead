@@ -213,7 +213,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
     registerRef(chapter.spineIndex, element)
   }, [chapter.spineIndex, registerRef])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
     const doc = host.ownerDocument

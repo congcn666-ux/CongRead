@@ -1,4 +1,4 @@
-import type { Book } from '../../../shared/models'
+import { supportsReflowReadingMode, type Book, type ReadingMode } from '../../../shared/models'
 import { EncodingPicker, type SwitchEncoding } from './EncodingPicker'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { READER_TEXT_ALIGNMENTS, READER_TYPOGRAPHY_LIMITS, type ReaderTypography } from '../../../shared/reader-typography'
@@ -17,18 +17,26 @@ interface TypographyPanelProps {
   saved: ReaderTypography
   draft: TypographyDraft
   resolved: ReturnType<typeof resolveTypographyDraft>
+  readingMode?: ReadingMode
+  savingReadingMode?: boolean
+  onChangeReadingMode?(mode: ReadingMode): Promise<string | null>
   onChange(draft: TypographyDraft): void
   onPreview(enabled: boolean): void
   onSave(update: Partial<ReaderTypography>): Promise<string | null>
   onClose(): void
 }
 
-export function TypographyPanel({ book, saved, draft, resolved, onChange, onPreview, onSave, onClose, onSwitchEncoding }: TypographyPanelProps) {
+export function TypographyPanel({
+  book, saved, draft, resolved, readingMode = 'scroll', savingReadingMode = false,
+  onChangeReadingMode, onChange, onPreview, onSave, onClose, onSwitchEncoding,
+}: TypographyPanelProps) {
   const fontInput = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [modeError, setModeError] = useState<string | null>(null)
+  const canReflow = supportsReflowReadingMode(book.format)
   const canSave = !saving && !resolved.invalid.length && Object.keys(resolved.changes).length > 0
 
   useLayoutEffect(() => { fontInput.current?.focus({ preventScroll: true }) }, [])
@@ -108,5 +116,34 @@ export function TypographyPanel({ book, saved, draft, resolved, onChange, onPrev
         </button>
       </div>
     </form>
+    <div className="reading-mode-section">
+      <div className="reading-mode-row">
+        <span className="reading-mode-label" id="reading-mode-heading">阅读模式</span>
+        {canReflow ? (
+          <div className="reading-mode-group" role="radiogroup" aria-labelledby="reading-mode-heading" aria-disabled={savingReadingMode || undefined}>
+            {(['scroll', 'paged'] as const).map(mode => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={readingMode === mode}
+                disabled={savingReadingMode || !onChangeReadingMode}
+                onClick={async () => {
+                  if (!onChangeReadingMode || readingMode === mode) return
+                  setModeError(null)
+                  const nextError = await onChangeReadingMode(mode)
+                  if (form.current && nextError) setModeError(nextError)
+                }}
+              >
+                {mode === 'scroll' ? '纵向滚动' : '左右分页'}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="reading-mode-fixed" role="status">固定页面（不参与重排）</span>
+        )}
+      </div>
+      {modeError && <p className="typography-error" role="alert">{modeError}</p>}
+    </div>
   </aside>
 }

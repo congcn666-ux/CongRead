@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Book, BookContent, ReaderSettings, Result, ThemeMode } from '../../shared/models'
+import type { Book, BookContent, ReaderSettings, ReadingMode, Result, ThemeMode } from '../../shared/models'
 import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
 import type { Locator } from '../../shared/locator'
 import type { SearchField } from '../../shared/search'
@@ -35,6 +35,7 @@ interface AppState extends ReaderSettings {
   preloadedContent: BookContent | null
   launchTarget: ReaderLaunchTarget | null
   savingTheme: boolean
+  savingReadingMode: boolean
   loading: boolean
   error: string | null
   initialize(): Promise<void>
@@ -50,6 +51,7 @@ interface AppState extends ReaderSettings {
   setFontSize(fontSize: number): Promise<void>
   saveTypography(update: Partial<ReaderTypography>): Promise<string | null>
   setThemeMode(themeMode: ThemeMode): Promise<string | null>
+  setReadingMode(readingMode: ReadingMode): Promise<string | null>
   updateBook(book: Book): void
   setError(message: string | null): void
 }
@@ -91,6 +93,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   ...DEFAULT_READER_SETTINGS,
   themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
   savingTheme: false,
+  savingReadingMode: false,
   loading: true,
   error: null,
 
@@ -235,6 +238,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       error = '主题保存失败，请重试。'
     }
     set({ themeMode: error === null ? themeMode : previous, savingTheme: false })
+    return error
+  },
+
+  async setReadingMode(readingMode) {
+    const { readingMode: previous, savingReadingMode } = get()
+    if (savingReadingMode || readingMode === previous) return null
+    set({ readingMode, savingReadingMode: true })
+
+    let error: string | null = null
+    try {
+      const result = await window.congRead.updateSettings({ readingMode })
+      if (!result.ok) error = result.error.message
+    } catch {
+      error = '阅读模式保存失败，请重试。'
+    }
+    set({ readingMode: error === null ? readingMode : previous, savingReadingMode: false })
     return error
   },
 

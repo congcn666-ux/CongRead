@@ -70,11 +70,12 @@ describe('Repository 生产选择边界', () => {
         ok: true, value: { ...initial, ...format, themeMode: 'sepia' },
       })
 
-      const current = { ...initial, ...format, fontFamily: null, fontSize: 28, themeMode: 'sepia' }
-      await expect(update(event, { fontFamily: null, fontSize: 27.5 })).resolves.toEqual({ ok: true, value: current })
+      const current = { ...initial, ...format, fontFamily: null, fontSize: 28, themeMode: 'sepia', readingMode: 'paged' as const }
+      await expect(update(event, { fontFamily: null, fontSize: 27.5, readingMode: 'paged' })).resolves.toEqual({ ok: true, value: current })
       const persisted = await readFile(settingsPath)
       for (const input of [
         {}, { contentWidth: undefined }, { themeMode: 'eye-care' }, { themeMode: null }, { fontSize: 99, themeMode: 'dark' },
+        { readingMode: 'fixed' }, { readingMode: null },
         { fontFamily: '' }, { lineHeight: Number.NaN }, { paragraphSpacing: -1 }, { contentWidth: 300.5 },
         { textAlign: 'center' }, { lineHeight: 2, unknown: true },
       ]) {

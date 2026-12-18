@@ -159,7 +159,7 @@ export function toStoredTheme(themeMode: ThemeMode): ReaderSettingsRecord['theme
 }
 
 function toReaderSettings({ schemaVersion, theme, readingMode, updatedAt, ...typography }: ReaderSettingsRecord): ReaderSettings {
-  return { ...typography, themeMode: theme === 'eye-care' ? 'sepia' : theme }
+  return { ...typography, themeMode: theme === 'eye-care' ? 'sepia' : theme, readingMode }
 }
 
 function parseBookRow(value: unknown): StoredBook {
@@ -788,11 +788,12 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
       const row = database.prepare(SETTINGS_SELECT).get()
       const current = row === undefined ? { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp } : parseSettingsRow(row)
       const settingsResult = applyReaderSettingsUpdate(toReaderSettings(current), settings)
-      const { themeMode, ...typography } = settingsResult
+      const { themeMode, readingMode, ...typography } = settingsResult
       const updated = {
         ...current,
         ...typography,
         theme: toStoredTheme(themeMode),
+        readingMode,
         updatedAt: timestamp,
       }
       saveSettingsRecord(database, updated)

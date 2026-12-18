@@ -29,6 +29,25 @@ export type ThemeMode = (typeof THEME_MODES)[number]
 export const DEFAULT_THEME_MODE = 'system'
 export const THEME_ARGUMENT = '--congread-theme='
 
+export const READING_MODES = ['scroll', 'paged'] as const
+export type ReadingMode = (typeof READING_MODES)[number]
+export const DEFAULT_READING_MODE: ReadingMode = 'scroll'
+
+export function isReadingMode(value: unknown): value is ReadingMode {
+  return READING_MODES.some((mode) => mode === value)
+}
+
+export function supportsReflowReadingMode(format: BookFormat | undefined): boolean {
+  return format !== 'pdf'
+}
+
+export function resolveEffectiveReadingMode(
+  format: BookFormat | undefined,
+  preferredMode: ReadingMode,
+): ReadingMode | 'fixed' {
+  return supportsReflowReadingMode(format) ? preferredMode : 'fixed'
+}
+
 export interface ReadingProgress {
   anchorOffset: number
   percentage: number
@@ -59,6 +78,7 @@ export interface LibraryData {
 
 export interface ReaderSettings extends ReaderTypography {
   themeMode: ThemeMode
+  readingMode: ReadingMode
 }
 
 export type ReaderSettingsUpdate = Partial<ReaderSettings>
@@ -66,6 +86,7 @@ export type ReaderSettingsUpdate = Partial<ReaderSettings>
 export const DEFAULT_READER_SETTINGS = Object.freeze({
   ...DEFAULT_READER_TYPOGRAPHY,
   themeMode: DEFAULT_THEME_MODE,
+  readingMode: DEFAULT_READING_MODE,
 } as const satisfies ReaderSettings)
 
 export interface SettingsData {
@@ -122,8 +143,18 @@ export function applyReaderSettingsUpdate(current: ReaderSettings, {
   contentWidth = current.contentWidth,
   textAlign = current.textAlign,
   themeMode = current.themeMode,
+  readingMode = current.readingMode,
 }: ReaderSettingsUpdate): ReaderSettings {
-  return { fontFamily, fontSize: clampFontSize(fontSize), lineHeight, paragraphSpacing, contentWidth, textAlign, themeMode }
+  return {
+    fontFamily,
+    fontSize: clampFontSize(fontSize),
+    lineHeight,
+    paragraphSpacing,
+    contentWidth,
+    textAlign,
+    themeMode,
+    readingMode: isReadingMode(readingMode) ? readingMode : current.readingMode,
+  }
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {
@@ -210,10 +241,15 @@ export function parseSettingsData(value: unknown): SettingsData | null {
   }
   const reader = data.reader as Record<string, unknown>
   const themeMode = reader.themeMode === undefined ? DEFAULT_THEME_MODE : reader.themeMode
-  if (Object.keys(reader).some((key) => !Object.hasOwn(DEFAULT_READER_SETTINGS, key)) || !isThemeMode(themeMode)) return null
+  const readingMode = reader.readingMode === undefined ? DEFAULT_READING_MODE : reader.readingMode
+  if (
+    Object.keys(reader).some((key) => !Object.hasOwn(DEFAULT_READER_SETTINGS, key)) ||
+    !isThemeMode(themeMode) ||
+    !isReadingMode(readingMode)
+  ) return null
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
-    reader: { ...normalizeReaderTypography(reader), themeMode },
+    reader: { ...normalizeReaderTypography(reader), themeMode, readingMode },
   }
 }
 

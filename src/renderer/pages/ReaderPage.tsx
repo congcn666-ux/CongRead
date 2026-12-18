@@ -9,7 +9,7 @@ import type { AnnotationRecord } from '../../shared/ipc/contracts'
 import { createEpubLocator, type EpubLocator, type Locator } from '../../shared/locator'
 import type { BookContent, Result, SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize } from '../../shared/models'
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize, resolveEffectiveReadingMode } from '../../shared/models'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ThemeButton } from '../components/ThemeDialog'
@@ -67,9 +67,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     paragraphSpacing,
     contentWidth,
     textAlign,
+    readingMode,
+    savingReadingMode,
     error,
     setFontSize,
     saveTypography,
+    setReadingMode,
     returnToLibrary,
     updateBook,
     setError,
@@ -81,9 +84,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     paragraphSpacing: state.paragraphSpacing,
     contentWidth: state.contentWidth,
     textAlign: state.textAlign,
+    readingMode: state.readingMode,
+    savingReadingMode: state.savingReadingMode,
     error: state.error,
     setFontSize: state.setFontSize,
     saveTypography: state.saveTypography,
+    setReadingMode: state.setReadingMode,
     returnToLibrary: state.returnToLibrary,
     updateBook: state.updateBook,
     setError: state.setError,
@@ -808,8 +814,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     '--reader-text-align': typography.textAlign,
   } satisfies CSSProperties & Record<`--reader-${string}`, string | undefined>
 
+  const effectiveReadingMode = resolveEffectiveReadingMode(content.book.format, readingMode)
+
   return (
-    <main className="reader-page" data-immersive={immersive || undefined} data-fullscreen={fullscreen}>
+    <main className="reader-page" data-immersive={immersive || undefined} data-fullscreen={fullscreen}
+      data-reading-mode={effectiveReadingMode}>
       <header className="reader-toolbar" hidden={immersive}>
         <div
           className="reading-progress-track"
@@ -922,6 +931,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           void navigateEpubLocator(locator)
         } : undefined} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
+        readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={setReadingMode}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}

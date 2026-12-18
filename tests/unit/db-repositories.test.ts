@@ -426,7 +426,7 @@ describe('SQLite Repository V2', () => {
     const database = fixture.connection.database
     database.prepare(`INSERT INTO reader_settings (id, schema_version, theme, font_family, font_size, reading_mode, updated_at)
       VALUES (1, 1, 'eye-care', 'Noto Serif', 26, 'paged', ?)`).run(now)
-    const initial = { ...DEFAULT_READER_SETTINGS, fontSize: 26, fontFamily: 'Noto Serif', themeMode: 'sepia' } as const
+    const initial = { ...DEFAULT_READER_SETTINGS, fontSize: 26, fontFamily: 'Noto Serif', themeMode: 'sepia', readingMode: 'paged' } as const
     await expect(context.settings.get()).resolves.toEqual(initial)
     await expect(context.settings.update({ fontSize: 28 })).resolves.toEqual({ ...initial, fontSize: 28 })
 

@@ -347,7 +347,7 @@ function importLegacyData(
     )
     afterImportedBook?.(bookIndex)
   }
-  const { themeMode, fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign } = captured.discovery.settings
+  const { themeMode, readingMode, fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign } = captured.discovery.settings
   database.prepare(`INSERT INTO reader_settings (
     id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
     content_width, text_align, reading_mode, updated_at
@@ -355,7 +355,7 @@ function importLegacyData(
     DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
     toStoredTheme(themeMode),
     fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign,
-    DEFAULT_READER_SETTINGS_RECORD.readingMode,
+    readingMode,
     completedAt,
   )
   database.prepare(`INSERT INTO legacy_migration_completion (
@@ -428,12 +428,12 @@ function validateImportedData(
   FROM reading_progress ORDER BY book_id`).all()
   if (!jsonEqual(progress, expectedProgress)) return fail('VALIDATION_FAILED')
 
-  const { themeMode, ...typography } = captured.discovery.settings
+  const { themeMode, readingMode, ...typography } = captured.discovery.settings
   const expectedSettings = {
     schemaVersion: DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
     theme: toStoredTheme(themeMode),
     ...typography,
-    readingMode: DEFAULT_READER_SETTINGS_RECORD.readingMode,
+    readingMode,
     updatedAt: completedAt,
   }
   const settings = database.prepare(`SELECT
