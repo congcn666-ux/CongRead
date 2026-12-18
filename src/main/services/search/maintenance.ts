@@ -150,7 +150,14 @@ export class SearchMaintenance {
             current()
             await this.refreshMetadata({ bookId: job.bookId, contentHash: facts.contentHash,
               expectedContentHash: facts.contentHash, expectedGeneration: generation,
-              fields: [...(title !== facts.title ? ['title' as const] : []), 'chapter', ...(chapters?.marks ? ['note' as const] : []), ...(chapters?.tags ? ['tag' as const] : [])] }, {
+              fields: [
+                ...(title !== facts.title ? ['title' as const] : []),
+                ...(chapters?.author ? ['author' as const] : []),
+                'chapter',
+                ...(chapters?.bookmarks ? ['bookmark' as const] : []),
+                ...(chapters?.marks ? ['note' as const] : []),
+                ...(chapters?.tags ? ['tag' as const] : []),
+              ] }, {
               signal: context.signal,
               reportProgress: () => context.reportProgress({ completedUnits: 3, totalUnits: 9 }),
               enterCommit: () => { enteredCommit = true; current(); return context.enterCommit() },

@@ -96,6 +96,8 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
       documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title,
         locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
       if (chapters) documents.push(...chapters.documents)
+      if (chapters?.author) documents.push(...chapters.author)
+      if (chapters?.bookmarks) documents.push(...chapters.bookmarks)
       if (chapters?.marks) documents.push(...chapters.marks)
       if (chapters?.tags) documents.push(...chapters.tags)
       cancelled(context.signal)

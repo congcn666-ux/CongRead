@@ -152,7 +152,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     repositories?.annotations?.exportBook?.bind(repositories.annotations),
     (destination, text, check) => writeExport(userDataPath, destination, text, check), () => disposed))
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
-  register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed))
+  register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed, onSearchSourceCommitted))
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted,
     bookId => { void postImportQueue?.resumeAnalysis(bookId).catch(() => undefined) })

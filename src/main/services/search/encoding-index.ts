@@ -4,11 +4,11 @@ import type { Book } from '../../../shared/models'
 import type { TxtChapterOutline } from '../chapters/outline'
 import { AppError } from '../errors'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
-import { withAnnotationSources, type SearchMark } from './annotation-sources'
+import { withAnnotationSources, withBookmarkSources, type SearchBookmark, type SearchMark } from './annotation-sources'
 import { cachePublications, publishedCacheAccess } from './cache-access'
 import { SearchCacheFiles } from './cache-files'
 import type { Tag } from '../../../shared/domain'
-import { stagedChapterSearchSources, withTagSources } from './chapter-sources'
+import { stagedChapterSearchSources, withAuthorSource, withTagSources } from './chapter-sources'
 import { readCanonicalFile } from './index-processor'
 import { buildVerifiedSearchCache } from './rebuild-processor'
 
@@ -19,6 +19,8 @@ interface EncodingIndexInput {
   readonly generation: string
   readonly hiddenOffsets?: ReadonlySet<number>
   readonly tags?: readonly Tag[]
+  readonly bookmarks?: readonly SearchBookmark[]
+  readonly author?: string | null
   readonly marks: readonly SearchMark[]
   readonly signal: AbortSignal
 }
@@ -79,7 +81,9 @@ export async function withEncodingIndex<T>(userData: string, workerFile: string,
     !path.basename(path.dirname(filename)).startsWith('.encoding-') || path.basename(filename) !== 'content.txt' ||
     outline.contentLength !== book.contentLength || commit.constructor.name === 'AsyncFunction') failed()
   const annotated = withAnnotationSources(stagedChapterSearchSources(book.id, book.contentHash, outline, generation, hiddenOffsets), marks)
-  const chapters = withTagSources(annotated, input.tags ?? [])
+  const tagged = withTagSources(annotated, input.tags ?? [])
+  const bookmarked = input.bookmarks !== undefined ? withBookmarkSources(tagged, input.bookmarks) : tagged
+  const chapters = input.author !== undefined ? withAuthorSource(bookmarked, input.author) : bookmarked
   const cache = await SearchCacheFiles.open(userData), previous = await cache.inspectPublished(book.id)
   const text = await readCanonicalFile(filename, root, book, signal)
   const workspace = await cache.create(book.id, book.contentHash)

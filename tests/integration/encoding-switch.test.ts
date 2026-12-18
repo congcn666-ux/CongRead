@@ -6,7 +6,7 @@ import path from 'node:path'
 import iconv from 'iconv-lite'
 import { build } from 'vite'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { readSearchMarks } from '../../src/main/db/annotations-repository'
+import { readSearchBookmarks, readSearchMarks } from '../../src/main/db/annotations-repository'
 import { DatabaseConnection } from '../../src/main/db/connection'
 import { createSqliteRepositoryContext, type SqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
@@ -142,7 +142,13 @@ async function locatedBook(before: string) {
 }
 
 async function indexedMarks(db: SqliteRepositoryContext, id: string) {
-  const sources = captureChapterSearchSources(db.chapters, id, key => readSearchMarks(connection.database, key), key => db.tags.searchTags(key))
+  const sources = captureChapterSearchSources(
+    db.chapters, id,
+    key => readSearchMarks(connection.database, key),
+    key => db.tags.searchTags(key),
+    key => readSearchBookmarks(connection.database, key),
+    key => db.books.readAuthor(key),
+  )
   const published = await (await SearchCacheFiles.open(root)).inspectPublished(id)
   expect(published).not.toBeNull()
   const reader = new DatabaseConnection(published!.filename, 1000, 'DELETE').open()

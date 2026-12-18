@@ -11,6 +11,8 @@ export interface IndexExpectedFacts {
   readonly chapters?: readonly { readonly id: string; readonly title: string; readonly offset: number }[]
   /** Absent for legacy sources. An empty list requires the note field to be empty. */
   readonly tags?: readonly { readonly id: string; readonly text: string }[]
+  readonly author?: string | null
+  readonly bookmarks?: readonly { readonly id: string; readonly text: string; readonly offset: number }[]
   readonly marks?: readonly { readonly id: string; readonly text: string; readonly offset: number }[]
 }
 
@@ -18,7 +20,11 @@ export function indexExpectedFacts(title: string, contentLength: number, sources
   if (!sources) return { title, contentLength }
   return { title, contentLength, chapterRevision: sources.revision,
     chapters: sources.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset })),
+    ...(sources.author === undefined ? {} : { author: sources.author[0]?.source.text ?? null }),
     ...(sources.tags === undefined ? {} : { tags: sources.tags.map(({ source }) => ({ id: source.id, text: source.text })) }),
+    ...(sources.bookmarks === undefined ? {} : {
+      bookmarks: sources.bookmarks.map(({ source }) => ({ id: source.id, text: source.text, offset: source.locator.offset })),
+    }),
     ...(sources.marks === undefined ? {} : {
       marks: sources.marks.map(({ source }) => ({ id: source.id, text: source.text, offset: source.locator.offset })),
     }) }

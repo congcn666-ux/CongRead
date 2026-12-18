@@ -16,7 +16,8 @@ const messages = {
 } satisfies Partial<Record<IpcErrorCode, string>>
 const failure = (code: keyof typeof messages): BookmarkDeleteResponse => ({ ok: false, error: { code, message: messages[code] } })
 
-export function bookmarkDeleteHandler(annotations: RepositoryContext['annotations'], isDisposed: () => boolean) {
+export function bookmarkDeleteHandler(annotations: RepositoryContext['annotations'], isDisposed: () => boolean,
+  onCommitted?: (bookId: string) => void) {
   return async (event: IpcMainInvokeEvent, request: unknown): Promise<BookmarkDeleteResponse> => {
     try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }
     if (isDisposed()) return failure('CANCELLED')
@@ -24,7 +25,11 @@ export function bookmarkDeleteHandler(annotations: RepositoryContext['annotation
     if (!annotations) return failure('UNSUPPORTED_FORMAT')
 
     try {
-      const deleted = annotations.deleteBookmark(request as BookmarkDeleteRequest)
+      const target = request as BookmarkDeleteRequest
+      const deleted = annotations.deleteBookmark(target)
+      if (deleted) {
+        try { onCommitted?.(target.bookId) } catch { /* Startup rechecks published caches against SQLite. */ }
+      }
       return { ok: true, value: { deleted } }
     } catch (error) {
       return failure(error instanceof AppError && error.code === 'STORAGE_FAILED' ? error.code : 'INTERNAL_ERROR')

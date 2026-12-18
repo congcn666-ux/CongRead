@@ -3,7 +3,8 @@ import { parseSearchQuery, type SearchIndexStatus, type SearchPage } from '../..
 import { AppError } from '../errors'
 import type { CacheFile } from './cache-files'
 import { foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchBookFacts } from './query-book'
-import { isQueryWorkerMessage, type QueryWorkerInput, type QueryWorkerMessage } from './query-worker-protocol'
+import type { LibraryBaseCoverage, LibraryQueryEntry } from './query-library'
+import { isQueryWorkerMessage, type QueryWorkerMessage, type QueryWorkerPayload } from './query-worker-protocol'
 
 export interface QueryWorkerResult { readonly page: SearchPage; readonly status: SearchIndexStatus }
 function failed(): AppError { return new AppError('STORAGE_FAILED', '搜索暂不可用，请重建索引后重试。') }
@@ -14,7 +15,7 @@ function capability(cache: CacheFile, book: SearchBookFacts) {
   return { schemaVersion: 1 as const, filename: cache.filename, dev: String(cache.identity.dev), ino: String(cache.identity.ino),
     book: { ...book, tagIds: [...book.tagIds] } }
 }
-async function runReadOnlyWorker(workerFile: string, payload: QueryWorkerInput, signal?: AbortSignal): Promise<Exclude<QueryWorkerMessage, { type: 'failed' }>> {
+async function runReadOnlyWorker(workerFile: string, payload: QueryWorkerPayload, signal?: AbortSignal): Promise<Exclude<QueryWorkerMessage, { type: 'failed' }>> {
   if (signal?.aborted) throw new AppError('CANCELLED', '搜索已取消。')
   return new Promise((resolve, reject) => {
     let worker: Worker
@@ -57,4 +58,40 @@ export async function runSearchQueryWorker(workerFile: string, cache: CacheFile,
     item.matchLength !== query.keyword.length || !query.filters.fields.includes(item.field) ||
     foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword))) throw failed()
   return { page, status }
+}
+export async function runLibrarySearchQueryWorker(
+  workerFile: string,
+  entries: readonly LibraryQueryEntry[],
+  input: unknown,
+  baseCoverage: LibraryBaseCoverage,
+  generation: string,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<SearchPage> {
+  let query
+  try { query = parseSearchQuery(input) } catch { return invalidQuery() }
+  if (query.scope.kind !== 'library') invalidQuery()
+  const { sort: _sort, ...request } = query
+  const byId = new Map(entries.map(entry => [entry.book.id, entry.book]))
+  const message = await runReadOnlyWorker(workerFile, {
+    schemaVersion: 1,
+    mode: 'library',
+    query: request,
+    entries: entries.map(entry => ({
+      filename: entry.filename,
+      dev: entry.dev,
+      ino: entry.ino,
+      book: { ...entry.book, tagIds: [...entry.book.tagIds] },
+    })),
+    baseCoverage,
+    generation,
+  }, options.signal)
+  if (message.type !== 'library-result') throw failed()
+  const { page } = message
+  if (page.items.length > query.pageSize || page.items.some(item => {
+    const book = byId.get(item.bookId)
+    return !book || item.locator.format !== book.format || item.matchLength !== query.keyword.length ||
+      !query.filters.fields.includes(item.field) ||
+      foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword)
+  })) throw failed()
+  return page
 }

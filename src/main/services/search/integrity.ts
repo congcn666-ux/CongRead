@@ -37,10 +37,26 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       expectedTags.set(tag.id, tag.text)
     }
   }
+  if (book.author !== undefined && book.author !== null) {
+    if (!book.chapterRevision || typeof book.author !== 'string' || !book.author.trim() ||
+      book.author.length > 1000 || !isSearchText(book.author)) corrupt()
+  }
+  const expectedBookmarks = new Map<string, { readonly text: string; readonly offset: number }>()
+  if (book.bookmarks !== undefined) {
+    if (book.chapterRevision === undefined || !Array.isArray(book.bookmarks) ||
+      book.bookmarks.length + expectedTags.size + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
+    for (const bookmark of book.bookmarks) {
+      if (!bookmark || Object.keys(bookmark).length !== 3 || !isSearchIdentifier(bookmark.id) || expectedBookmarks.has(bookmark.id) ||
+        typeof bookmark.text !== 'string' || bookmark.text.length > MAX_TEXT_SNIPPET_LENGTH || !bookmark.text.trim() ||
+        bookmark.text.includes('\0') || !isSearchText(bookmark.text) || !Number.isSafeInteger(bookmark.offset) ||
+        bookmark.offset < 0 || bookmark.offset > book.contentLength!) corrupt()
+      expectedBookmarks.set(bookmark.id, bookmark)
+    }
+  }
   const expectedMarks = new Map<string, { readonly text: string; readonly offset: number }>()
   if (book.marks !== undefined) {
     if (book.chapterRevision === undefined || !Array.isArray(book.marks) ||
-      book.marks.length + expectedTags.size + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
+      book.marks.length + expectedBookmarks.size + expectedTags.size + expectedChapters.size > MAX_SEARCH_CHUNKS_PER_BOOK) corrupt()
     for (const mark of book.marks) {
       if (!mark || Object.keys(mark).length !== 3 || !isSearchIdentifier(mark.id) || expectedMarks.has(mark.id) ||
         typeof mark.text !== 'string' || mark.text.length > MAX_TEXT_SNIPPET_LENGTH || !mark.text.trim() ||
@@ -72,7 +88,7 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       check(); progress(1)
       let count = 0, units = 0, key: string | undefined, previous: SearchDocument | undefined
       let bodySource: string | undefined, bodyLength = 0, bodyBytes = 0, maximumLocator = 0
-      let title: string | undefined, chapterCount = 0
+      let title: string | undefined, author: string | undefined, chapterCount = 0
       const digest = createHash('sha256')
       for (const row of database.prepare('SELECT * FROM search_chunks ORDER BY field,source_id,chunk_index,id').iterate()) {
         check()
@@ -106,6 +122,11 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
           if (title !== undefined || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength || chunk.locator.offset !== 0) corrupt()
           title = chunk.text
         }
+        if (book.author !== undefined && chunk.field === 'author') {
+          if (author !== undefined || book.author === null || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength ||
+            chunk.locator.offset !== 0 || chunk.sourceId !== `${book.id}:author`) corrupt()
+          author = chunk.text
+        }
         if (book.chapterRevision !== undefined && chunk.field === 'chapter') {
           const expected = expectedChapters.get(chunk.sourceId)
           if (!expected || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength ||
@@ -117,6 +138,13 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
             chunk.text.length !== chunk.ownedLength || chunk.locator.offset !== 0 ||
             chunk.id !== createHash('sha256').update(JSON.stringify([book.id, 'tag', chunk.sourceId, 0])).digest('hex')) corrupt()
           expectedTags.delete(chunk.sourceId)
+        }
+        if (book.bookmarks !== undefined && chunk.field === 'bookmark') {
+          const expected = expectedBookmarks.get(chunk.sourceId)
+          if (!expected || chunk.chunkIndex !== 0 || chunk.text.length !== chunk.ownedLength ||
+            chunk.text !== expected.text || chunk.locator.offset !== expected.offset ||
+            chunk.id !== createHash('sha256').update(JSON.stringify([book.id, 'bookmark', chunk.sourceId, 0])).digest('hex')) corrupt()
+          expectedBookmarks.delete(chunk.sourceId)
         }
         if (book.marks !== undefined && chunk.field === 'note') {
           const expected = expectedMarks.get(chunk.sourceId)
@@ -130,8 +158,11 @@ export function assertSearchCacheIntegrity(connection: Pick<DatabaseConnection, 
       }
       if ((previous && previous.text.length !== previous.ownedLength) || count !== books[0]!.chunk_count ||
         (book.chapterRevision !== undefined && (expectedChapters.size !== 0 || chapterCount !== book.chapters!.length)) ||
-        expectedMarks.size !== 0 || expectedTags.size !== 0 || maximumLocator > bodyLength || digest.digest('hex') !== book.contentHash ||
-        (book.title !== undefined && title !== book.title) || (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
+        expectedMarks.size !== 0 || expectedBookmarks.size !== 0 || expectedTags.size !== 0 || maximumLocator > bodyLength ||
+        digest.digest('hex') !== book.contentHash ||
+        (book.title !== undefined && title !== book.title) ||
+        (book.author !== undefined && (author ?? null) !== book.author) ||
+        (book.contentLength !== undefined && bodyLength !== book.contentLength)) corrupt()
       check(); progress(2)
       // rank=1 also compares external content, detecting silently missing or stale postings.
       database.exec("INSERT INTO search_fts(search_fts,rank) VALUES('integrity-check',1)")

@@ -87,7 +87,7 @@ export function annotationHandlers(userData: string, annotations: RepositoryCont
     create: annotationHandler(channels.create, annotations, isDisposed,
       async (repo, input: AnnotationCreateRequest, guard) => {
         const mark = await repo.create(userData, input, guard)
-        if (mark.kind !== 'bookmark') committed(mark.bookId)
+        committed(mark.bookId)
         return mark
       }),
     listMarks: annotationHandler(channels.listMarks, annotations, isDisposed,

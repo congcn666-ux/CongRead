@@ -170,7 +170,8 @@ app.whenReady().then(async () => {
     if (storage.backend === 'sqlite') await recoverEncodingSwitches(app.getPath('userData'), storage.repositories)
     const postImportQueue = new PostImportQueue(app.getPath('userData'), library, coordinator)
     const chapters = storage.backend === 'sqlite' ? createChapterSearchSourceReader(storage.repositories.chapters,
-      id => storage.repositories.annotations.searchMarks(id), id => storage.repositories.tags.searchTags(id)) : undefined
+      id => storage.repositories.annotations.searchMarks(id), id => storage.repositories.tags.searchTags(id),
+      id => storage.repositories.annotations.searchBookmarks(id), id => storage.repositories.books.readAuthor(id)) : undefined
     let chaptersCommitted = (_bookId: string): void => undefined
     let bookTrashed = (_bookId: string): void => undefined
     postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js'), { chapters }))

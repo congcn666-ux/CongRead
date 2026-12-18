@@ -460,6 +460,15 @@ export class SqliteBookRepository {
     return this.connection.run(db => readMetadata(db, bookId))
   }
 
+  readAuthor(bookId: string): string | null {
+    return this.connection.run(db => {
+      const row = db.prepare('SELECT author FROM books WHERE id = ?').get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      if (row.author !== null && typeof row.author !== 'string') return corrupt()
+      return row.author
+    })
+  }
+
   setMetadata(bookId: string, metadata: BookMetadata | null) {
     return this.connection.transaction(db => {
       const { title, author, description } = metadata ?? readMetadata(db, bookId).imported

@@ -42,7 +42,10 @@ function run(input: IndexWorkerInput): void {
   const facts = input?.expectedFacts
   const expectedKeys = facts?.chapterRevision === undefined
     ? ['title', 'contentLength']
-    : ['title', 'contentLength', 'chapterRevision', 'chapters', ...(facts.marks === undefined ? [] : ['marks']),
+    : ['title', 'contentLength', 'chapterRevision', 'chapters',
+      ...(facts.author === undefined ? [] : ['author']),
+      ...(facts.bookmarks === undefined ? [] : ['bookmarks']),
+      ...(facts.marks === undefined ? [] : ['marks']),
       ...(facts.tags === undefined ? [] : ['tags'])]
   if (facts !== undefined && (!verifying || !facts || typeof facts !== 'object' || Array.isArray(facts) ||
     Object.keys(facts).length !== expectedKeys.length || !expectedKeys.every((key) => Object.hasOwn(facts, key)) ||
@@ -50,6 +53,10 @@ function run(input: IndexWorkerInput): void {
     !isSearchText(facts.title) || !Number.isSafeInteger(facts.contentLength) || facts.contentLength < 0 || facts.contentLength > MAX_CANONICAL_TEXT_UNITS ||
     (facts.chapterRevision !== undefined && (!isSearchHash(facts.chapterRevision) || !Array.isArray(facts.chapters) ||
       facts.chapters.length > MAX_TXT_CHAPTERS ||
+      (facts.author !== undefined && facts.author !== null && (typeof facts.author !== 'string' || !facts.author.trim() ||
+        facts.author.length > 1000 || !isSearchText(facts.author))) ||
+      (facts.bookmarks !== undefined && (!Array.isArray(facts.bookmarks) ||
+        facts.bookmarks.length + facts.chapters.length > MAX_SEARCH_CHUNKS_PER_BOOK)) ||
       (facts.marks !== undefined && (!Array.isArray(facts.marks) ||
         facts.marks.length + facts.chapters.length > MAX_SEARCH_CHUNKS_PER_BOOK)) ||
       new Set(facts.chapters.map((chapter) => chapter?.id)).size !== facts.chapters.length ||

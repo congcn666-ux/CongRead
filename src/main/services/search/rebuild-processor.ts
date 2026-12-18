@@ -66,6 +66,8 @@ export async function buildVerifiedSearchCache(workspace: SearchCacheWorkspace, 
     { field: 'body', source: { id: `${book.id}:body`, bookId: book.id, text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
     { field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } } },
     ...(chapters?.documents ?? []),
+    ...(chapters?.author ?? []),
+    ...(chapters?.bookmarks ?? []),
     ...(chapters?.marks ?? []),
     ...(chapters?.tags ?? []),
   ]

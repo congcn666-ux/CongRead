@@ -147,7 +147,8 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
       const staged = openChapterStage(file, id)
       try {
         const tags = repositories.tags.searchTags(id)
-        const { anchors, marks } = repositories.encoding.migrationSource(id)
+        const author = repositories.books.readAuthor(id)
+        const { anchors, marks, bookmarks } = repositories.encoding.migrationSource(id)
         const migration = await planEncodingMigration(userData, workers, current, book, file, anchors, signal)
         const { impact, revision } = migration
         if ((impact.lowConfidence || impact.ambiguous || impact.missing || confirmedRevision) && confirmedRevision !== revision) {
@@ -159,6 +160,12 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
           if (offset === undefined) throw new AppError('STORAGE_FAILED', '无法核实编码切换的批注迁移结果。')
           return { ...mark, offset: offset ?? mark.offset, orphaned: offset === null }
         })
+        const stagedBookmarks = bookmarks.map(bookmark => {
+          const offset = relocatedOffsets.get(bookmark.id)
+          if (offset === undefined) throw new AppError('STORAGE_FAILED', '无法核实编码切换的书签迁移结果。')
+          const quote = offset === null ? bookmark.quote : (migration.excerpts.get(bookmark.id) ?? bookmark.quote)
+          return { ...bookmark, quote, offset: offset ?? bookmark.offset, orphaned: offset === null }
+        })
         const prepared = await prepareRebuiltChapters(path.join(workers, 'chapter-worker.js'), file, book, signal)
         const hidden = repositories.encoding.hidden(book)
         original.assertCurrent()
@@ -167,12 +174,12 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
         try {
           await withEncodingIndex(userData, path.join(workers, 'search-worker.js'), {
             filename: file, book, outline: prepared.outline, generation: prepared.generation, hiddenOffsets: hidden.offsets,
-            marks: stagedMarks, tags, signal,
+            marks: stagedMarks, tags, bookmarks: stagedBookmarks, author, signal,
           }, publishIndex => backup.commit(() => {
             repositories.encoding.commit(current, book, { ...prepared, expectedGeneration }, hidden.revision, migration, stagedMarks, () => {
               if (signal.aborted) throw new AppError('CANCELLED', '已取消编码切换。')
-              if (!isDeepStrictEqual(tags, repositories.tags.searchTags(id))) {
-                throw new AppError('CANCELLED', '书籍标签已变化，请重新切换编码。')
+              if (!isDeepStrictEqual(tags, repositories.tags.searchTags(id)) || author !== repositories.books.readAuthor(id)) {
+                throw new AppError('CANCELLED', '书籍信息已变化，请重新切换编码。')
               }
               original.assertCurrent()
               staged.assertCurrent()
@@ -180,7 +187,7 @@ export async function switchEncoding(userData: string, repositories: SqliteRepos
               staged.close()
               publishIndex()
               backup.publish(file, work?.identity)
-            })
+            }, stagedBookmarks)
           }))
         } catch (error) { await backup.recover(error) }
         await backup.cleanup()

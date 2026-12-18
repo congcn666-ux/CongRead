@@ -6,14 +6,17 @@ import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { PostImportQueue } from '../import/post-processing-queue'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { SearchCacheFiles, type CacheFile } from './cache-files'
-import { filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
-import { runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
+import { MAX_INDEX_BOOK_PAGE } from './index-facts'
+import { checkedSearchPage, filteredSearchPage, foldSearchEnglish, invalidQuery, matchesBookNavigation, validateSearchBookFacts, type SearchFactSnapshot } from './query-book'
+import { libraryGeneration, type LibraryBaseCoverage, type LibraryQueryEntry } from './query-library'
+import { runLibrarySearchQueryWorker, runSearchQueryWorker, runSearchStatusWorker } from './query-worker-client'
 import type { ChapterSearchSources } from './chapter-sources'
 
 interface CacheView { readonly owner: SearchCacheFiles | null; readonly file: CacheFile | null; readonly status: SearchIndexStatus | null; readonly publishing?: true }
 export interface SearchServiceOptions {
   readonly supportedFormats?: readonly BookFormat[]
   readonly queryRunner?: typeof runSearchQueryWorker
+  readonly libraryQueryRunner?: typeof runLibrarySearchQueryWorker
   readonly chapters?: (bookId: string) => ChapterSearchSources
 }
 function sameFile(left: CacheFile, right: CacheFile): boolean {
@@ -44,10 +47,13 @@ export class SearchService {
   private readonly active = new Set<AbortController>()
   private readonly failures = new Map<string, string>()
   private readonly runner: typeof runSearchQueryWorker
+  private readonly libraryRunner: typeof runLibrarySearchQueryWorker
   private disposed = false
-  constructor(private readonly userData: string, private readonly library: Pick<LibraryRepositoryContract, 'getSearchSnapshot'>,
+  constructor(private readonly userData: string,
+    private readonly library: Pick<LibraryRepositoryContract, 'getSearchSnapshot'> & Partial<Pick<LibraryRepositoryContract, 'listIndexBookIds'>>,
     private readonly workerFile: string, private readonly tasks?: Pick<PostImportQueue, 'getTask'>, private readonly options: SearchServiceOptions = {}) {
     this.runner = options.queryRunner ?? runSearchQueryWorker
+    this.libraryRunner = options.libraryQueryRunner ?? runLibrarySearchQueryWorker
   }
   private check(signal?: AbortSignal): void {
     if (this.disposed || signal?.aborted) throw new AppError('CANCELLED', '搜索已取消。')
@@ -116,15 +122,136 @@ export class SearchService {
       return status
     } finally { lease.release?.(); this.active.delete(controller) }
   }
+  private async listAllBookIds(signal: AbortSignal): Promise<string[]> {
+    if (!this.library.listIndexBookIds) throw new AppError('STORAGE_FAILED', '当前书库暂不支持全书库搜索。')
+    const ids: string[] = []
+    let afterId: string | null = null
+    for (let page = 0; page < 500; page += 1) {
+      this.check(signal)
+      const batch = await this.library.listIndexBookIds(afterId, MAX_INDEX_BOOK_PAGE)
+      this.check(signal)
+      if (batch.length === 0) break
+      ids.push(...batch)
+      if (batch.length < MAX_INDEX_BOOK_PAGE) break
+      afterId = batch[batch.length - 1]!
+    }
+    return ids
+  }
+  private async queryLibrary(query: SearchQuery, signal: AbortSignal): Promise<SearchPage> {
+    const supported = this.options.supportedFormats ?? ['txt']
+    const ids = await this.listAllBookIds(signal)
+    const snapshots = new Map<string, SearchFactSnapshot>()
+    const entries: LibraryQueryEntry[] = []
+    const leases: Array<() => void> = []
+    let pendingBooks = 0
+    let failedBooks = 0
+    let unsupportedBooks = 0
+
+    try {
+      let owner: SearchCacheFiles | null = null
+      for (const id of ids) {
+        this.check(signal)
+        let snap: SearchFactSnapshot
+        try {
+          snap = await this.snapshot(id)
+        } catch (error) {
+          if (error instanceof AppError && error.code === 'BOOK_NOT_FOUND') continue
+          throw error
+        }
+        if (!includes(snap, query)) continue
+        if (!supported.includes(snap.book.format)) {
+          unsupportedBooks += 1
+          continue
+        }
+        if (!owner) {
+          owner = await SearchCacheFiles.open(this.userData)
+          this.check(signal)
+        }
+        const release = owner.tryReadPublished(id)
+        if (!release) {
+          pendingBooks += 1
+          continue
+        }
+        let file: CacheFile | null = null
+        try {
+          file = await owner.inspectPublished(id)
+        } catch {
+          release()
+          failedBooks += 1
+          continue
+        }
+        if (!file) {
+          release()
+          const overlaid = this.overlay(snap, baseStatus(snap), null)
+          if (overlaid.state === 'failed') failedBooks += 1
+          else pendingBooks += 1
+          continue
+        }
+        const failedKey = this.failures.get(`${snap.book.id}:${snap.book.contentHash}`)
+        if (failedKey && failedKey === fileKey(file)) {
+          release()
+          failedBooks += 1
+          continue
+        }
+        leases.push(release)
+        snapshots.set(snap.book.id, snap)
+        entries.push({
+          filename: file.filename,
+          dev: String(file.identity.dev),
+          ino: String(file.identity.ino),
+          book: snap.book,
+        })
+      }
+
+      const baseCoverage: LibraryBaseCoverage = { pendingBooks, failedBooks, unsupportedBooks }
+      const generation = libraryGeneration(entries, baseCoverage)
+      if (entries.length === 0) {
+        if (query.cursor !== null) invalidQuery()
+        if (pendingBooks + failedBooks + unsupportedBooks > 0) {
+          return checkedSearchPage({
+            schemaVersion: 1, state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
+            coverage: { indexedBooks: 0, pendingBooks, failedBooks, unsupportedBooks },
+          })
+        }
+        return checkedSearchPage({
+          schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
+          coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 },
+        })
+      }
+
+      const { sort: _sort, ...request } = query
+      const page = await this.libraryRunner(this.workerFile, entries, request, baseCoverage, generation, { signal })
+      this.check(signal)
+      if (!isSearchPage(page) || page.items.length > query.pageSize || page.items.some(item => {
+        const snap = snapshots.get(item.bookId)
+        return !snap || item.locator.format !== snap.book.format || item.matchLength !== query.keyword.length ||
+          !query.filters.fields.includes(item.field) ||
+          foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword) ||
+          (item.locator.format === 'txt' && item.locator.offset > snap.contentLength)
+      })) {
+        throw new AppError('STORAGE_FAILED', '搜索结果暂不可用。')
+      }
+      return page
+    } finally {
+      for (const release of leases) release()
+    }
+  }
   async query(input: unknown, options: { readonly signal?: AbortSignal } = {}): Promise<SearchPage> {
     let query: SearchQuery
     try { query = parseSearchQuery(input) } catch { return invalidQuery() }
-    if (query.scope.kind !== 'book') invalidQuery()
     this.check(options.signal)
     if (this.active.size >= 2) throw new AppError('STORAGE_FAILED', '搜索正在进行，请稍后重试。')
     const controller = new AbortController(), abort = () => controller.abort()
     this.active.add(controller); options.signal?.addEventListener('abort', abort, { once: true })
     if (options.signal?.aborted) abort()
+    if (query.scope.kind === 'library') {
+      try {
+        return await this.queryLibrary(query, controller.signal)
+      } finally {
+        options.signal?.removeEventListener('abort', abort)
+        this.active.delete(controller)
+      }
+    }
     const lease: { release?: () => void } = {}
     try {
       const snapshot = await this.snapshot(query.scope.bookId)

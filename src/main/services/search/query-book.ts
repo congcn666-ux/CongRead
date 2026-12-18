@@ -40,7 +40,7 @@ function fingerprint(book: SearchBookFacts, query: SearchQuery): string {
     filters.includeDeleted, book.id, book.contentHash, book.format, book.status, book.deletedAt, [...book.tagIds].sort(),
     book.chapterRevision ?? null])
 }
-function decodeCursor(token: string | null, generation: string, queryHash: string): number {
+export function decodeSearchCursor(token: string | null, generation: string, queryHash: string): number {
   if (token === null) return 0
   try {
     const bytes = Buffer.from(token, 'base64url')
@@ -68,7 +68,7 @@ export function matchesBookNavigation(page: SearchPage, book: SearchBookFacts, q
 }
 export function filteredSearchPage(book: SearchBookFacts, query: SearchQuery, generation: string): SearchPage {
   if (query.cursor !== null) invalidQuery()
-  return checkedPage({ schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
+  return checkedSearchPage({ schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
     ...(query.navigation ? navigationFields(query, generation, fingerprint(book, query), book.contentHash, 0, 0) : {}),
     coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } })
 }
@@ -76,7 +76,7 @@ function safeBoundary(text: string, offset: number): number {
   const code = text.charCodeAt(offset)
   return code >= 0xdc00 && code <= 0xdfff ? offset - 1 : offset
 }
-function hit(document: SearchDocument, relative: number, length: number, keyword: string): SearchHit {
+export function createSearchHit(document: SearchDocument, relative: number, length: number, keyword: string): SearchHit {
   const start = safeBoundary(document.text, Math.max(0, relative - 96))
   const end = safeBoundary(document.text, Math.min(document.text.length, start + MAX_SEARCH_SNIPPET_LENGTH))
   const matchOffset = document.sourceOffset + relative
@@ -89,7 +89,7 @@ function hit(document: SearchDocument, relative: number, length: number, keyword
     snippet: Object.freeze({ text: document.text.slice(start, end),
       highlight: Object.freeze({ start: relative - start, end: relative - start + length }) }) })
 }
-function checkedPage(page: SearchPage): SearchPage {
+export function checkedSearchPage(page: SearchPage): SearchPage {
   if (!isSearchPage(page)) throw new StorageError('CORRUPT')
   return Object.freeze({ ...page, items: Object.freeze([...page.items]), coverage: Object.freeze({ ...page.coverage }) })
 }
@@ -101,12 +101,14 @@ export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, q
   const included = query.filters.formats.includes(book.format) && query.filters.statuses.includes(book.status) &&
     (query.filters.includeDeleted || book.deletedAt === null) && query.filters.tagIds.every((id) => book.tagIds.includes(id))
   if (!included) return filteredSearchPage(book, query, generation)
-  const queryHash = fingerprint(book, query), offset = decodeCursor(query.cursor, generation, queryHash)
+  const queryHash = fingerprint(book, query), offset = decodeSearchCursor(query.cursor, generation, queryHash)
   if (query.navigation && query.cursor !== null &&
     (offset % query.pageSize !== 0 || query.cursor !== encodeSearchCursor(generation, queryHash, offset))) invalidQuery()
-  if (status.state !== 'ready') {
+  const bodyOnlyReady = status.state === 'stale' && status.staleReason === 'facts-changed' &&
+    query.filters.fields.every((field) => field === 'body')
+  if (status.state !== 'ready' && !bodyOnlyReady) {
     if (query.cursor !== null) invalidQuery()
-    return checkedPage({ schemaVersion: 1, state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
+    return checkedSearchPage({ schemaVersion: 1, state: 'unavailable', items: [], total: null, nextCursor: null, indexGeneration: null,
       coverage: { indexedBooks: 0, pendingBooks: 1, failedBooks: 0, unsupportedBooks: 0 } })
   }
   const keyword = foldSearchEnglish(query.keyword), matches = createLiteralMatcher(keyword)
@@ -131,11 +133,11 @@ export function queryCachedBook(database: DatabaseSync, book: SearchBookFacts, q
     if (!isSearchDocument(document) || document.format !== book.format) throw new StorageError('CORRUPT')
     for (const start of matches(document.text, document.ownedLength)) {
       total++
-      if (total > offset && items.length < query.pageSize) items.push(hit(document, start, keyword.length, keyword))
+      if (total > offset && items.length < query.pageSize) items.push(createSearchHit(document, start, keyword.length, keyword))
     }
   }
   if (query.cursor !== null && offset >= total) invalidQuery()
-  return checkedPage({ schemaVersion: 1, state: 'ready', items, total,
+  return checkedSearchPage({ schemaVersion: 1, state: 'ready', items, total,
     nextCursor: offset + items.length < total ? encodeSearchCursor(generation, queryHash, offset + items.length) : null,
     ...navigationFields(query, generation, queryHash, book.contentHash, offset, total),
     indexGeneration: generation, coverage: { indexedBooks: 1, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 } })

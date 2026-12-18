@@ -94,7 +94,15 @@ it.for(['before', 'after'])('正文和索引已替换，在 SQLite COMMIT %s 时
       const reopened = createSqliteRepositoryContext(connection.open())
       await recoverEncodingSwitches(root, reopened)
       expect(await new BookImportService(root, reopened.library).read(id)).toEqual({ book: expectedBook, text: expected })
-      const chapters = captureChapterSearchSources(reopened.chapters, id)
+      const chapters = committed
+        ? captureChapterSearchSources(
+          reopened.chapters, id,
+          key => reopened.annotations.searchMarks(key),
+          key => reopened.tags.searchTags(key),
+          key => reopened.annotations.searchBookmarks(key),
+          key => reopened.books.readAuthor(key),
+        )
+        : captureChapterSearchSources(reopened.chapters, id)
       if (committed) expect(markers[0]).toBe(`.encoding-${id}-${chapters.generation}.bak`)
       else expect(chapters).toEqual(oldChapters)
       const entries = chapters.documents.map(({ source }) => ({ id: source.id, title: source.text, offset: source.locator.offset }))

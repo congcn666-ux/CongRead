@@ -10,7 +10,7 @@ import { openBookCanonical } from '../services/chapters/canonical-capability'
 import { AppError } from '../services/errors'
 import { readBookContentFacts, readChapterSnapshot, readStoredChapters, type ChapterBookSnapshot } from './chapters-repository'
 import { DatabaseConnection, StorageError } from './connection'
-import type { SearchMark } from '../services/search/annotation-sources'
+import type { SearchBookmark, SearchMark } from '../services/search/annotation-sources'
 import { exportEntries, type BookExport } from '../services/export/book'
 import { MAX_TXT_CHAPTERS } from '../services/chapters/outline'
 
@@ -121,6 +121,18 @@ export function readSearchMarks(db: DatabaseSync, bookId: string): SearchMark[] 
   return marks
 }
 
+export function readSearchBookmarks(db: DatabaseSync, bookId: string): SearchBookmark[] {
+  const book = readBookContentFacts(db, bookId)
+  const bookmarks: SearchBookmark[] = []
+  for (const row of db.prepare(BOOKMARK_SELECT + ' ORDER BY a.id').iterate(bookId)) {
+    const bookmark = decodeAnnotationRow(row, book)
+    if (bookmark.start.format !== 'txt') throw new StorageError('CORRUPT')
+    if (bookmark.quote === null || !bookmark.quote.trim()) continue
+    bookmarks.push({ id: bookmark.id, quote: bookmark.quote, offset: bookmark.start.offset, orphaned: !!bookmark.orphaned })
+  }
+  return bookmarks
+}
+
 export class SqliteAnnotationsRepository {
   exportBook(bookId: string): BookExport {
     return this.connection.transaction(db => {
@@ -144,6 +156,10 @@ export class SqliteAnnotationsRepository {
 
   searchMarks(bookId: string) {
     return this.connection.run(db => readSearchMarks(db, bookId))
+  }
+
+  searchBookmarks(bookId: string) {
+    return this.connection.run(db => readSearchBookmarks(db, bookId))
   }
 
   private readonly cursorSecret = randomBytes(32)

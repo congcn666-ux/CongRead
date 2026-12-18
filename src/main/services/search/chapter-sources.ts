@@ -9,7 +9,7 @@ import { chapterInteger, isChapterGeneration, isChapterHash, isChapterLocator, i
 import { MAX_TXT_CHAPTERS, type TxtChapterOutline } from '../chapters/outline'
 import { TXT_CHAPTER_RULE_VERSION } from '../chapters/scoring'
 import type { IndexWorkerInput } from './worker-protocol'
-import { withAnnotationSources, type SearchMark } from './annotation-sources'
+import { withAnnotationSources, withBookmarkSources, type SearchBookmark, type SearchMark } from './annotation-sources'
 
 type ChapterRepository = Pick<SqliteChaptersRepository, 'getSnapshot' | 'getPage'> &
   Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot'>>
@@ -24,7 +24,9 @@ export interface ChapterSearchSources {
   /** Includes the actual visible source IDs, titles and offsets, not just row count. */
   readonly revision: string
   readonly documents: readonly ChapterDocument[]
+  readonly author?: readonly ChapterDocument[]
   readonly tags?: readonly ChapterDocument[]
+  readonly bookmarks?: readonly ChapterDocument[]
   readonly marks?: readonly ChapterDocument[]
 }
 function changed(): never { throw new AppError('CANCELLED', '章节搜索来源已变化，请重试。') }
@@ -33,13 +35,26 @@ function digest(value: unknown): string { return createHash('sha256').update(JSO
 
 /** Main-only bounded capture. Never reads body bytes, never manufactures an empty completed outline. */
 export function captureChapterSearchSources(repository: ChapterRepository, bookId: string,
-  marks?: (bookId: string) => readonly SearchMark[], tags?: (bookId: string) => readonly Tag[]): ChapterSearchSources {
+  marks?: (bookId: string) => readonly SearchMark[], tags?: (bookId: string) => readonly Tag[],
+  bookmarks?: (bookId: string) => readonly SearchBookmark[], author?: (bookId: string) => string | null): ChapterSearchSources {
   const read = () => {
     const chapters = capture(repository, bookId)
     const annotated = marks ? withAnnotationSources(chapters, marks(bookId)) : chapters
-    return tags ? withTagSources(annotated, tags(bookId)) : annotated
+    const tagged = tags ? withTagSources(annotated, tags(bookId)) : annotated
+    const bookmarked = bookmarks ? withBookmarkSources(tagged, bookmarks(bookId)) : tagged
+    return author ? withAuthorSource(bookmarked, author(bookId)) : bookmarked
   }
   return repository.withReadSnapshot ? repository.withReadSnapshot(read) : read()
+}
+export function withAuthorSource(chapters: ChapterSearchSources, author: string | null): ChapterSearchSources {
+  const normalized = author?.trim() ? author.trim() : null
+  const locator = Object.freeze(createTxtLocator(0, chapters.contentLength))
+  const documents = normalized
+    ? Object.freeze([Object.freeze({ field: 'author' as const,
+      source: Object.freeze({ id: `${chapters.bookId}:author`, bookId: chapters.bookId, text: normalized, locator }) })])
+    : Object.freeze([])
+  return Object.freeze({ ...chapters, author: documents,
+    revision: normalized ? digest([chapters.revision, 'author', normalized]) : chapters.revision })
 }
 export function withTagSources(chapters: ChapterSearchSources, tags: readonly Tag[]): ChapterSearchSources {
   const locator = Object.freeze(createTxtLocator(0, chapters.contentLength))
