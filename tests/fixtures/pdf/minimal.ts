@@ -8,13 +8,21 @@ export function minimalPdf() {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
   ]
+  return assemblePdf(objects)
+}
+
+/** All streams are ASCII (including encoded image data), so string offsets are byte offsets. */
+export function assemblePdf(objects: string[], info?: number) {
   let pdf = '%PDF-1.4\n'
   const offsets = objects.map((object, i) => {
+    if (/[^\x00-\x7f]/.test(object)) throw new Error('PDF 样本对象需要 ASCII 编码')
     const start = pdf.length
     pdf += `${i + 1} 0 obj\n${object}\nendobj\n`
     return String(start).padStart(10, '0') + ' 00000 n \n'
   })
   const start = pdf.length
-  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('')
-  return pdf + `trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${start}\n%%EOF\n`
+  const size = objects.length + 1
+  pdf += `xref\n0 ${size}\n0000000000 65535 f \n` + offsets.join('')
+  const metadata = info ? ` /Info ${info} 0 R` : ''
+  return pdf + `trailer\n<< /Root 1 0 R /Size ${size}${metadata} >>\nstartxref\n${start}\n%%EOF\n`
 }
