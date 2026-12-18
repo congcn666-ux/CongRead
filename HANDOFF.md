@@ -2,22 +2,20 @@
 
 ## 当前任务
 
-分支 `codex/f16-trash` 已完成 [F16-10](docs/tasks/f16-trash.md)，实现 `81622f1`。
+分支 `codex/f16-trash` 已完成 [F16-06](docs/tasks/f16-trash.md)，实现 `2dd0f85`。
 
 ## 工作现场
 
-F16-10 已完成并在全量 `npm run verify` 下通过：SQLite 软删除后立即取消目标书的在途导入后处理任务（分析/索引）及搜索维护任务，回收站书籍不再继续派发或重检；从回收站恢复或撤销删除后等待旧分析释放再补派分析，并触发搜索索引维护，确保正文与章节标题可搜索且无后台 `WORKER_FAILED`。
-
-此前已完成的 F16-01~F16-04 保持稳定：SQLite 普通删除在事务中写入 `deleted_at` 并返回恢复凭据；`library.trashPage` 按删除时间和 ID 倒序游标分页；`library.restoreBook` 校验删除时间与内容摘要冲突；书架提供 10 秒短时撤销入口。
+`F16-06` 已完成并提交：`SqliteBookRepository` 增加 `getTrashPurgeTarget` 与 `purgeTrashed`；`src/main/services/trash/purge-service.ts` 在验证受控路径后，将内部书籍目录、自定义封面及搜索缓存（受 `cachePublications` 与 `publishedCacheAccess` 锁保护）先移入 `userData/trash-purge/<bookId>.<opId>.purging/` 并写入 `manifest.json`，再在 SQLite 事务中级联删除数据库事实，不触碰用户原始文件。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、2281 项 Vitest、文档测试、80 项桌面回归测试含 `tests/e2e/trash.spec.ts`、8 组搜索基准）。
-- 阻塞：无（注意 Windows 沙箱限制硬链接/junction 及 `.git/index.lock` 写入，相关测试与 git 写操作需在沙箱外执行）。
+- 通过：`npm run verify`（类型检查、2285 项 Vitest、文档测试、80 项桌面回归测试、8 组搜索基准）。
+- 阻塞：无。
 
 ## 下一步
 
-按 [F16 清单](docs/tasks/f16-trash.md) 推进 `F16-05`（彻底删除前展示二次确认，明确不删除用户原始文件），随后依次完成 `F16-06`、`F16-07`、`F16-08`、`F16-09` 及模块验收，再按 [总进度](docs/tasks/progress.md) 继续下一模块。
+立即推进 `F16-07`（事务失败时移回目录；成功后清理临时目录并处理启动时遗留项），随后依次推进 `F16-05`（彻底删除二次确认与 IPC 接入）、`F16-08`（清空回收站可观察任务）与 `F16-09`（各阶段故障注入完整验证）。
 
 ## 持续约束
 
