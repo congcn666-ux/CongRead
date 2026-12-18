@@ -18,6 +18,56 @@ function launchApp(userData: string, importPath?: string) {
   })
 }
 
+test('千页 PDF 连续滚动和缩放保持虚拟窗口，跨页搜索后单页重开并释放线程', async ({}, info) => {
+  const file = info.outputPath('long-book.pdf')
+  const source = pdfFixture('large')
+  await writeFile(file, source)
+  const app = await launchApp(info.outputPath('profile'), file)
+  try {
+    const page = await app.firstWindow()
+    const open = page.getByRole('button', { name: '打开《long-book》' })
+    const indicator = page.getByTestId('pdf-page-indicator')
+    const viewport = page.getByRole('region', { name: 'PDF 页面视图' })
+    const canvases = viewport.locator('canvas')
+    const workers = () => page.workers().filter(worker => worker.url().includes('pdf.worker')).length
+    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await open.click()
+    await expect(indicator).toHaveText('第 1 / 1000 页')
+    await page.getByRole('button', { name: '连续', exact: true }).click()
+    await page.getByLabel('缩放比例').selectOption('2')
+    await expect(viewport.locator('[data-page-index="0"]')).toHaveAttribute('data-render-status', 'rendered')
+    await viewport.evaluate(node => { node.scrollTop = (node.scrollHeight - node.clientHeight) / 2 })
+    await expect(indicator).toHaveText(/第 50[01] \/ 1000 页/)
+    await expect(viewport.locator('[data-page-index="0"]')).toHaveCount(0)
+    await expect(viewport.locator('[data-pdf-text-page="499"]')).toContainText('Page 500')
+    await page.getByLabel('缩放比例').selectOption('3')
+    await expect(viewport.locator('[data-page-index="499"]')).toHaveAttribute('data-render-status', 'rendered')
+    // At 300%, each page is 300 CSS pixels tall. Allow partial ends and one overscan page per side.
+    expect(await canvases.count()).toBeLessThanOrEqual(await viewport.evaluate(node => Math.ceil(node.clientHeight / 300) + 3))
+    await page.getByRole('button', { name: '搜索', exact: true }).click()
+    const query = page.getByLabel('搜索正文')
+    await query.fill('Page 937')
+    await query.press('Enter')
+    await expect(viewport.locator('[data-pdf-search-page="936"] [data-pdf-search-highlight="active"]')).toBeInViewport()
+    await page.getByRole('button', { name: '关闭搜索' }).click()
+    await page.getByRole('button', { name: '单页', exact: true }).click()
+    await expect(indicator).toHaveText('第 937 / 1000 页')
+    await expect(canvases).toHaveCount(1)
+    await expect.poll(workers).toBe(1)
+    await page.getByRole('button', { name: /书架/ }).click()
+    await expect.poll(workers).toBe(0)
+    await open.click()
+    await expect(indicator).toHaveText('第 937 / 1000 页')
+    await expect(viewport.locator('[data-pdf-text-page="936"]')).toContainText('Page 937')
+    await expect(viewport.locator('[data-pdf-search-highlight]')).toHaveCount(0)
+    await page.getByRole('button', { name: /书架/ }).click()
+    await expect.poll(workers).toBe(0)
+  } finally {
+    await app.close()
+  }
+  expect(await readFile(file, 'utf8')).toBe(source)
+})
+
 test('导入 PDF、翻页保存包含页码与 quote 的 PdfLocator，重启应用后自动续读且不改动原文件', async ({}, info: TestInfo) => {
   const userData = info.outputPath('profile')
   const sourcePdf = info.outputPath('harbor-outline.pdf')
