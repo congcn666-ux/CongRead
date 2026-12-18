@@ -2,19 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f16-trash` 从 F15 收尾提交 9dc6d67 创建。已完成 [F16-01](docs/tasks/f16-trash.md)，实现 `aba2b5b`。
+分支 `codex/f16-trash` 已完成 [F16-02](docs/tasks/f16-trash.md)，实现 `e7dd6c3`。
 
 ## 工作现场
+
+library.trashPage 已支持删除时间和 ID 倒序分页。每项任务提交后及时推送对应 GitHub 分支并核对远程 SHA，详见 AGENTS.md。
 
 SQLite 普通删除只在事务中写入 deleted_at，重复操作保留原时间，内部文件不移动。旧 JSON 后端仍沿用原删除逻辑。尚无回收站界面。
 
 ## 验证与阻塞
 
-首次验证中断后已完整重跑 npm run verify，通过类型检查、2264 项 Vitest、文档、78 项桌面测试和搜索基准。无已知阻塞。
+npm run verify 通过类型检查、2268 项 Vitest、文档、78 项桌面测试和搜索基准。无已知阻塞。
 
 ## 下一步
 
-按 [总进度](docs/tasks/progress.md) 继续 F16-02，核验默认书架及搜索过滤，补回收站独立分页查询。
+按 [总进度](docs/tasks/progress.md) 继续 F16-03，核对单本恢复和内容摘要冲突。
 
 ## 持续约束
 
