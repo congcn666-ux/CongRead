@@ -1,6 +1,5 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import react from '@vitejs/plugin-react'
 import { build } from 'vite'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -83,13 +82,6 @@ await build({
 })
 
 await build({
-  configFile: false,
-  root: path.join(projectRoot, 'src/renderer'),
-  base: './',
-  plugins: [react()],
-  build: {
-    emptyOutDir: true,
-    outDir: path.join(buildRoot, 'renderer/main_window'),
-    sourcemap: true,
-  },
+  configFile: path.join(projectRoot, 'vite.renderer.config.ts'),
+  build: { emptyOutDir: true },
 })
