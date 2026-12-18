@@ -113,6 +113,19 @@ describe('书架组织 IPC', () => {
       .toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
   })
 
+  it('回收站通过独立 IPC 分页，仅返回软删除的书籍摘要', async () => {
+    const { context, invoke, committed } = await setup()
+    expect(await invoke(library.trashPage, page)).toEqual({ ok: true, value: { items: [], nextCursor: null } })
+    await context.books.softDelete(book.id)
+    expect(await invoke(library.trashPage, page)).toEqual({ ok: true, value: {
+      items: [{ id: book.id, title: book.title, author: null, deletedAt: now }], nextCursor: null,
+    } })
+    const afterBook = `${now}|${book.id}`
+    expect(await invoke(library.trashPage, { ...page, cursor: afterBook })).toEqual({ ok: true, value: { items: [], nextCursor: null } })
+    expect(await invoke(library.trashPage, { ...page, cursor: book.id })).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(committed).not.toHaveBeenCalled()
+  })
+
   it('原子保存状态与标签，删除公用标签后两本书保留，清空标签与进度独立并可跨重启读取', async () => {
     const { context, fixture, dispose, invoke } = await setup()
     const tag = context.tags.create('文学')
@@ -162,6 +175,7 @@ describe('书架组织 IPC', () => {
     const tag = context.tags.create('保留')
     const requests = [
       [library.shelfPage, page],
+      [library.trashPage, page],
       [library.tagPage, page],
       [library.organize, { bookId: book.id, status: 'finished', tagIds: [tag.id] }],
       [library.saveTag, { id: null, name: '新增' }],
@@ -187,6 +201,7 @@ describe('书架组织 IPC', () => {
     cleanups.push(fixture.dispose)
     const { invoke } = register(fixture.directory)
     expect(await invoke(library.shelfPage, page)).toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
+    expect(await invoke(library.trashPage, page)).toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
     expect(await invoke('library:list', undefined)).toEqual({ ok: true, value: [] })
   })
 })

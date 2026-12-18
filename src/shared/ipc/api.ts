@@ -29,6 +29,7 @@ import type {
   SaveTagRequest,
   SaveTagResponse,
   ShelfPageResponse,
+  TrashPageResponse,
   TagPageResponse,
   ReaderOpenRequest,
   ReaderOpenResponse,
@@ -64,6 +65,7 @@ export interface CongReadV1Api {
     list(request: LibraryListRequest): Promise<LibraryListResponse>
     importFiles(request: LibraryImportRequest): Promise<LibraryImportResponse>
     shelfPage(request: PageRequest): Promise<ShelfPageResponse>
+    trashPage(request: PageRequest): Promise<TrashPageResponse>
     tagPage(request: PageRequest): Promise<TagPageResponse>
     organize(request: OrganizeRequest): Promise<OrganizeResponse>
     saveTag(request: SaveTagRequest): Promise<SaveTagResponse>

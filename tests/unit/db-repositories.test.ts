@@ -224,6 +224,31 @@ describe('书籍元数据', () => {
 })
 
 describe('SQLite Repository V2', () => {
+  it('回收站只投影已删除书籍，删除时间相同时按 ID 倒序，恢复游标对应书籍后仍可续页', async () => {
+    const { context } = setup()
+    const page = (cursor: string | null = null) => context.books.trashPage({ cursor, pageSize: 1 })
+    const active = legacyBook()
+    await context.library.add(active)
+    expect(page()).toEqual({ items: [], nextCursor: null })
+    const older = await context.books.create(storedBook({ deletedAt: '2026-09-03T00:00:00.000Z' }))
+    const add = (digit: string) => context.books.create(storedBook({
+      id: digit.repeat(8) + '-3333-4333-8333-333333333333', contentHash: digit.repeat(64),
+      deletedAt: now, author: '作者', description: '不应出现在列表中',
+    }))
+    const lower = await add('3'), higher = await add('4')
+    expect(context.books.shelfPage({ cursor: null, pageSize: 10 }).items.map(item => item.id)).toEqual([active.id])
+    const first = page()
+    expect(first).toEqual({ items: [{ id: higher.book.id, title: '山海', author: '作者', deletedAt: now }],
+      nextCursor: now + '|' + higher.book.id })
+    await context.books.restoreDeleted(higher.book.id)
+    const second = page(first.nextCursor)
+    expect(second.items.map(item => item.id)).toEqual([lower.book.id])
+    expect(page(second.nextCursor)).toEqual({ items: [{ id: older.book.id, title: '山海', author: null,
+      deletedAt: older.book.deletedAt }], nextCursor: null })
+    expect(() => page(active.id)).toThrow()
+    expect(() => context.books.trashPage({ cursor: null, pageSize: 101 })).toThrow()
+  })
+
   it('兼容旧书库 CRUD、排序、摘要查找和参数化文本', async () => {
     const { context, fixture } = setup()
     const injectionTitle = "标题'); DROP TABLE books;--"

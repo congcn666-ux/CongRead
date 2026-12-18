@@ -147,6 +147,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
+  register(V1_IPC_CHANNELS.library.trashPage, organization.trashPage)
   register(V1_IPC_CHANNELS.library.tagPage, organization.tagPage)
   register(V1_IPC_CHANNELS.library.organize, organization.organize)
   register(V1_IPC_CHANNELS.library.saveTag, organization.saveTag)

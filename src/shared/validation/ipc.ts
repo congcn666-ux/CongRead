@@ -1,6 +1,6 @@
 import { isChapterHideRequest, isChapterHiddenPageRequest, isChapterRestoreRequest, hiddenStatusMatches, hiddenPageMatches, chapterMutationMatches } from '../chapters/validation'
 import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, MAX_BOOK_TAGS, normalizeTagName,
-  type BookMetadata, type ShelfBook, type Tag } from '../domain'
+  type BookMetadata, type ShelfBook, type Tag, type TrashBook } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
@@ -70,6 +70,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.library.list
   | typeof V1_IPC_CHANNELS.library.importFiles
   | typeof V1_IPC_CHANNELS.library.shelfPage
+  | typeof V1_IPC_CHANNELS.library.trashPage
   | typeof V1_IPC_CHANNELS.library.tagPage
   | typeof V1_IPC_CHANNELS.library.organize
   | typeof V1_IPC_CHANNELS.library.saveTag
@@ -192,6 +193,17 @@ function isShelfPageRequest(value: unknown): value is PageRequest {
     (value.cursor === null || isPageCursor(value.cursor))
 }
 
+export function isTrashPageRequest(value: unknown): value is PageRequest {
+  if (!isShelfPageRequest(value)) return false
+  if (value.cursor === null) return true
+  const [deletedAt, id, extra] = value.cursor.split('|')
+  return extra === undefined && isTrashTimestamp(deletedAt) && isCanonicalUuidV4(id)
+}
+
+function isTrashTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 24 && isTimestamp(value)
+}
+
 function isTagIds(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= MAX_BOOK_TAGS && Object.keys(value).length === value.length &&
     [...value].every(isIdentifier) && new Set(value).size === value.length
@@ -204,6 +216,12 @@ function isShelfBook(value: unknown): value is ShelfBook {
     (value.lastReadAt === null || isTimestamp(value.lastReadAt)) &&
     (!Object.hasOwn(value, 'coverAssetId') || isIdentifier(value.coverAssetId)) &&
     typeof value.percentage === 'number' && value.percentage >= 0 && value.percentage <= 100 && isTagIds(value.tagIds)
+}
+
+function isTrashBook(value: unknown): value is TrashBook {
+  return isRecord(value) && hasExactKeys(value, ['id', 'title', 'author', 'deletedAt']) &&
+    isCanonicalUuidV4(value.id) && isNonEmptyBoundedString(value.title, MAX_TEXT_SNIPPET_LENGTH) &&
+    isNullableBoundedString(value.author) && isTrashTimestamp(value.deletedAt)
 }
 
 function isTag(value: unknown): value is Tag {
@@ -468,12 +486,18 @@ function isPageResponse<T>(value: unknown, isItem: (candidate: unknown) => candi
     (value.nextCursor === null || isBoundedString(value.nextCursor, MAX_CURSOR_LENGTH))
 }
 
-function shelfPageMatches<T extends { id: string }>(value: unknown, request: PageRequest, isItem: (candidate: unknown) => candidate is T): boolean {
+function shelfPageMatches<T extends { id: string }>(value: unknown, request: PageRequest, isItem: (candidate: unknown) => candidate is T): value is PageResponse<T> {
   return isPageResponse(value, isItem) && value.items.length <= request.pageSize &&
     Object.keys(value.items).length === value.items.length &&
     new Set(value.items.map(({ id }) => id)).size === value.items.length &&
     (value.nextCursor === null || (isPageCursor(value.nextCursor) && value.nextCursor !== request.cursor &&
       value.items.length === request.pageSize))
+}
+
+function trashPageMatches(value: unknown, request: PageRequest): boolean {
+  if (!shelfPageMatches(value, request, isTrashBook)) return false
+  const last = value.items.at(-1)
+  return value.nextCursor === null || (last !== undefined && value.nextCursor === `${last.deletedAt}|${last.id}`)
 }
 
 function annotationsPageMatches(page: PageResponse<AnnotationRecord>, request: unknown): boolean {
@@ -576,6 +600,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.library.shelfPage:
     case V1_IPC_CHANNELS.library.tagPage:
       return isShelfPageRequest(value)
+    case V1_IPC_CHANNELS.library.trashPage:
+      return isTrashPageRequest(value)
     case V1_IPC_CHANNELS.library.organize:
       return isOrganizeRequest(value)
     case V1_IPC_CHANNELS.library.saveTag:
@@ -659,6 +685,8 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
           isNonEmptyBoundedString(candidate.acceptedTaskId, MAX_IDENTIFIER_LENGTH)))
     case V1_IPC_CHANNELS.library.shelfPage:
       return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isShelfBook))
+    case V1_IPC_CHANNELS.library.trashPage:
+      return isTrashPageRequest(request) && isResult(value, (candidate) => trashPageMatches(candidate, request))
     case V1_IPC_CHANNELS.library.tagPage:
       return isShelfPageRequest(request) && isResult(value, (candidate) => shelfPageMatches(candidate, request, isTag))
     case V1_IPC_CHANNELS.library.organize: {

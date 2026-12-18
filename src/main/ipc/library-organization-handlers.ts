@@ -53,6 +53,7 @@ export function libraryOrganizationHandlers(repository: LibraryOrganizationRepos
 
   return {
     shelfPage: handle(library.shelfPage, (repo, request: PageRequest) => repo.shelfPage(request)),
+    trashPage: handle(library.trashPage, (repo, request: PageRequest) => repo.trashPage(request)),
     tagPage: handle(library.tagPage, (repo, request: PageRequest) => repo.tagPage(request)),
     organize: handle(library.organize, (repo, request: OrganizeRequest) => repo.organize(request, committed)),
     saveTag: handle(library.saveTag, (repo, request: SaveTagRequest) => repo.saveTag(request, committed)),

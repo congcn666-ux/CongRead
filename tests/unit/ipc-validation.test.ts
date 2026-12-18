@@ -251,6 +251,33 @@ describe('V1 IPC 运行时校验', () => {
     }
   })
 
+  it('校验回收站复合游标、页边界与书籍摘要结构', () => {
+    const { trashPage } = V1_IPC_CHANNELS.library
+    const request = { cursor: null, pageSize: 1 }
+    const item = { id: '11111111-1111-4111-8111-111111111111', title: '历史', author: null, deletedAt: '2026-12-17T00:00:00.000Z' }
+    const cursor = `${item.deletedAt}|${item.id}`
+    const page = (items: unknown[], nextCursor: string | null = null) => ({ ok: true, value: { items, nextCursor } })
+
+    expect(validateV1IpcRequest(trashPage, request)).toBe(true)
+    expect(validateV1IpcRequest(trashPage, { ...request, cursor })).toBe(true)
+    for (const invalid of [{ cursor: item.id }, { cursor: cursor.replace('.000', '') }, { cursor: cursor.replace('-12-17', '-02-30') },
+      { cursor: cursor.replace('Z|', '+00:00|') }, { cursor: `${cursor}|extra` }, { cursor: `${item.deletedAt}|not-a-uuid` },
+      { pageSize: 0 }, { pageSize: MAX_PAGE_SIZE + 1 }, { includeDeleted: true }]) {
+      expect(validateV1IpcRequest(trashPage, { ...request, ...invalid })).toBe(false)
+    }
+
+    expect(validateV1IpcResponse(trashPage, page([]), request)).toBe(true)
+    expect(validateV1IpcResponse(trashPage, page([item], cursor), request)).toBe(true)
+    expect(validateV1IpcResponse(trashPage, page([item], cursor), { ...request, cursor })).toBe(false)
+    expect(validateV1IpcResponse(trashPage, page([item], cursor), { ...request, pageSize: 2 })).toBe(false)
+    expect(validateV1IpcResponse(trashPage, page([item, item]), { ...request, pageSize: 2 })).toBe(false)
+    for (const invalid of [page([], cursor), page([item], item.id), page([item], cursor.replace('-12-17', '-12-16')),
+      page([{ ...item, id: 'book-1' }]), page([{ ...item, deletedAt: null }]), page([{ ...item, author: false }]),
+      page([{ ...item, originalPath: '/private' }])]) {
+      expect(validateV1IpcResponse(trashPage, invalid, request)).toBe(false)
+    }
+  })
+
   it('校验书籍整理与标签变更，并将成功结果绑定到原请求', () => {
     const { organize, saveTag, deleteTag } = V1_IPC_CHANNELS.library
     const request = { bookId: book.id, status: 'finished', tagIds: ['b', 'a'] }

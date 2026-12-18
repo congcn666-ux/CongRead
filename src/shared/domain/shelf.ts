@@ -6,6 +6,10 @@ export interface ShelfBook extends Pick<BookRecord, 'id' | 'title' | 'author' | 
   tagIds: readonly string[]
 }
 
+export interface TrashBook extends Pick<BookRecord, 'id' | 'title' | 'author'> {
+  deletedAt: string
+}
+
 export interface ShelfQuery {
   statuses: readonly BookStatus[]
   tags: readonly string[] | 'untagged'

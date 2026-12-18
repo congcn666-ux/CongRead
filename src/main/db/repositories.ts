@@ -6,9 +6,9 @@ import { SqliteTagsRepository } from './tags-repository'
 import { SqliteReadingSessions } from './reading-sessions'
 import { SqliteCovers } from './covers'
 import { SqliteImportJobs } from './import-jobs'
-import type { ShelfBook } from '../../shared/domain'
+import type { ShelfBook, TrashBook } from '../../shared/domain'
 import type { PageRequest, PageResponse } from '../../shared/ipc'
-import { MAX_PAGE_SIZE } from '../../shared/validation'
+import { isTrashPageRequest, MAX_PAGE_SIZE } from '../../shared/validation'
 import {
   LOCATOR_SCHEMA_VERSION,
   isEpubLocator,
@@ -335,6 +335,23 @@ function readMetadata(db: DatabaseSync, bookId: string): BookMetadataSnapshot {
 
 export class SqliteBookRepository {
   constructor(private readonly connection: DatabaseConnection, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  trashPage(request: PageRequest): PageResponse<TrashBook> {
+    if (!isTrashPageRequest(request)) throw new AppError('INVALID_REQUEST', '回收站分页参数无效。')
+    const { cursor, pageSize } = request
+    return this.connection.run(db => {
+      const rows = db.prepare(`SELECT id, title, author, deleted_at AS deletedAt FROM books
+        WHERE deleted_at IS NOT NULL ${cursor ? 'AND (deleted_at, id) < (?, ?)' : ''}
+        ORDER BY deleted_at DESC, id DESC LIMIT ?`).all(...(cursor?.split('|') ?? []), pageSize + 1)
+      const items = rows.slice(0, pageSize).map(({ id, title, author, deletedAt }) => {
+        if (typeof id !== 'string' || typeof title !== 'string' ||
+          !(author === null || typeof author === 'string') || !isIsoTimestamp(deletedAt)) return corrupt()
+        return { id, title, author, deletedAt }
+      })
+      const last = items.at(-1)
+      return { items, nextCursor: last && rows.length > pageSize ? `${last.deletedAt}|${last.id}` : null }
+    })
+  }
 
   shelfPage({ cursor, pageSize }: PageRequest): PageResponse<ShelfBook> {
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -680,6 +697,7 @@ export function createSqliteRepositoryContext(
   const tags = new SqliteTagsRepository(connection, now)
   const libraryOrganization: LibraryOrganizationRepositoryContract = {
     shelfPage: request => books.shelfPage(request),
+    trashPage: request => books.trashPage(request),
     tagPage: request => tags.page(request),
     organize: ({ bookId, status, tagIds }, committed) => {
       const changed = connection.transaction(db => {

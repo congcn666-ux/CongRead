@@ -34,6 +34,7 @@ import {
   type SaveTagRequest,
   type SaveTagResponse,
   type ShelfPageResponse,
+  type TrashPageResponse,
   type TagPageResponse,
   type ReaderOpenRequest,
   type ReaderOpenResponse,
@@ -180,6 +181,7 @@ const v1Api: CongReadV1Api = Object.freeze({
     importFiles: (request: LibraryImportRequest): Promise<LibraryImportResponse> =>
       invokeV1<LibraryImportResponse>(V1_IPC_CHANNELS.library.importFiles, request),
     shelfPage: (request: PageRequest) => invokeV1<ShelfPageResponse>(V1_IPC_CHANNELS.library.shelfPage, request),
+    trashPage: (request: PageRequest) => invokeV1<TrashPageResponse>(V1_IPC_CHANNELS.library.trashPage, request),
     tagPage: (request: PageRequest) => invokeV1<TagPageResponse>(V1_IPC_CHANNELS.library.tagPage, request),
     organize: (request: OrganizeRequest) => invokeV1<OrganizeResponse>(V1_IPC_CHANNELS.library.organize, request),
     saveTag: (request: SaveTagRequest) => invokeV1<SaveTagResponse>(V1_IPC_CHANNELS.library.saveTag, request),

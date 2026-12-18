@@ -51,7 +51,7 @@ describe('Preload 白名单契约', () => {
       'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
-    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'saveTag', 'shelfPage', 'tagPage'])
+    expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'importFiles', 'list', 'metadata', 'organize', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
     expect(Object.keys(api.stats).sort()).toEqual(['activity', 'clear', 'summary'])
     expect(Object.keys(api.annotations).sort()).toEqual(['create', 'deleteBookmark', 'deleteMark', 'exportBook', 'list', 'listMarks', 'update'])
@@ -199,6 +199,25 @@ describe('Preload 白名单契约', () => {
 
     electronMock.invoke.mockResolvedValueOnce(ok({ ...organization, bookId: 'other' }))
     await expect(api.organize(organization)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+  })
+
+  it('回收站分页只调用固定通道，并拒绝无效游标和多余的响应字段', async () => {
+    const request = { cursor: null, pageSize: 1 }
+    const book = { id: '11111111-1111-4111-8111-111111111111', title: '历史', author: null, deletedAt: '2026-12-17T00:00:00.000Z' }
+    const response = { ok: true, value: { items: [book], nextCursor: `${book.deletedAt}|${book.id}` } }
+    const { trashPage } = exposedApi().library
+
+    await expect(trashPage({ ...request, cursor: book.id })).resolves.toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    expect(electronMock.invoke).not.toHaveBeenCalled()
+
+    electronMock.invoke.mockResolvedValueOnce(response).mockResolvedValueOnce({ ...response, value: {
+      ...response.value, items: [{ ...book, originalPath: '/private' }],
+    } })
+    await expect(trashPage(request)).resolves.toEqual(response)
+    await expect(trashPage(request)).resolves.toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [V1_IPC_CHANNELS.library.trashPage, request], [V1_IPC_CHANNELS.library.trashPage, request],
+    ])
   })
 
   it('切换和退出全屏只发送固定通道，不转发窗口参数', () => {
