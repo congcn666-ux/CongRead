@@ -14,7 +14,7 @@
 - [x] `F19-05` 净化 HTML/CSS：移除脚本、表单、内联事件、危险协议和远程资源。（实现：`d4cc2f5`）基于白名单净化 XHTML 并重写 `data-epub-id`/安全内部跳转与包内光栅图片；CSS 词法分析阻断转义、`@import`/`@font-face`/`url()`/危险函数与属性并加作用域隔离。专项 85 项及完整验证通过。
 - [x] `F19-06` 生成可见文字 SearchDocument、层级目录与 CFI/spine Locator。（实现：`0085e0c`）实现 EPUB CFI 解析/格式化、净化可见文字提取与原始字符偏移映射、SearchDocument 构建、多级目录树（支持缺锚点/空目录兜底）及 ID/TextQuote 重定位。专项 90 项及完整验证通过。
 - [x] `F19-07` 实现 EPUB 可重排渲染与资源加载，保持 Renderer 沙箱和严格 CSP。（实现：`f9586bb`）新增 `congread-epub://` 受控光栅图片协议、`EpubBookStore` LRU 隔离读取、`EpubFormatAdapter` 适配器、`EpubReflowView` 可重排组件及渲染端二次节点防御，并强化 `index.html` 严格 CSP 与主进程沙箱。专项 97 项及完整验证通过。
-- [ ] `F19-08` 接入滚动、目录、搜索、书签、批注、进度和重启续读。
+- [x] `F19-08` 接入滚动、目录、搜索、书签、批注、进度和重启续读。（实现：`8a5a84e`）打通 EPUB 导入/去重/恢复/内嵌封面提取、FTS5 单书与全库搜索索引、书签/划线/笔记 CRUD 与导出、多级目录、CFI 进度持久化与重启续读，以及 `ReaderPage` / `EpubChapterPanel` / `EpubReflowView` 阅读交互。全栈集成、组件测试及完整验证（2462 项 Vitest、文档、85 项桌面 E2E、搜索基准）全部通过。
 - [ ] `F19-09` 实现损坏、加密、不兼容和资源缺失的用户状态，不留下半导入记录。
 - [ ] `F19-10` 对样本矩阵执行安全、集成和跨功能端到端回归。
 

@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-07](docs/tasks/f19-epub.md)，实现 `f9586bb`。
+分支 `codex/f19-epub` 已完成 [F19-08](docs/tasks/f19-epub.md)，实现 `8a5a84e`。
 
 ## 工作现场
 
-`asset-protocol.ts`、`store.ts`、`adapter.ts` 与 `EpubReflowView.tsx` / `safe-dom.ts` 已就绪，主进程注册受控 `congread-epub://` 只读图片协议，Renderer 保持沙箱与强化 CSP。
+完成 EPUB 全链路接入：导入/去重/恢复/内置封面提取、真实 `EpubLocator` 进度持久化与重启续读、FTS5 单书与全库搜索索引、书签/划线/笔记 CRUD 与导出（通过 `EpubAnnotationSource` 依赖注入保持 `db/` 零第三方依赖），以及 `ReaderPage` + `EpubChapterPanel` + `EpubReflowView` 完整阅读界面。
 
 ## 验证与阻塞
 
-EPUB 专项 97 项及 npm run verify 通过（2460 项 Vitest、文档、85 项桌面测试和搜索基准）。
+F19-08 专项/集成测试及完整 `npm run verify` 全部通过（191 文件 2462 项 Vitest、文档测试、85 项 Electron E2E 及搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-08 接入 EPUB 完整导入与阅读闭环（滚动、目录、搜索、书签、批注、进度和重启续读），待运行专项及 npm run verify。
+推进 F19-09（损坏、加密、不兼容和资源缺失的用户状态，不留下半导入记录），待运行专项及 npm run verify。
 
 ## 持续约束
 
