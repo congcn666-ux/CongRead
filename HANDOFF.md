@@ -2,21 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf` 正在实现 [F21-02](docs/tasks/f21-pdf.md)，前项实现 `e0a1287`。
+分支 `codex/f21-pdf` 准备实现 [F21-04](docs/tasks/f21-pdf.md)，前项实现 `5750120`。
 
 ## 工作现场
 
-F21-02 [样本说明](tests/fixtures/pdf/README.md)。八类自建 PDF 已用 [PDF.js 引擎](docs/pdf-electron44.md)在未打包版与 ASAR 验证。打包宿主用 Node 24.19.0。
+F21-03 已完成 PDF 有界文件头探测与 `ImportSource` 契约校验（[probe.ts](src/main/formats/pdf/probe.ts)）、页数/Info-XMP 元数据降级/直接与命名目标层级目录与外链过滤/稳定错误映射（[inspection.ts](src/shared/pdf/inspection.ts)）、引擎摘要入口（[engine.ts](src/renderer/features/pdf/engine.ts)）以及单元与真实引擎端到端测试（[pdf-inspection.test.ts](tests/unit/pdf-inspection.test.ts)、[pdf-engine.spec.ts](tests/e2e/pdf-engine.spec.ts)）。
 
 ## 验证与阻塞
 
-F21-02 完整 npm run verify 通过，含类型检查、2505 项 Vitest、文档、95 项 Electron E2E 和搜索基准。结构单测 9 项，未打包与 ASAR 专项各 2 项通过。
-
-
+F21-03 完整 `npm run verify` 通过：类型检查通过，Vitest 198 文件 2,528 项全部通过（含 23 项新增 PDF 探测/解析/错误映射单测），`npm run test:docs` 通过，Electron 端到端 96 项全部通过（含 3 项真实 PDF.js 专项测试，覆盖命名目标、XMP 降级与加密文档映射），搜索基准 8 组查询全部通过。
 
 ## 下一步
 
-F21-03 实现 PDF 文件头探测、页数、元数据和目录解析及稳定错误映射。专项及 npm run verify 待运行。
+实现 [F21-04](docs/tasks/f21-pdf.md)：按需页面画布渲染，只加载可见页附近并取消缩放后的过期任务。设计并实现可视化页面视口调度、渲染任务取消（含缩放/翻页后中断旧 `RenderTask` 并静默吞掉 `RenderingCancelledException`）、仅渲染可见页及其邻近缓冲页，补齐单元/组件与真实 Electron 端到端测试。
 
 ## 持续约束
 
@@ -25,4 +23,3 @@ F21-03 实现 PDF 文件头探测、页数、元数据和目录解析及稳定�
 用户明确授权将 F15、F16 及后续验证通过的模块分支同步到 GitHub 的 congcn666-ux/CongRead。每项提交后按 AGENTS.md 推送并核对。
 
 减少冗余防御性代码。Electron 测试窗口保持在焦点窗口下一层，不抢焦点。公开仓库排除用户数据和构建产物。按 [项目规则](AGENTS.md) 更新现场。
-
