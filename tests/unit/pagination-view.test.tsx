@@ -1,4 +1,6 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { createRef } from 'react'
+import type { ReaderViewHandle } from '../../src/renderer/features/pagination'
+import { act, fireEvent, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CongReadApi } from '../../src/shared/ipc-contract'
 import { DEFAULT_READER_SETTINGS, type Book, type BookContent } from '../../src/shared/models'
@@ -27,6 +29,7 @@ function createTxtContent(): BookContent {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   useAppStore.setState({
     ...DEFAULT_READER_SETTINGS,
     page: 'library',
@@ -40,7 +43,7 @@ afterEach(() => {
 })
 
 describe('F20-02 分页视图与零页码持久化约束', () => {
-  it('分页模式展示动态页码且进度持久化不包含任何临时页码字段', async () => {
+  function setup() {
     const content = createTxtContent()
     const updateProgress = vi.fn(async (input: unknown) => ({
       ok: true as const,
@@ -71,7 +74,38 @@ describe('F20-02 分页视图与零页码持久化约束', () => {
       error: null,
     })
 
-    render(<ReaderPage onOpenTheme={vi.fn()} />)
+    const ref = createRef<ReaderViewHandle>()
+    render(<ReaderPage ref={ref} onOpenTheme={vi.fn()} />)
+    return { ref, updateProgress }
+  }
+
+  it('F20-03 短末页补白、连续翻页和首尾边界通过同一个 Locator 句柄操作', async () => {
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(450)
+    const { ref } = setup()
+    const next = await screen.findByRole('button', { name: '下一页' }) as HTMLButtonElement
+    const prev = screen.getByRole('button', { name: '上一页' }) as HTMLButtonElement
+    await waitFor(() => expect(next.disabled).toBe(false))
+    const el = screen.getByTestId('reader-scroll')
+    expect(prev.disabled).toBe(true)
+    expect(ref.current!.previous()).toBe(false)
+    fireEvent.click(next)
+    expect(el.scrollTop).toBe(200)
+    act(() => { expect(ref.current!.next()).toBe(true) })
+    expect(el.scrollTop).toBe(400)
+    expect(el.querySelector<HTMLElement>('[data-page-spacer]')?.style.height).toBe('150px')
+    expect(next.disabled).toBe(true)
+    expect(ref.current!.next()).toBe(false)
+    expect(ref.current!.getCurrentLocator()).toMatchObject({ format: 'txt', offset: createTxtContent().text.length })
+    fireEvent.click(prev)
+    expect(el.scrollTop).toBe(200)
+    act(() => { ref.current!.previous() })
+    expect(el.scrollTop).toBe(0)
+    expect(ref.current!.getCurrentLocator()).toMatchObject({ format: 'txt', offset: 0 })
+  })
+
+  it('分页模式展示动态页码且进度持久化不包含任何临时页码字段', async () => {
+    const { updateProgress } = setup()
     const footer = await screen.findByTestId('reader-page-footer')
     expect(footer.textContent).toMatch(/第 \d+ \/ \d+ 页/)
     const scroll = screen.getByTestId('reader-scroll')

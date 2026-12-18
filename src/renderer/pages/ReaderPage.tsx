@@ -2,11 +2,11 @@ import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
 import { AnnotationPanel, type AnnotationPanelTarget } from '../features/annotations/AnnotationPanel'
 import { markOffset, useReaderMarks } from '../features/annotations/useReaderMarks'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
+import { memo, useImperativeHandle, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
-import { createEpubLocator, type EpubLocator, type Locator } from '../../shared/locator'
+import { createTxtLocator, createEpubLocator, type EpubLocator, type Locator } from '../../shared/locator'
 import type { BookContent, Result, SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize, resolveEffectiveReadingMode } from '../../shared/models'
@@ -18,7 +18,7 @@ import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
 import { EpubChapterPanel } from '../features/epub/EpubChapterPanel'
 import { EpubReflowView, type EpubReflowHandle } from '../features/epub/EpubReflowView'
-import { useReflowPagination } from '../features/pagination'
+import { type ReaderViewHandle, useReflowPagination } from '../features/pagination'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
@@ -59,7 +59,7 @@ function visibleLineOffset(scroll: HTMLElement, index: number): number | null {
   return low
 }
 
-export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenTheme(): void }) {
+export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpenTheme(): void; ref?: Ref<ReaderViewHandle> }) {
   const {
     selectedBookId,
     fontFamily,
@@ -731,6 +731,31 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     return saveProgress()
   }, [content, publishChapterPosition, saveProgress])
 
+  const turnPage = (direction: 1 | -1) => {
+    if (!pagination.turn(direction)) return false
+    exactAnchorRef.current = false
+    handleScroll()
+    return true
+  }
+
+  useImperativeHandle(ref, () => ({
+    async goTo(locator: Locator) {
+      if (!content) return
+      if (content.epub) {
+        if (locator.format === 'epub' && content.epub.chapters[locator.spineIndex]) await navigateEpubLocator(locator)
+      } else if (locator.format === 'txt' && locator.offset >= 0 && locator.offset <= content.text.length) {
+        await moveToOffset(locator.offset, content.text.length)
+      }
+    },
+    getCurrentLocator: () => content?.epub && pendingEpubLocatorRef.current
+      ? pendingEpubLocatorRef.current
+      : createTxtLocator(pendingAnchorRef.current, content?.text.length ?? 0),
+    next: () => turnPage(1),
+    previous: () => turnPage(-1),
+    getSelection: () => window.getSelection(),
+    getPaginationState: () => isPaged ? pagination.snapshot : null,
+  }))
+
   const captureSearchNavigation: CaptureSearchNavigation = () => {
     const position = chapterPositionSource.getSnapshot()
     if (!position || !content || content.book.id !== position.bookId) return null
@@ -1008,10 +1033,15 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
             )
           })}
         </article>
+        {isPaged && <div aria-hidden="true" data-page-spacer="" style={{ height: pagination.tailSpace }} />}
       </div>
       {isPaged && pagination.snapshot && (
         <footer className="reader-page-footer" data-testid="reader-page-footer" role="status" aria-live="polite">
+          <button type="button" disabled={pagination.snapshot.calculating || pagination.snapshot.atStart}
+            onClick={() => turnPage(-1)}>上一页</button>
           <span>第 {pagination.snapshot.currentPage} / {pagination.snapshot.totalPages} 页</span>
+          <button type="button" disabled={pagination.snapshot.calculating || pagination.snapshot.atEnd}
+            onClick={() => turnPage(1)}>下一页</button>
         </footer>
       )}
       </div>

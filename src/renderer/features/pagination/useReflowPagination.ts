@@ -5,12 +5,18 @@ import {
   buildPaginationSnapshot,
   collectVerticalBoxesInRange,
   computePageBreakAt,
+  computePreviousPageStart,
   computePageBreaksFromBoxes,
   findPageIndexForTop,
 } from './engine'
 import type { PageSlice, PaginationSnapshot } from './types'
 
 const MAX_EXACT_PAGINATION_HEIGHT = 120_000
+
+// Exclude the last page spacer so repeated measurements never create extra pages.
+function documentHeight(el: HTMLElement) {
+  return el.scrollHeight - (el.querySelector<HTMLElement>('[data-page-spacer]')?.offsetHeight ?? 0)
+}
 
 export interface UseReflowPaginationOptions {
   readonly enabled: boolean
@@ -26,6 +32,8 @@ export interface ReflowPaginationController {
   readonly exactPagesRef: RefObject<readonly PageSlice[] | null>
   readonly bottomClipPx: number
   readonly viewportHeightPx: number
+  readonly tailSpace: number
+  turn(direction: 1 | -1): boolean
   recompute(): void
   syncToScrollTop(scrollTop: number): PaginationSnapshot | null
   cancelPending(): void
@@ -43,6 +51,7 @@ export function useReflowPagination({
   if (!schedulerRef.current) schedulerRef.current = new PaginationScheduler()
 
   const exactPagesRef = useRef<readonly PageSlice[] | null>(null)
+  const [tailSpace, setTailSpace] = useState(0)
   const [snapshot, setSnapshot] = useState<PaginationSnapshot | null>(null)
   const [viewportHeightPx, setViewportHeightPx] = useState(0)
 
@@ -53,7 +62,7 @@ export function useReflowPagination({
     generation: number,
   ): PaginationSnapshot => {
     const viewportHeight = Math.max(1, scroll.clientHeight)
-    const contentHeight = Math.max(viewportHeight, scroll.scrollHeight)
+    const contentHeight = Math.max(viewportHeight, documentHeight(scroll))
     if (exactPages && exactPages.length > 0) {
       return buildPaginationSnapshot({
         scrollTop,
@@ -100,7 +109,7 @@ export function useReflowPagination({
       : buildPaginationSnapshot({
         scrollTop: scroll.scrollTop,
         viewportHeight: initialViewport,
-        contentHeight: Math.max(initialViewport, scroll.scrollHeight),
+        contentHeight: Math.max(initialViewport, documentHeight(scroll)),
         calculating: true,
         generation: scheduler.currentGeneration + 1,
       }))
@@ -110,7 +119,7 @@ export function useReflowPagination({
       const el = scrollRef.current
       if (!el) return null
       const viewportHeight = Math.max(1, el.clientHeight)
-      const contentHeight = Math.max(viewportHeight, el.scrollHeight)
+      const contentHeight = Math.max(viewportHeight, documentHeight(el))
       setViewportHeightPx(viewportHeight)
 
       // Bounded documents (EPUB or moderate-length TXT) compute exact full page slices;
@@ -123,6 +132,8 @@ export function useReflowPagination({
       }
       if (isCancelled()) return null
 
+      const last = exactPages?.[exactPages.length - 1]
+      setTailSpace(last ? Math.max(0, Math.ceil(last.startTop + viewportHeight - contentHeight)) : 0)
       exactPagesRef.current = exactPages
       const next = measureCurrentSnapshot(el, el.scrollTop, exactPages, generation)
       setSnapshot(next)
@@ -156,6 +167,30 @@ export function useReflowPagination({
     setSnapshot(next)
     return next
   }, [enabled, measureCurrentSnapshot, scrollRef])
+
+  const turn = (direction: 1 | -1) => {
+    const el = scrollRef.current
+    if (!enabled || !el || !snapshot || snapshot.calculating) return false
+    const top = el.scrollTop
+    const pages = exactPagesRef.current
+    let target: number
+    if (pages) {
+      const page = pages[findPageIndexForTop(pages, top) + direction]
+      if (!page) return false
+      target = page.startTop
+    } else {
+      const height = el.clientHeight
+      const boxes = collectVerticalBoxesInRange(el, Math.max(0, top - height), top + height * 2)
+      target = direction > 0
+        ? computePageBreakAt(boxes, top, height, el.scrollHeight).nextStart
+        : computePreviousPageStart(boxes, top, height)
+      target = Math.min(target, Math.max(0, el.scrollHeight - height))
+    }
+    el.scrollTop = Math.round(target)
+    if (el.scrollTop === top) return false
+    syncToScrollTop(el.scrollTop)
+    return true
+  }
 
   const cancelPending = useCallback(() => {
     schedulerRef.current?.cancel()
@@ -201,6 +236,8 @@ export function useReflowPagination({
 
   return {
     snapshot,
+    turn,
+    tailSpace,
     exactPagesRef,
     bottomClipPx,
     viewportHeightPx,
