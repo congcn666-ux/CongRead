@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f20-pagination` 已完成 [F20-08](docs/tasks/f20-pagination.md)，实现 `2af493a`。下一模块 [F21-01](docs/tasks/f21-pdf.md)。
+分支 `codex/f21-pdf` 接续 [F21-02](docs/tasks/f21-pdf.md)，前项实现 `e0a1287`。
 
 ## 工作现场
 
-F20 已完成，跨章翻页保留指定 CFI，长段采用字符偏移。真实 TXT 和 EPUB 导航、切换模式、重启及十万行分页验证通过。
+[PDF.js 引擎](docs/pdf-electron44.md)开发与 ASAR 均验证通过。系统 Node 24.16.x 被项目打包门禁拒绝，临时用 24.19.0 打包。阅读器自动重排误取消搜索跳转另行修复（`b9cc512`）。
 
 ## 验证与阻塞
 
-F20-08 完整 npm run verify 通过，含类型检查、2496 项 Vitest、文档、92 项 Electron E2E 和搜索基准。
+F21-01 完整 npm run verify 通过，含类型检查、2496 项 Vitest、文档、94 项 Electron E2E 和搜索基准。分页专项三轮 15 项通过。
 
 
 
 ## 下一步
 
-确认同步后在 codex/f21-pdf 开始 F21-01，验证 PDF 引擎在开发和打包环境可用，记录 worker/CSP 配置。专项及 npm run verify 待运行。
+F21-02 建立文字、扫描、目录、嵌入字体、旋转、大页数、损坏及脚本 PDF 样本。专项及 npm run verify 待运行。
 
 ## 持续约束
 
