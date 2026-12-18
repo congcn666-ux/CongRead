@@ -249,13 +249,15 @@ async function collectCoverFiles(
 }
 
 /** Collects a consistent DB snapshot, books, and covers into a temporary .congread-backup archive with streaming SHA-256 digests. */
-export async function collectBackupToTempArchive(options: BackupStagingOptions): Promise<StagedBackupArchive> {
+export async function collectBackupToTempArchive(options: BackupStagingOptions,
+  purpose: 'export' | 'local' = 'export'): Promise<StagedBackupArchive> {
   const { userDataPath, connection, appVersion, signal, onProgress } = options
   const now = options.now ?? (() => new Date().toISOString())
   checkAbort(signal)
 
   const stagingRoot = options.stagingRoot ?? path.join(userDataPath, 'backup-staging')
   await mkdir(stagingRoot, { recursive: true, mode: 0o700 })
+  await assertRegularDirectory(stagingRoot)
   const tempDir = path.join(stagingRoot, `${randomUUID()}.tmp`)
   await mkdir(tempDir, { recursive: true, mode: 0o700 })
 
@@ -269,7 +271,7 @@ export async function collectBackupToTempArchive(options: BackupStagingOptions):
 
   try {
     onProgress?.({ completedUnits: 0, totalUnits: 3, phase: 'snapshot' })
-    await createDatabaseSnapshot(connection, snapshotPath, signal, 'export')
+    await createDatabaseSnapshot(connection, snapshotPath, signal, purpose)
     checkAbort(signal)
 
     onProgress?.({ completedUnits: 1, totalUnits: 3, phase: 'collect' })

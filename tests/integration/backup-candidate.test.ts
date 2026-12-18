@@ -10,6 +10,7 @@ import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { BookImportService } from '../../src/main/services/book-import-service'
 import { prepareRestoreCandidate } from '../../src/main/services/backup/candidate'
 import { saveBackup } from '../../src/main/services/backup/save'
+import { createRollbackSnapshot, prepareRestoreSession } from '../../src/main/services/backup/restore-session'
 
 let root: string, profile: string, scratch: string, target: string
 let connection: DatabaseConnection
@@ -29,6 +30,60 @@ afterEach(async () => {
 async function exportCandidate() {
   await saveBackup({ connection, userDataPath: profile, appVersion: '0.3.0' }, target, () => {})
 }
+
+it('F18-06 候选通过后快照当前书库，跨连接重开可读且保留本机来源、设置与正文', async () => {
+  const context = createSqliteRepositoryContext(connection)
+  const options = { connection, userDataPath: profile, appVersion: '0.3.0' }
+  await writeFile(target, '损坏')
+  await expect(prepareRestoreSession(target, options)).rejects.toThrow()
+  expect(await readdir(profile)).not.toContain('restore-snapshots')
+  await exportCandidate()
+  const source = path.join(root, '旧书.txt')
+  await writeFile(source, '第一章\n原始内容。')
+  const book = await new BookImportService(profile, context.library).import(source)
+  await context.settings.update({ fontSize: 23 })
+  const { candidate, snapshot } = await prepareRestoreSession(target, options)
+  try {
+    expect(candidate.sourceManifest.counts.books).toBe(0)
+    expect(snapshot.manifest.counts.books).toBe(1)
+    connection.close()
+    const rollback = await prepareRestoreCandidate(snapshot.archivePath)
+    try {
+      const copy = new DatabaseConnection(rollback.databasePath, 1000, 'DELETE').open()
+      try {
+        expect(copy.database.prepare('SELECT original_path FROM books').get()).toMatchObject({ original_path: source })
+        expect(copy.database.prepare('SELECT font_size FROM reader_settings').get()).toMatchObject({ font_size: 23 })
+      } finally { copy.close() }
+      expect(await readFile(path.join(rollback.root, 'books', book.id, 'content.txt'), 'utf8')).toBe('第一章\n原始内容。')
+    } finally { await rollback.cleanup() }
+  } finally {
+    await candidate.cleanup()
+    await snapshot.cleanup()
+  }
+  expect(await readdir(path.join(profile, 'restore-snapshots'))).toEqual([])
+})
+
+it('F18-06 取消或快照回读失败时终止恢复，不发布新快照、不删除旧快照', async () => {
+  const context = createSqliteRepositoryContext(connection)
+  const options = { connection, userDataPath: profile, appVersion: '0.3.0' }
+  await exportCandidate()
+  const previous = await createRollbackSnapshot(options)
+  const folder = path.dirname(previous.archivePath)
+  const before = await readFile(previous.archivePath)
+  const controller = new AbortController()
+  await expect(prepareRestoreSession(target, { ...options, signal: controller.signal,
+    onProgress: progress => { if (progress.phase === 'finalize') controller.abort() },
+  })).rejects.toThrow()
+  const source = path.join(root, '原文.txt')
+  await writeFile(source, '第一章\n完好正文。')
+  const book = await new BookImportService(profile, context.library).import(source)
+  const content = path.join(profile, 'books', book.id, 'content.txt')
+  await writeFile(content, '摘要不符')
+  await expect(prepareRestoreSession(target, options)).rejects.toThrow(/正文摘要/)
+  expect(await readFile(content, 'utf8')).toBe('摘要不符')
+  expect(await readdir(folder)).toEqual([path.basename(previous.archivePath)])
+  expect(before.equals(await readFile(previous.archivePath))).toBe(true)
+})
 
 it.each([1, 2, 3, 4])('仅迁移隔离副本 v%i，保留来源库及归档字节', async version => {
   migrateDatabase(connection, DATABASE_MIGRATIONS.slice(0, version))
