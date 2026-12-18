@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f20-pagination` 接续 [F20-03](docs/tasks/f20-pagination.md)，前项实现 `d369f20`。
+分支 `codex/f20-pagination` 接续 [F20-04](docs/tasks/f20-pagination.md)，前项实现 `a0e07bb`。
 
 ## 工作现场
 
-已完成 F20-02 动态分页核心引擎（`src/renderer/features/pagination/`）：基于容器视口尺寸与排版行盒计算页断点与裁剪高度、支持可取消的分片计算、并在 `ReaderPage` 接入 `paged` 视口与页码状态条，不将易失页码写入领域数据。
+F20-03 已接入翻页按钮、末页补白和 Locator 句柄。短末页使用模拟布局验证，真实窗口分页专项留待 F20-07/08。
 
 ## 验证与阻塞
 
-F20-02 完整 npm run verify 通过，含类型检查、2492 项 Vitest、文档、88 项 Electron E2E 和搜索基准。
+F20-03 完整 npm run verify 通过，含类型检查、2493 项 Vitest、文档、88 项 Electron E2E 和搜索基准。
 
 
 
 ## 下一步
 
-F20-03 实现上下页与边界状态，保持 Locator 接口。专项测试及 npm run verify 待运行。
+F20-04 统一键盘、点击区域与滚轮翻页，处理输入焦点。专项及 npm run verify 待运行。
 
 ## 持续约束
 
