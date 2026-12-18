@@ -1,6 +1,7 @@
 import { getDocument, PDFWorker, version } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { assertPdfHeader, pdfError, readPdfSummary } from '../../../shared/pdf/inspection'
+export * from './renderer'
 
 export const pdfEngineVersion = version
 

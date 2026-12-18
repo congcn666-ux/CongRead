@@ -219,3 +219,116 @@ test('PDF 摘要保留层级与零基页码，损坏文档映射稳定错误并�
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
   } finally { await app.close() }
 })
+
+test('按需渲染仅加载千页文档可见页附近，缩放取消过期任务且旋转页尺寸准确', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const result = await page.evaluate(async ({ largeSource, rotatedSource }) => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+
+      const waitUntil = async (predicate: () => boolean, timeoutMs = 10_000) => {
+        const deadline = performance.now() + timeoutMs
+        while (!predicate()) {
+          if (performance.now() > deadline) throw new Error('等待按需 PDF 渲染超时')
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      }
+
+      const largeSession = engine.openPdf(new TextEncoder().encode(largeSource))
+      let largeResult: Record<string, unknown>
+      try {
+        const doc = await largeSession.ready
+        const loadedPages: number[] = []
+        const trackedDoc: import('../../src/renderer/features/pdf/renderer').PdfDocumentLike<any> = {
+          numPages: doc.numPages,
+          getPage(pageNumber: number) {
+            loadedPages.push(pageNumber)
+            return doc.getPage(pageNumber)
+          },
+        }
+        const controller = new engine.PdfPageRenderController(trackedDoc, {
+          scale: 1,
+          devicePixelRatio: 1,
+          overscan: 1,
+          maxConcurrentRenders: 2,
+        })
+        const canvases = new Map<number, HTMLCanvasElement>()
+        const attachWindow = (indices: number[]) => {
+          for (const index of indices) {
+            let canvas = canvases.get(index)
+            if (!canvas) {
+              canvas = document.createElement('canvas')
+              canvases.set(index, canvas)
+            }
+            controller.attachCanvas(index, canvas)
+          }
+        }
+
+        attachWindow([498, 499, 500])
+        controller.setWindow([499], 1)
+        await waitUntil(() =>
+          [498, 499, 500].every(index => controller.getPageState(index).status === 'rendered'),
+        )
+        const initialLoaded = [...new Set(loadedPages)].sort((a, b) => a - b)
+
+        // 快速连续缩放：触发旧缩放渲染取消并最终收敛至 2.5 倍尺寸（450 x 250）
+        controller.setScale(1.5, 1)
+        controller.setScale(2.0, 1)
+        controller.setScale(2.5, 1)
+        await waitUntil(() =>
+          [498, 499, 500].every(index =>
+            controller.getPageState(index).status === 'rendered' &&
+            controller.getPageState(index).scale === 2.5,
+          ),
+        )
+        const zoomedCanvas = canvases.get(499)!
+        const zoomedSize = [zoomedCanvas.width, zoomedCanvas.height]
+        const cancelledAfterZoom = controller.getStats().cancelledCount
+
+        // 视口跳转至第 100 页附近，清理原 500 页画布并只加载 99/100/101
+        attachWindow([98, 99, 100])
+        controller.setWindow([99], 1)
+        await waitUntil(() =>
+          [98, 99, 100].every(index => controller.getPageState(index).status === 'rendered'),
+        )
+        const clearedOldSize = [canvases.get(499)!.width, canvases.get(499)!.height]
+        const totalLoaded = [...new Set(loadedPages)].sort((a, b) => a - b)
+        controller.dispose()
+
+        largeResult = { initialLoaded, zoomedSize, cancelledAfterZoom, clearedOldSize, totalLoaded }
+      } finally {
+        await largeSession.close()
+      }
+
+      const rotatedSession = engine.openPdf(new TextEncoder().encode(rotatedSource))
+      let rotatedSize: number[]
+      try {
+        const doc = await rotatedSession.ready
+        const controller = new engine.PdfPageRenderController(doc, { scale: 2, devicePixelRatio: 1, overscan: 0 })
+        const canvas = document.createElement('canvas')
+        controller.attachCanvas(0, canvas)
+        controller.setWindow([0], 0)
+        await waitUntil(() => controller.getPageState(0).status === 'rendered')
+        rotatedSize = [canvas.width, canvas.height]
+        controller.dispose()
+      } finally {
+        await rotatedSession.close()
+      }
+
+      return { largeResult, rotatedSize }
+    }, { largeSource: pdfFixture('large'), rotatedSource: pdfFixture('rotated') })
+
+    expect(result.largeResult).toEqual({
+      initialLoaded: [499, 500, 501],
+      zoomedSize: [450, 250],
+      cancelledAfterZoom: expect.any(Number),
+      clearedOldSize: [0, 0],
+      totalLoaded: [99, 100, 101, 499, 500, 501],
+    })
+    expect((result.largeResult as { cancelledAfterZoom: number }).cancelledAfterZoom).toBeGreaterThanOrEqual(1)
+    expect(result.rotatedSize).toEqual([200, 360])
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
+  } finally { await app.close() }
+})

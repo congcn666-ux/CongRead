@@ -1,0 +1,71 @@
+.pdf-viewport {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 16px;
+  color: var(--color-text);
+  background: var(--color-canvas);
+}
+
+.pdf-viewport-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+.pdf-page-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-shadow) 14%, transparent);
+  overflow: hidden;
+}
+
+.pdf-page-canvas {
+  display: block;
+}
+
+.pdf-page-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.pdf-page-status-error {
+  color: var(--color-error);
+  background: var(--color-error-surface);
+  border: 1px solid var(--color-error-border);
+}
+
+.pdf-page-retry {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--color-control-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pdf-page-retry:hover {
+  background: var(--color-hover);
+}
+
+.pdf-page-retry:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
