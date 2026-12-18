@@ -26,6 +26,10 @@ it('选择的封面不跨窗口或书籍，保存失败可重试，成功后禁�
   expect(await handler(event, { bookId, action: 'choose' })).toEqual({ ok: true, value: null })
   expect(await handler({ sender: {} } as IpcMainInvokeEvent, request)).toMatchObject({ ok: false })
   expect(await handler(event, { ...request, bookId: '22222222-2222-4222-8222-222222222222' })).toMatchObject({ ok: false })
+  for (const metadata of [{ title: '字'.repeat(1001) }, { author: '字'.repeat(1001) }, { description: '字'.repeat(100_001) }]) {
+    expect(await handler(event, { ...request, metadata: { ...request.metadata, ...metadata } }))
+      .toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+  }
   expect(mocks.replace).not.toHaveBeenCalled()
   mocks.replace.mockRejectedValueOnce(new Error('/private/forbidden'))
   const failed = await handler(event, request)

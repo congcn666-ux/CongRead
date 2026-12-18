@@ -65,12 +65,21 @@ it('写入完成后 SQLite 提交失败则清理新文件并保留原封面和�
   const { store, root, context } = await setup()
   await store.replace(id, cover)
   const before = await readdir(root)
+  const original = context.covers.current(id)
+  const metadata = { title: '变更', author: '新作者', description: '新简介' }
+  const previous = context.books.metadata(id)
   fixture.connection.database.exec(`CREATE TRIGGER fail_cover AFTER UPDATE OF cover_asset_id ON books
     BEGIN SELECT RAISE(ABORT, 'test'); END`)
-  await expect(store.replace(id, cover, { title: '变更', author: null, description: null })).rejects.toThrow()
+  await expect(store.replace(id, cover, metadata)).rejects.toThrow()
   expect(await readdir(root)).toEqual(before)
   expect(await store.thumbnail(id)).toEqual(thumbnail)
-  expect(context.books.metadata(id).current.title).toBe('原名')
+  expect(context.books.metadata(id)).toEqual(previous)
+  expect(context.covers.current(id)).toEqual(original)
+  fixture.connection.database.exec('DROP TRIGGER fail_cover')
+  await store.replace(id, cover, metadata)
+  expect(context.books.metadata(id).current).toEqual(metadata)
+  expect(context.covers.current(id)).not.toEqual(original)
+  expect(await readdir(root)).toHaveLength(2)
 })
 
 it('受控路径被联接替换时不允许向外写文件', async () => {

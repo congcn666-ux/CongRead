@@ -111,8 +111,14 @@ test('在书架编辑书籍信息和透明封面，移走原图并重启后仍�
     await expectLoadedImage(page.locator('.book-cover img'))
     expect(await page.locator('.book-cover img').evaluate(element => {
       const image = element as HTMLImageElement
-      return [image.naturalWidth, image.naturalHeight]
-    })).toEqual([222, 294])
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      const alpha = (x: number, y: number) => context.getImageData(x, y, 1, 1).data[3]
+      return [canvas.width, canvas.height, alpha(0, 0), alpha(111, 147)]
+    })).toEqual([222, 294, 0, 255])
   } finally { await app.close() }
 
   await rename(cover, movedCover)

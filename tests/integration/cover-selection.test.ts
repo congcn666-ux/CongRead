@@ -51,6 +51,22 @@ it('扩展名不符、伪造图片、超大文件和异常尺寸均不启动解�
   expect(mock.decode).not.toHaveBeenCalled()
 })
 
+it('PNG 文件头允许临界尺寸，拒绝伪装为静态图片的动画和重复头', async () => {
+  for (const [width, height] of [[8192, 1], [4000, 2000]] as const) {
+    const header = Buffer.from(png)
+    header.writeUInt32BE(width, 16)
+    header.writeUInt32BE(height, 20)
+    expect(inspectCover(header, '.png')).toMatchObject({ width, height })
+  }
+  for (const type of ['acTL', 'IHDR']) {
+    const extra = Buffer.from(png.subarray(8, 33))
+    extra.write(type, 4)
+    await choose('静态.png', Buffer.concat([png.subarray(0, 33), extra, png.subarray(33)]))
+    await expect(selectCover()).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  }
+  expect(mock.decode).not.toHaveBeenCalled()
+})
+
 it('JPEG 跳过应用片段，拒绝截断或超过像素限制的帧', () => {
   const frame = Buffer.from('ffd8ffe000040000ffc0000b0807d00fa00101110000ffd9', 'hex')
   expect(inspectCover(frame, '.jpeg')).toEqual({ width: 4000, height: 2000, mediaType: 'image/jpeg' })
