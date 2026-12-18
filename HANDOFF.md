@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf` 准备实现 [F21-04](docs/tasks/f21-pdf.md)，前项实现 `5750120`。
+分支 `codex/f21-pdf` 准备实现 [F21-05](docs/tasks/f21-pdf.md)，前项实现 `368a33d`。
 
 ## 工作现场
 
-F21-03 已完成 PDF 有界文件头探测与 `ImportSource` 契约校验（[probe.ts](src/main/formats/pdf/probe.ts)）、页数/Info-XMP 元数据降级/直接与命名目标层级目录与外链过滤/稳定错误映射（[inspection.ts](src/shared/pdf/inspection.ts)）、引擎摘要入口（[engine.ts](src/renderer/features/pdf/engine.ts)）以及单元与真实引擎端到端测试（[pdf-inspection.test.ts](tests/unit/pdf-inspection.test.ts)、[pdf-engine.spec.ts](tests/e2e/pdf-engine.spec.ts)）。
+F21-04 已实现按需页面画布渲染与过期任务取消（[renderer.ts](src/renderer/features/pdf/renderer.ts)、[PdfCanvasViewport.tsx](src/renderer/features/pdf/PdfCanvasViewport.tsx)、[pdf-view.css](src/renderer/features/pdf/pdf-view.css)），已由 [engine.ts](src/renderer/features/pdf/engine.ts) 导出且不增大主应用启动包；预留了 `loadPage` 注入挂钩供 F21-05 接入有限 LRU 页面缓存。
 
 ## 验证与阻塞
 
-F21-03 完整 `npm run verify` 通过：类型检查通过，Vitest 198 文件 2,528 项全部通过（含 23 项新增 PDF 探测/解析/错误映射单测），`npm run test:docs` 通过，Electron 端到端 96 项全部通过（含 3 项真实 PDF.js 专项测试，覆盖命名目标、XMP 降级与加密文档映射），搜索基准 8 组查询全部通过。
+F21-04 完整 `npm run verify` 通过：类型检查通过，Vitest 200 文件 2,536 项全部通过（含 6 项按需渲染控制器单测、2 项 StrictMode 画布视口组件测试），`npm run test:docs` 通过，Electron 端到端 97 项全部通过（含千页按需渲染、缩放取消与旋转页真实引擎验证），搜索基准 8 组查询全部通过。
 
 ## 下一步
 
-实现 [F21-04](docs/tasks/f21-pdf.md)：按需页面画布渲染，只加载可见页附近并取消缩放后的过期任务。设计并实现可视化页面视口调度、渲染任务取消（含缩放/翻页后中断旧 `RenderTask` 并静默吞掉 `RenderingCancelledException`）、仅渲染可见页及其邻近缓冲页，补齐单元/组件与真实 Electron 端到端测试。
+实现 [F21-05](docs/tasks/f21-pdf.md)：有限 LRU 页面缓存和资源释放，用大页数样本验证内存上限。设计并实现有界页对象与画布像素预算的 LRU 缓存（驱逐时调用 `page.cleanup()` 释放底层页资源、支持固定/保护当前窗口页不被误驱逐、销毁时全量释放），接入 `PdfPageRenderController`，并用 1,000 页样本在单元测试与真实 Electron 引擎中验证缓存条目数与像素内存上限。
 
 ## 持续约束
 
