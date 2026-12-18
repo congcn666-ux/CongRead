@@ -1,3 +1,6 @@
 export * from './contracts'
 export * from './registry'
 export * from './txt/adapter'
+export * from './epub/adapter'
+export * from './epub/asset-protocol'
+export * from './epub/store'

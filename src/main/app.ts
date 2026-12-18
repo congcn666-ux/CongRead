@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
@@ -28,11 +28,17 @@ import { ChapterMaintenance } from './services/chapters/maintenance'
 import { ChapterNavigation } from './services/chapters/navigation'
 import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
 import { backgroundTestWindowOptions, backgroundTestWebPreferences, installBackgroundTestWindow } from './testing/background-window'
+import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
 
 if (started) app.quit()
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: EPUB_ASSET_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false },
+}])
 
 const e2eUserData = process.env.CONGREAD_E2E_USER_DATA
 if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
@@ -161,6 +167,7 @@ app.whenReady().then(async () => {
   let closeChapterMaintenance = (): void => undefined
   let startBackgroundRecovery = (): void => undefined
   const coordinator = new TaskCoordinator()
+  const epubStore = new EpubBookStore(app.getPath('userData'))
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
     const { library } = repositories
@@ -213,10 +220,24 @@ app.whenReady().then(async () => {
           retryPendingIndex: async (bookId) => { await postImportQueue.dispatchIndex(await library.get(bookId)) },
         })
         chaptersCommitted = search.chaptersCommitted
-        bookTrashed = bookId => search.maintenance.cancelForTrash(bookId)
+        bookTrashed = bookId => { epubStore.evict(bookId); search.maintenance.cancelForTrash(bookId) }
         try {
           const disposeSearchIpc = registerSearchIpc(search.service, search.chaptersCommitted)
-          closeSearch = () => { disposeChapters(); closeChapterMaintenance(); postImportQueue.dispose(); search.dispose(); disposeSearchIpc() }
+          session.defaultSession.protocol.handle(EPUB_ASSET_SCHEME, request =>
+            handleEpubAssetRequest(request, async (bookId, manifestPath) => {
+              const snapshot = await library.getSearchSnapshot(bookId)
+              if (snapshot.book.format !== 'epub' || snapshot.book.deletedAt !== null) return null
+              return epubStore.loadImageAsset(bookId, manifestPath)
+            }))
+          closeSearch = () => {
+            session.defaultSession.protocol.unhandle(EPUB_ASSET_SCHEME)
+            epubStore.clear()
+            disposeChapters()
+            closeChapterMaintenance()
+            postImportQueue.dispose()
+            search.dispose()
+            disposeSearchIpc()
+          }
           startSearchMaintenance = search.start
         } catch (error) { search.dispose(); throw error }
       } catch (error) { disposeTasks(); throw error }
