@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f18-backup-restore` 已完成 [F18-08](docs/tasks/f18-backup-restore.md)，实现 `1e3022e`。
+分支 `codex/f18-backup-restore` 已完成 [F18-09](docs/tasks/f18-backup-restore.md)，实现 `dc47642`。
 
 ## 工作现场
 
-通过 SQLite 事务合并事实数据，资源仅新增且不覆盖，使用暂存文件身份识别中断发布，回滚核对自动快照。
+复用 backup.restore IPC 按会话分页核对差异，主进程独占路径与计划；备份、预览和确认使用任务队列，并在发布或提交前锁定取消。失败指引保留自动快照。
 
 ## 验证与阻塞
 
-专项 35 项及 npm run verify 全部通过（2358 项 Vitest、文档、84 项桌面测试和搜索基准）。资源发布需文件系统支持硬链接。
+专项 60 项及 npm run verify 全部通过（2361 项 Vitest、文档、85 项桌面测试和搜索基准）。资源发布需文件系统支持硬链接。
 
 
 
 ## 下一步
 
-推进 [F18-09](docs/tasks/f18-backup-restore.md) 备份与恢复向导。已有书库保留本机设置和进度，空书库导入备份设置。确认后进入同步事务，不再接受取消。
+推进 [F18-10](docs/tasks/f18-backup-restore.md) 安全故障验证。确认已有测试证据并补足缺口，待运行专项和 npm run verify。
 
 ## 持续约束
 
