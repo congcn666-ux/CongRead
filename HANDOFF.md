@@ -2,26 +2,24 @@
 
 ## 当前任务
 
-分支 `codex/f17-library-search` 已完成 [F17-05](docs/tasks/f17-library-search.md)，实现 `3cd495b`。
+分支 `codex/f17-library-search` 已完成 [F17-06](docs/tasks/f17-library-search.md)，实现 `9c10374`。
 
 ## 工作现场
 
-`F17-05` 已完成并提交：
-- 在 `src/renderer/pages/LibraryPage.tsx` 接入「全库搜索」全局入口按钮与 `Ctrl/Cmd+Shift+F` 快捷键，打开时暂停书架拖拽监听，返回时恢复按钮焦点；
-- 新增 `src/renderer/pages/LibrarySearchPage.tsx` 与 `src/renderer/styles/library-search.css`（全部使用主题 CSS 变量适配浅色/深色/护眼）：
-  - 复用 `searchQueryDispatcher` 实现防抖与取消，支持按 7 类内容类型、书籍、格式筛选，按书籍/按类型/顺序视图切换与分页加载更多；
-  - 纯文本 `<mark>` 安全渲染高亮；
-  - 清晰区分 `unavailable`、`partial`（含 0 命中）与 `ready` 无结果状态，不把未索引误报为无结果；
-- 新增 `tests/component/library-search.test.tsx`。
+`F17-06` 已完成并提交：
+- 在 `src/renderer/stores/app-store.ts` 新增 `ReaderLaunchTarget`、`openBookWithTarget` 与 `consumePreloadedBook`，跳转前预检书籍并零重复读取；
+- 在 `src/renderer/pages/LibraryPage.tsx` 与 `src/renderer/pages/LibrarySearchPage.tsx` 拦截已移入回收站或已删除的书籍（`BOOK_NOT_FOUND`），留在搜索页展示失效告警并自动刷新书架与搜索结果；
+- 在 `src/renderer/pages/ReaderPage.tsx`、`src/renderer/features/annotations/AnnotationPanel.tsx` 与 `src/renderer/styles/app.css` 实现跨类型跳转（元数据打开书、正文/章节校验偏移直达定位、书签定位并展开书签栏、笔记定位并展开批注栏高亮目标条目），处理失效偏移、孤立书签与已删除/修改批注；
+- 扩展 `tests/component/library-search.test.tsx` 并新增 `tests/e2e/library-search.spec.ts`。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、172 文件 2320 项 Vitest、文档测试、83 项桌面 E2E、8 组搜索基准）。
+- 通过：`npm run verify`（类型检查、172 文件 2321 项 Vitest、文档测试、84 项桌面 E2E、8 组搜索基准）。
 - 阻塞：无。
 
 ## 下一步
 
-立即推进 `F17-06`（根据结果类型跳转书籍、Reader Locator 或批注详情，处理已删除/失效结果），随后推进 `F17-07`（取消、增量更新可见性、回收站过滤与 1,000 本目标规模）。
+立即推进 `F17-07`（测试快速查询取消、增量更新可见性、回收站过滤与 1,000 本目标规模），验证通过后勾完 F17 模块完成标准与 `docs/tasks/progress.md`，随后切出 `codex/f18-backup-restore` 推进 F18。
 
 ## 持续约束
 
