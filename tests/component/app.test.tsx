@@ -446,6 +446,39 @@ describe('应用关键组件流程', () => {
     await user.click(screen.getByRole('button', { name: '删除《测试书》' }))
     await waitFor(() => expect(api.deleteBook).toHaveBeenCalledWith(book.id))
     expect(screen.queryByRole('heading', { name: '测试书' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '撤销删除' })).not.toBeInTheDocument()
+  })
+
+  it('撤销使用删除事务返回的时间戳并刷新书架', async () => {
+    const request = { bookId: book.id, deletedAt: '2026-12-18T00:00:00.000Z' }
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),
+      deleteBook: vi.fn().mockResolvedValue({ ok: true, value: request }) })
+    window.congRead = api
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: '删除《测试书》' }))
+    expect(await screen.findByRole('button', { name: '撤销删除' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(api.library.restoreBook).toHaveBeenCalledExactlyOnceWith(request)
+    expect(await screen.findByRole('heading', { name: book.title })).toBeVisible()
+    expect(api.library.trashPage).not.toHaveBeenCalled()
+  })
+
+  it('撤销过期后不会自动恢复，仍可打开回收站', async () => {
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }),
+      deleteBook: vi.fn().mockResolvedValue({ ok: true, value: { bookId: book.id, deletedAt: book.importedAt } }) })
+    window.congRead = api
+    render(<App />)
+    const remove = await screen.findByRole('button', { name: '删除《测试书》' })
+    vi.useFakeTimers()
+    try {
+      await act(async () => { fireEvent.click(remove) })
+      expect(screen.getByRole('button', { name: '撤销删除' })).toBeVisible()
+      act(() => vi.advanceTimersByTime(10_000))
+      expect(screen.queryByRole('button', { name: '撤销删除' })).not.toBeInTheDocument()
+      expect(api.library.restoreBook).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '回收站' })).toHaveFocus()
+    } finally { vi.useRealTimers() }
   })
 
   it('以用户可理解的方式显示导入错误', async () => {

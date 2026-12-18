@@ -2,11 +2,14 @@ import { BookCover } from '../features/library/BookCover'
 import { MetadataDialog } from '../features/library/MetadataDialog'
 import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
+import { TrashPage } from './TrashPage'
+import type { RestoreBookRequest } from '../../shared/ipc'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
 import { ShelfFilters } from '../features/library/ShelfFilters'
 import type { Book } from '../../shared/models'
+import { sortBooksByRecent } from '../../shared/models'
 import { OrganizeDialog, statusLabels } from '../features/library/OrganizeDialog'
 import { useShelf } from '../features/library/useShelf'
 import { useAppStore } from '../stores/app-store'
@@ -28,14 +31,35 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
   const [details, setDetails] = useState<Book | null>(null)
-  const drop = useShelfDrop(loading || !!editing || !!details)
+  const [showTrash, setShowTrash] = useState(false)
+  const trashButton = useRef<HTMLButtonElement>(null)
+  const [undo, setUndo] = useState<{ title: string; request: RestoreBookRequest } | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const focusAfterUndo = useRef(false)
+  useLayoutEffect(() => {
+    if (focusAfterUndo.current && !restoring) {
+      focusAfterUndo.current = false
+      trashButton.current?.focus()
+    }
+  }, [restoring])
   useEffect(() => {
-    if (showStats || editing || details || loading) return
+    if (!undo) return
+    undoButton.current?.focus({ preventScroll: true })
+    const timer = setTimeout(() => {
+      if (document.activeElement === undoButton.current) trashButton.current?.focus({ preventScroll: true })
+      setUndo(null)
+    }, 10_000)
+    return () => clearTimeout(timer)
+  }, [undo])
+  const drop = useShelfDrop(showTrash || loading || !!editing || !!details)
+  useEffect(() => {
+    if (showTrash || showStats || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
       else setError('未收到本地文件，请拖入 TXT 文件或文件夹。')
     })
-  }, [showStats, editing, details, loading, importBook, setError])
+  }, [showTrash, showStats, editing, details, loading, importBook, setError])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
@@ -52,9 +76,31 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
 
   const confirmDelete = async (book: Book) => {
     if (window.confirm(`从书架删除《${book.title}》？\n\n原始 TXT 文件不会被删除。`)) {
-      await deleteBook(book.id)
+      const request = await deleteBook(book.id)
+      if (request) setUndo({ title: book.title, request })
     }
   }
+
+  const refreshShelf = async () => {
+    const result = await window.congRead.listBooks().catch(() => null)
+    if (!result?.ok) throw new Error('书籍已恢复，书架刷新失败，请重新打开书架。')
+    useAppStore.setState({ books: sortBooksByRecent(result.value), error: null })
+  }
+  const undoDelete = async () => {
+    if (!undo || restoring) return
+    setRestoring(true)
+    const result = await window.congRead.library.restoreBook(undo.request).catch(() => null)
+    if (result?.ok) await refreshShelf().catch((error: Error) => setError(error.message))
+    else setError(result?.error.message ?? '撤销失败，请从回收站恢复。')
+    focusAfterUndo.current = document.activeElement === document.body || document.activeElement === undoButton.current
+    setRestoring(false)
+    setUndo(null)
+  }
+
+  if (showTrash) return <TrashPage onRestored={refreshShelf} onBack={() => {
+    setShowTrash(false)
+    requestAnimationFrame(() => trashButton.current?.focus())
+  }} />
 
   if (showStats) return <ReadingStatsPage onBack={() => {
     setShowStats(false)
@@ -71,6 +117,8 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
         <div className="library-actions">
+          <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}
+            onClick={() => { setUndo(null); setShowTrash(true) }}>回收站</button>
           <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
           <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
           <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
@@ -83,6 +131,11 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
 
       {batch && <BatchStatus key={batch.id} />}
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      {undo && <div className="trash-undo" role="status">
+        <span>《{undo.title}》已移入回收站</span>
+        <button className="secondary-button" ref={undoButton} type="button" disabled={restoring}
+          onClick={() => void undoDelete()}>{restoring ? '恢复中…' : '撤销删除'}</button>
+      </div>}
 
       {loading && books.length === 0 ? (
         <section className="empty-state" aria-busy="true">
@@ -141,6 +194,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                   </div>}
                   <button
                     className="delete-button"
+                    disabled={restoring}
                     type="button"
                     onClick={() => void confirmDelete(book)}
                     aria-label={`删除《${book.title}》`}

@@ -7,6 +7,7 @@ import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { AppError } from '../../src/main/services/errors'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
+import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
 import type { Book } from '../../src/shared/models'
 
 const { library } = V1_IPC_CHANNELS
@@ -128,16 +129,17 @@ describe('书架组织 IPC', () => {
   })
 
   it('恢复 IPC 拒绝过期请求，仅在还原成功后通知书籍变更', async () => {
-    const { context, invoke, committed } = await setup()
+    const { invoke, committed } = await setup()
     const request = { bookId: book.id, deletedAt: now }
-    await context.books.softDelete(book.id)
+    const deletion = await invoke(IPC_CHANNELS.deleteBook, book.id)
+    expect(deletion).toEqual({ ok: true, value: request })
 
     expect(await invoke(library.restoreBook, { ...request, deletedAt: '2026-12-16T00:00:00.000Z' }))
       .toEqual({ ok: false, error: { code: 'INVALID_REQUEST', message: '恢复请求无效或已过期，请刷新回收站后重试。' } })
     expect(committed).not.toHaveBeenCalled()
     expect(await invoke(library.trashPage, page)).toMatchObject({ ok: true, value: { items: [{ id: book.id }] } })
 
-    expect(await invoke(library.restoreBook, request)).toEqual({ ok: true, value: request })
+    expect(await invoke(library.restoreBook, (deletion as { value: unknown }).value)).toEqual({ ok: true, value: request })
     expect(await invoke(library.trashPage, page)).toEqual({ ok: true, value: { items: [], nextCursor: null } })
     expect(await invoke(library.shelfPage, page)).toMatchObject({ ok: true, value: { items: [{ id: book.id }] } })
     expect(committed.mock.calls).toEqual([[book.id]])

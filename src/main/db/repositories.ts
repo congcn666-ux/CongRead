@@ -520,16 +520,17 @@ export class SqliteBookRepository {
     return this.get(bookId, true)
   }
 
-  async softDelete(bookId: string): Promise<BookRecord> {
+  async softDelete(bookId: string): Promise<BookRecord & { deletedAt: string }> {
     const timestamp = this.now()
     if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
-    return this.connection.transaction<BookRecord>((database) => {
+    return this.connection.transaction((database) => {
       database.prepare('UPDATE books SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(timestamp, bookId)
       const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(bookId)
       if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
       const { book } = parseBookRow(row)
-      if (!book.deletedAt) throw new StorageError('FAILED')
-      return book
+      const { deletedAt } = book
+      if (!deletedAt) throw new StorageError('FAILED')
+      return { ...book, deletedAt }
     })
   }
 
@@ -596,7 +597,10 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
     return value === null ? null : toLegacyBook(value)
   }
   async add(book: Book): Promise<Book> { return toLegacyBook(await this.books.create(legacyCreateInput(book))) }
-  async moveToTrash(bookId: string): Promise<void> { await this.books.softDelete(bookId) }
+  async moveToTrash(bookId: string) {
+    const { id, deletedAt } = await this.books.softDelete(bookId)
+    return { bookId: id, deletedAt }
+  }
   async remove(bookId: string): Promise<Book> { return toLegacyBook(await this.books.permanentlyDelete(bookId)) }
   async discardImport(book: Book): Promise<boolean> { return this.books.discardImport(book) }
   async restore(book: Book): Promise<void> {

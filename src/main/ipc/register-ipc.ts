@@ -105,8 +105,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     assertTrustedSender(event)
     return asResult(async () => {
       assertBookId(bookId)
-      await encodingSwitch.runBookDeletion(bookId, () => books.delete(bookId))
-      return true as const
+      return encodingSwitch.runBookDeletion(bookId, () => books.delete(bookId))
     }, '无法删除书籍，请稍后重试。')
   })
 

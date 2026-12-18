@@ -4,6 +4,7 @@ import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRe
 import type { ReaderTypography } from '../../shared/reader-typography'
 
 import type { BatchProgress } from '../../shared/ipc-contract'
+import type { RestoreBookRequest } from '../../shared/ipc'
 
 interface Batch {
   id: string
@@ -29,7 +30,7 @@ interface AppState extends ReaderSettings {
   dismissBatch(): void
   openBook(bookId: string): void
   returnToLibrary(): Promise<void>
-  deleteBook(bookId: string): Promise<void>
+  deleteBook(bookId: string): Promise<RestoreBookRequest | undefined>
   setFontSize(fontSize: number): Promise<void>
   saveTypography(update: Partial<ReaderTypography>): Promise<string | null>
   setThemeMode(themeMode: ThemeMode): Promise<string | null>
@@ -150,12 +151,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async deleteBook(bookId) {
     set({ error: null })
-    const result = await window.congRead.deleteBook(bookId)
+    const result = await window.congRead.deleteBook(bookId).catch(() => null)
+    if (!result) {
+      set({ error: '无法删除书籍，请稍后重试。' })
+      return
+    }
     if (!result.ok) {
       set({ error: result.error.message })
       return
     }
     set({ books: get().books.filter((book) => book.id !== bookId) })
+    return result.value === true ? undefined : result.value
   },
 
   async setFontSize(fontSize) {

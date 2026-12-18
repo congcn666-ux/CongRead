@@ -86,11 +86,11 @@ export function createEncodingSwitchHandlers(runEncodingSwitch?: RunEncodingSwit
       })
     },
     assertBookIdle,
-    async runBookDeletion(bookId: string, removeBook: () => Promise<void>) {
+    async runBookDeletion<T>(bookId: string, removeBook: () => Promise<T>): Promise<T> {
       assertBookIdle(bookId)
       assertNotDeleting(bookId)
       deleting.add(bookId)
-      try { await removeBook() } finally { deleting.delete(bookId) }
+      try { return await removeBook() } finally { deleting.delete(bookId) }
     },
     close() {
       closing = true

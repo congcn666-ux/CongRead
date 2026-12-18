@@ -3,6 +3,7 @@ import { readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book, BookContent } from '../../shared/models'
 import { isSourceEncoding } from '../../shared/models'
+import type { RestoreBookRequest } from '../../shared/ipc'
 import { MAX_PREVIEW_UNITS, type EncodingPreview, type EncodingSourceState } from '../../shared/encoding'
 import { BookFormatAdapterRegistry, TxtFormatAdapter } from '../formats'
 import { AppError } from './errors'
@@ -162,7 +163,7 @@ export class BookImportService {
     }
   }
 
-  async delete(bookId: string): Promise<void> {
+  async delete(bookId: string): Promise<true | RestoreBookRequest> {
     if (this.library.importBackend === 'sqlite') {
       if (!this.library.moveToTrash) throw new AppError('STORAGE_FAILED', '无法移入回收站。')
       return this.library.moveToTrash(bookId)
@@ -187,5 +188,6 @@ export class BookImportService {
       throw error
     }
     await rm(trashDirectory, { recursive: true, force: true }).catch(() => undefined)
+    return true
   }
 }

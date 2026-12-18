@@ -207,6 +207,7 @@ describe('编码切换 IPC', () => {
       return confirmation
     })
     setup(run)
+    transport.deleteBook.mockResolvedValueOnce(true)
     const switching = api.switchEncoding(bookId, 'big5')
     try {
       await expect(api.deleteBook(bookId)).resolves.toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
@@ -216,13 +217,14 @@ describe('编码切换 IPC', () => {
     await expect(switching).resolves.toMatchObject({ ok: true })
 
     let finishDeletion!: () => void
-    transport.deleteBook.mockReturnValueOnce(new Promise<void>((resolve) => { finishDeletion = resolve }))
+    const receipt = { bookId, deletedAt: '2026-12-18T00:00:00.000Z' }
+    transport.deleteBook.mockReturnValueOnce(new Promise<typeof receipt>((resolve) => { finishDeletion = () => resolve(receipt) }))
     const deleting = api.deleteBook(bookId)
     try {
       await expect(api.switchEncoding(bookId, 'big5')).resolves.toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
       expect(run).toHaveBeenCalledTimes(1)
     } finally { finishDeletion() }
-    await expect(deleting).resolves.toEqual({ ok: true, value: true })
+    await expect(deleting).resolves.toEqual({ ok: true, value: receipt })
   })
 
   it('窗口销毁时中止该窗口发起的切换', async () => {

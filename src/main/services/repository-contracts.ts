@@ -24,7 +24,7 @@ export interface LibraryRepositoryContract {
   add(book: Book): Promise<Book>
   /** Atomically discard only this untouched import; true also means the record is already absent. */
   discardImport(book: Book): Promise<boolean>
-  moveToTrash?(bookId: string): Promise<void>
+  moveToTrash?(bookId: string): Promise<RestoreBookRequest>
   remove(bookId: string): Promise<Book>
   restore(book: Book): Promise<void>
   updateProgress(bookId: string, anchorOffset: number): Promise<Book>

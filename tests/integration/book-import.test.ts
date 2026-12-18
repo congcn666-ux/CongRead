@@ -92,7 +92,7 @@ describe('书籍导入集成', () => {
   it('删除书架项和应用副本，但保留用户原文件', async () => {
     await writeFile(sourcePath, '原文件不会被删除', 'utf8')
     const book = await service.import(sourcePath)
-    await service.delete(book.id)
+    await expect(service.delete(book.id)).resolves.toBe(true)
     expect(await library.list()).toEqual([])
     expect(await readFile(sourcePath, 'utf8')).toBe('原文件不会被删除')
     await expect(readFile(path.join(userDataPath, 'books', book.id, 'content.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
