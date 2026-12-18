@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f18-backup-restore` 已完成 [F18-06](docs/tasks/f18-backup-restore.md)，实现 `0d62c50`。
+分支 `codex/f18-backup-restore` 已完成 [F18-07](docs/tasks/f18-backup-restore.md)，实现 `be6cfab`。
 
 ## 工作现场
 
-restore-session.ts 先验候选，再在本机保留来源路径并生成快照，重新解包验库后发布。普通导出仍清除来源路径。
+合并计划按正文摘要匹配书籍，包含回收站。对书名、作者、简介、封面和回收站状态冲突要求明确选择，确认前不写书库。
 
 ## 验证与阻塞
 
-专项 25 项及 npm run verify 全部通过（2348 项 Vitest、文档、84 项桌面测试和搜索基准）。
+专项 26 项及 npm run verify 全部通过（2349 项 Vitest、文档、84 项桌面测试和搜索基准）。
 
 
 
 ## 下一步
 
-推进 [F18-07](docs/tasks/f18-backup-restore.md)，按内容摘要生成合并计划。待运行专项及 npm run verify。
+推进 [F18-08](docs/tasks/f18-backup-restore.md)，数据库与资源共同提交和回滚。待运行专项及 npm run verify。
 
 ## 持续约束
 
