@@ -1,4 +1,5 @@
 import { saveBackup } from '../services/backup/save'
+import { recoverPublications } from '../services/backup/restore-files'
 import type { BookMetadata, BookMetadataSnapshot, BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, normalizeTagName, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
@@ -738,6 +739,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 }
 
 export interface SqliteRepositoryContext extends RepositoryContext {
+  recoverRestores(profile: string): void
   readonly covers: SqliteCovers
   readonly importJobs: SqliteImportJobs
   readonly readingSessions: SqliteReadingSessions
@@ -796,6 +798,7 @@ export function createSqliteRepositoryContext(
   const annotations = new SqliteAnnotationsRepository(connection, now)
   const encoding = new SqliteEncodingRepository(connection, chapters)
   return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, libraryOrganization, library,
+    recoverRestores: (profile: string) => recoverPublications(profile, connection.database),
     saveBackup: (profile: string, target: string, version: string, check: () => void) =>
       saveBackup({ connection, userDataPath: profile, appVersion: version }, target, check),
     readingSessions: new SqliteReadingSessions(connection),

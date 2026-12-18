@@ -3,6 +3,7 @@ import { DatabaseConnection } from '../../db/connection'
 import { migrateDatabase } from '../../db/migrations'
 import { DATABASE_MIGRATIONS } from '../../db/schema'
 import { verifyBackupArchive } from './verify-archive'
+import { fileDigest } from './restore-files'
 
 type VerifiedArchive = Awaited<ReturnType<typeof verifyBackupArchive>>
 
@@ -78,7 +79,8 @@ export async function prepareRestoreCandidate(source: string, signal?: AbortSign
     } finally { candidate.close() }
     // The archive checksum describes the pre-migration file only.
     return { root: archive.root, databasePath: archive.databasePath, cleanup: archive.cleanup,
-      sourceManifest: archive.manifest, schemaVersion: DATABASE_MIGRATIONS.length }
+      sourceManifest: archive.manifest, schemaVersion: DATABASE_MIGRATIONS.length,
+      checksums: archive.checksums.files, databaseDigest: await fileDigest(archive.databasePath) }
   } catch (error) {
     await archive.cleanup()
     throw error

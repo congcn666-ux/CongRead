@@ -164,6 +164,7 @@ app.whenReady().then(async () => {
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
     const { library } = repositories
+    if (storage.backend === 'sqlite') storage.repositories.recoverRestores(app.getPath('userData'))
     if (storage.backend === 'sqlite') await recoverPurgeTrash(app.getPath('userData'), storage.repositories.books)
     await recoverImports(app.getPath('userData'), library)
     if (storage.backend === 'sqlite') storage.repositories.importJobs.recover()
