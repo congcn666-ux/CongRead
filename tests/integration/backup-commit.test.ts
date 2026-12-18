@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash, randomUUID } from 'node:crypto'
 import { unlinkSync } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createTestDatabase } from '../../src/main/db/connection'
@@ -69,6 +69,13 @@ it('恢复正文、原始副本、封面、关联记录与设置，重开后仍�
     expect(await readFile(path.join(local.profile, 'books', book.id, name), 'utf8')).toBe(text)
   }
   expect(local.context.covers.current(book.id)?.original.hash).toBe(hash('png'))
+  const restoredCover = local.context.covers.current(book.id)!
+  expect(await readFile(path.join(local.profile, 'covers', restoredCover.id + '.png'), 'utf8')).toBe('png')
+  expect(local.connection.database.prepare('SELECT note,quote FROM annotations').get())
+    .toMatchObject({ note: '春天', quote: '江南春雨' })
+  expect(local.connection.database.prepare('SELECT name FROM tags').get()?.name).toBe('小说')
+  expect(local.connection.database.prepare('SELECT active_seconds FROM reading_sessions').get()?.active_seconds).toBe(2)
+  expect((await local.context.library.list())[0]?.progress.anchorOffset).toBe(4)
   expect(await local.context.settings.get()).toMatchObject({ fontSize: 23 })
   const next = await prepare()
   expect(await commitRestore(next, [])).toMatchObject({ duplicate: 1 })
@@ -146,4 +153,61 @@ it('模拟发布后断电，冷启动只撤回本次未提交的硬链接', asyn
   local.context.recoverRestores(local.profile)
   local.context.recoverRestores(local.profile)
   expect(await readdir(path.join(local.profile, 'books'))).toEqual([])
+})
+
+it.each(['candidate', 'resource', 'snapshot'] as const)('预览后篡改 %s 时拒绝提交，保留本机库与文件', async kind => {
+  const original = await local.add('本机旧书。')
+  const incoming = await other.add(text)
+  const current = await prepare()
+  const targets = {
+    candidate: current.candidate.databasePath,
+    resource: path.join(current.candidate.root, 'books', incoming.id, 'content.txt'),
+    snapshot: current.snapshot.archivePath,
+  }
+  await writeFile(targets[kind], 'tampered')
+  let entered = false
+  await expect(commitRestore(current, [], { onPhase: () => { entered = true } })).rejects.toThrow()
+  expect(entered).toBe(false)
+  expect(local.context.books.exists(incoming.id)).toBe(false)
+  expect(await readFile(path.join(local.profile, 'books', original.id, 'content.txt'), 'utf8')).toBe('本机旧书。')
+  expect(await readdir(path.join(local.profile, 'books'))).toEqual([original.id])
+})
+
+it('采用备份解决冲突后模拟写入中断，恢复原书名、书架位置与标签关联', async () => {
+  const original = await local.add(text)
+  const incoming = await other.add(text)
+  const tag = local.context.tags.create('本机')
+  local.context.tags.setForBook(original.id, [tag.id])
+  other.context.tags.setForBook(incoming.id, [other.context.tags.create('备份').id])
+  other.context.books.setMetadata(incoming.id, { title: '备份标题', author: null, description: null })
+  await other.context.books.softDelete(incoming.id)
+  const current = await prepare()
+  let during: unknown
+  await expect(commitRestore(current, [{ contentHash: original.contentHash, prefer: 'incoming' }], {
+    onPhase(phase) {
+      if (phase !== 'published') return
+      during = local.db.prepare('SELECT title FROM books').get()?.title
+      throw new Error('模拟提交前中断')
+    },
+  })).rejects.toThrow()
+  expect(during).toBe('备份标题')
+  expect(local.db.prepare('SELECT title,deleted_at FROM books').get()).toMatchObject({ title: original.title, deleted_at: null })
+  expect(local.db.prepare('SELECT tag_id FROM book_tags').all()).toEqual([{ tag_id: tag.id }])
+  expect(local.db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
+  expect(local.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+it('模拟提交后清理前断电，冷启动保留已入库的正文硬链接', async () => {
+  const book = await local.add(text)
+  const relative = 'books/' + book.id + '/content.txt'
+  const root = beginPublication(local.profile)
+  const files = [{ source: relative, target: relative }]
+  await stageResources(root, local.profile, files, { [relative]: hash(text) })
+  await unlink(path.join(local.profile, relative))
+  await link(path.join(root, relative), path.join(local.profile, relative))
+  local.connection.close()
+  local.connection.open()
+  local.context.recoverRestores(local.profile)
+  expect(await readFile(path.join(local.profile, relative), 'utf8')).toBe(text)
+  expect(await readdir(path.join(local.profile, 'restore-pending'))).toEqual([])
 })
