@@ -555,6 +555,35 @@ export class SqliteBookRepository {
     })
   }
 
+  getTrashPurgeTarget(bookId: string, expectedDeletedAt: string): { bookId: string; deletedAt: string; coverFiles: string[] } {
+    return this.connection.run(db => {
+      const row = db.prepare('SELECT deleted_at AS deletedAt FROM books WHERE id = ? AND deleted_at IS NOT NULL').get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在回收站中。')
+      if (!isIsoTimestamp(row.deletedAt)) return corrupt()
+      if (row.deletedAt !== expectedDeletedAt) throw new AppError('INVALID_REQUEST', '删除时间已变更，请刷新回收站。')
+      const assets = db.prepare(`SELECT relative_path AS relativePath FROM assets
+        WHERE book_id = ? AND kind IN ('cover', 'thumbnail') ORDER BY id`).all(bookId)
+      const coverFiles: string[] = []
+      for (const asset of assets) {
+        if (typeof asset.relativePath !== 'string') return corrupt()
+        if (asset.relativePath.startsWith('covers/')) coverFiles.push(asset.relativePath)
+      }
+      return { bookId, deletedAt: row.deletedAt, coverFiles }
+    })
+  }
+
+  purgeTrashed(bookId: string, expectedDeletedAt: string): { bookId: string; deletedAt: string } {
+    return this.connection.transaction(db => {
+      const row = db.prepare('SELECT deleted_at AS deletedAt FROM books WHERE id = ? AND deleted_at IS NOT NULL').get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在回收站中。')
+      if (!isIsoTimestamp(row.deletedAt)) return corrupt()
+      if (row.deletedAt !== expectedDeletedAt) throw new AppError('INVALID_REQUEST', '删除时间已变更，请刷新回收站。')
+      const changed = db.prepare('DELETE FROM books WHERE id = ? AND deleted_at = ?').run(bookId, expectedDeletedAt)
+      if (changed.changes !== 1) throw new StorageError('FAILED')
+      return { bookId, deletedAt: expectedDeletedAt }
+    })
+  }
+
   async permanentlyDelete(bookId: string): Promise<StoredBook> {
     let stored: StoredBook | null = null
     this.connection.transaction((database) => {
