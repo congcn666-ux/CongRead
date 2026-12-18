@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-01](docs/tasks/f19-epub.md)，实现 `fb6e4a7`。
+分支 `codex/f19-epub` 已完成 [F19-02](docs/tasks/f19-epub.md)，实现 `714bb68`。
 
 ## 工作现场
 
-按技术方案 7.4 生成确定性、自建 EPUB 2/3 样本，供后续容器、安全、解析和桌面回归复用。
+通过主进程已验证的数据流读取 ZIP32，先校验目录与本地头，再限量解压和校验 CRC。保持包内资源在内存中，不向文件系统展开路径。
 
 ## 验证与阻塞
 
-EPUB 专项 14 项、PNG 分块 CRC 和 npm run verify 通过（2377 项 Vitest、文档、85 项桌面测试、搜索基准）。
+EPUB 专项 37 项和 npm run verify 通过（2400 项 Vitest、文档、85 项桌面测试及搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-02 ZIP 边界校验，待运行专项及 npm run verify。
+推进 F19-03 容器、OPF、元数据、封面、阅读顺序及导航解析。待运行专项及 npm run verify。
 
 ## 持续约束
 
