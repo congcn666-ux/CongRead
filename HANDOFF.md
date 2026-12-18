@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-03](docs/tasks/f19-epub.md)，实现 `ff7f2ac`。
+分支 `codex/f19-epub` 已完成 [F19-04](docs/tasks/f19-epub.md)，实现 `bf7e783`。
 
 ## 工作现场
 
-使用已锁定的 saxes 解析有大小、深度和节点数量限制的 XML，按 OPF spine 排序并解析 EPUB 2 NCX 和 EPUB 3 导航。
+resources.ts 规范化包内路径及片段，OPF 与导航使用统一解析。资源查询仅能访问当前书籍清单声明的内部文件。
 
 ## 验证与阻塞
 
-EPUB 专项 51 项及 npm run verify 通过（2414 项 Vitest、文档、85 项桌面测试和搜索基准）。
+EPUB 专项 79 项及 npm run verify 通过（2442 项 Vitest、文档、85 项桌面测试和搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-04 包内资源路径解析，待运行专项及 npm run verify。
+推进 F19-05 HTML/CSS 净化，待运行专项及 npm run verify。
 
 ## 持续约束
 
