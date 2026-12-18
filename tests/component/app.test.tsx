@@ -29,6 +29,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     library: {
       shelfPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
       trashPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
+      restoreBook: vi.fn().mockImplementation(async (request) => ({ ok: true, value: request })),
       tagPage: vi.fn().mockResolvedValue({ ok: true, value: { items: [], nextCursor: null } }),
       organize: vi.fn().mockResolvedValue(unavailable),
       saveTag: vi.fn().mockResolvedValue(unavailable),

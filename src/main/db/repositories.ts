@@ -534,9 +534,24 @@ export class SqliteBookRepository {
   }
 
   async restoreDeleted(bookId: string): Promise<BookRecord> {
-    const changed = this.connection.run((database) => database.prepare('UPDATE books SET deleted_at = NULL WHERE id = ?').run(bookId).changes)
-    if (changed === 0) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
-    return (await this.get(bookId, true)).book
+    return this.restoreFromTrash(bookId)
+  }
+
+  restoreFromTrash(bookId: string, expectedDeletedAt?: string): BookRecord {
+    return this.connection.transaction<BookRecord>(db => {
+      const row = db.prepare(`${BOOK_SELECT} WHERE b.id = ? AND b.deleted_at IS NOT NULL`).get(bookId)
+      if (!row) throw new AppError('BOOK_NOT_FOUND', '这本书已不在回收站中。')
+      const { book } = parseBookRow(row)
+      if (expectedDeletedAt !== undefined && book.deletedAt !== expectedDeletedAt) {
+        throw new AppError('INVALID_REQUEST', '删除时间已变更，请刷新回收站。')
+      }
+      if (db.prepare('SELECT 1 FROM books WHERE content_hash = ? AND deleted_at IS NULL').get(book.contentHash)) {
+        throw new AppError('DUPLICATE_BOOK', '书架中已有相同内容的书籍。')
+      }
+      const changed = db.prepare('UPDATE books SET deleted_at = NULL WHERE id = ?').run(bookId)
+      if (changed.changes !== 1) throw new StorageError('FAILED')
+      return { ...book, deletedAt: null }
+    })
   }
 
   async permanentlyDelete(bookId: string): Promise<StoredBook> {
@@ -698,6 +713,11 @@ export function createSqliteRepositoryContext(
   const libraryOrganization: LibraryOrganizationRepositoryContract = {
     shelfPage: request => books.shelfPage(request),
     trashPage: request => books.trashPage(request),
+    restoreBook: (request, committed) => {
+      books.restoreFromTrash(request.bookId, request.deletedAt)
+      committed?.(request.bookId)
+      return request
+    },
     tagPage: request => tags.page(request),
     organize: ({ bookId, status, tagIds }, committed) => {
       const changed = connection.transaction(db => {

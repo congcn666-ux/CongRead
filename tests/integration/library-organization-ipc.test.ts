@@ -5,6 +5,7 @@ import { createTestDatabase } from '../../src/main/db/connection'
 import { createSqliteRepositoryContext } from '../../src/main/db/repositories'
 import { registerIpcHandlers } from '../../src/main/ipc/register-ipc'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
+import { AppError } from '../../src/main/services/errors'
 import { V1_IPC_CHANNELS } from '../../src/shared/ipc'
 import type { Book } from '../../src/shared/models'
 
@@ -126,6 +127,36 @@ describe('书架组织 IPC', () => {
     expect(committed).not.toHaveBeenCalled()
   })
 
+  it('恢复 IPC 拒绝过期请求，仅在还原成功后通知书籍变更', async () => {
+    const { context, invoke, committed } = await setup()
+    const request = { bookId: book.id, deletedAt: now }
+    await context.books.softDelete(book.id)
+
+    expect(await invoke(library.restoreBook, { ...request, deletedAt: '2026-12-16T00:00:00.000Z' }))
+      .toEqual({ ok: false, error: { code: 'INVALID_REQUEST', message: '恢复请求无效或已过期，请刷新回收站后重试。' } })
+    expect(committed).not.toHaveBeenCalled()
+    expect(await invoke(library.trashPage, page)).toMatchObject({ ok: true, value: { items: [{ id: book.id }] } })
+
+    expect(await invoke(library.restoreBook, request)).toEqual({ ok: true, value: request })
+    expect(await invoke(library.trashPage, page)).toEqual({ ok: true, value: { items: [], nextCursor: null } })
+    expect(await invoke(library.shelfPage, page)).toMatchObject({ ok: true, value: { items: [{ id: book.id }] } })
+    expect(committed.mock.calls).toEqual([[book.id]])
+  })
+
+  it('恢复 IPC 返回内容重复的提示，不暴露仓储错误文本', async () => {
+    const { context, invoke, committed } = await setup()
+    const restore = vi.spyOn(context.libraryOrganization, 'restoreBook').mockImplementationOnce(() => {
+      throw new AppError('DUPLICATE_BOOK', 'private SQLite details')
+    })
+    try {
+      expect(await invoke(library.restoreBook, { bookId: book.id, deletedAt: now }))
+        .toEqual({ ok: false, error: { code: 'CONFLICT', message: '书架中已有内容相同的书籍，无法恢复。' } })
+      expect(committed).not.toHaveBeenCalled()
+    } finally {
+      restore.mockRestore()
+    }
+  })
+
   it('原子保存状态与标签，删除公用标签后两本书保留，清空标签与进度独立并可跨重启读取', async () => {
     const { context, fixture, dispose, invoke } = await setup()
     const tag = context.tags.create('文学')
@@ -176,6 +207,7 @@ describe('书架组织 IPC', () => {
     const requests = [
       [library.shelfPage, page],
       [library.trashPage, page],
+      [library.restoreBook, { bookId: book.id, deletedAt: now }],
       [library.tagPage, page],
       [library.organize, { bookId: book.id, status: 'finished', tagIds: [tag.id] }],
       [library.saveTag, { id: null, name: '新增' }],
@@ -202,6 +234,7 @@ describe('书架组织 IPC', () => {
     const { invoke } = register(fixture.directory)
     expect(await invoke(library.shelfPage, page)).toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
     expect(await invoke(library.trashPage, page)).toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
+    expect(await invoke(library.restoreBook, { bookId: book.id, deletedAt: now })).toMatchObject({ error: { code: 'UNSUPPORTED_FORMAT' } })
     expect(await invoke('library:list', undefined)).toEqual({ ok: true, value: [] })
   })
 })

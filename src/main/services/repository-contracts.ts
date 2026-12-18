@@ -1,6 +1,6 @@
 import type { Book, ReaderSettings, ReaderSettingsUpdate } from '../../shared/models'
 import type { BookMetadata, BookMetadataSnapshot, ShelfBook, Tag, TrashBook } from '../../shared/domain'
-import type { DeleteTagRequest, OrganizeRequest, PageRequest, PageResponse, SaveTagRequest } from '../../shared/ipc'
+import type { DeleteTagRequest, OrganizeRequest, PageRequest, PageResponse, RestoreBookRequest, SaveTagRequest } from '../../shared/ipc'
 import type { SearchFactSnapshot } from './search/query-book'
 import type { IndexFactSnapshot } from './search/index-facts'
 import type { SqliteAnnotationsRepository } from '../db/annotations-repository'
@@ -43,6 +43,7 @@ export interface SettingsRepositoryContract {
 export interface LibraryOrganizationRepositoryContract {
   shelfPage(request: PageRequest): PageResponse<ShelfBook>
   trashPage(request: PageRequest): PageResponse<TrashBook>
+  restoreBook(request: RestoreBookRequest, committed?: (bookId: string) => void): RestoreBookRequest
   tagPage(request: PageRequest): PageResponse<Tag>
   organize(request: OrganizeRequest, committed?: (bookId: string) => void): OrganizeRequest
   saveTag(request: SaveTagRequest, committed?: (bookId: string) => void): Tag

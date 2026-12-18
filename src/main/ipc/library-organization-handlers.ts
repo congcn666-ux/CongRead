@@ -1,6 +1,6 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { V1_IPC_CHANNELS, type DeleteTagRequest, type IpcErrorCode, type IpcResult, type OrganizeRequest,
-  type PageRequest, type SaveTagRequest } from '../../shared/ipc'
+  type PageRequest, type RestoreBookRequest, type SaveTagRequest } from '../../shared/ipc'
 import { validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { TagConflict } from '../db/tags-repository'
 import { AppError } from '../services/errors'
@@ -20,12 +20,24 @@ const messages = {
 } satisfies Partial<Record<IpcErrorCode, string>>
 type OrganizationError = keyof typeof messages
 type OrganizationChannel = typeof library[keyof LibraryOrganizationRepositoryContract]
-const failure = (code: OrganizationError): IpcResult<never> => ({ ok: false, error: { code, message: messages[code] } })
+const restoreMessages: Partial<Record<OrganizationError, string>> = {
+  INVALID_REQUEST: '恢复请求无效或已过期，请刷新回收站后重试。',
+  NOT_FOUND: '这本书已不在回收站中。',
+  CONFLICT: '书架中已有内容相同的书籍，无法恢复。',
+  UNSUPPORTED_FORMAT: '当前书库暂不支持从回收站恢复书籍。',
+  STORAGE_FAILED: '无法恢复这本书，请稍后重试。',
+}
 
-function errorCode(error: unknown): OrganizationError {
+function failure(channel: OrganizationChannel, code: OrganizationError): IpcResult<never> {
+  const message = (channel === library.restoreBook ? restoreMessages[code] : undefined) ?? messages[code]
+  return { ok: false, error: { code, message } }
+}
+
+function errorCode(channel: OrganizationChannel, error: unknown): OrganizationError {
   if (error instanceof TagConflict) return 'CONFLICT'
   if (error instanceof AppError) {
     switch (error.code) {
+      case 'DUPLICATE_BOOK': return channel === library.restoreBook ? 'CONFLICT' : 'INTERNAL_ERROR'
       case 'BOOK_NOT_FOUND': return 'NOT_FOUND'
       case 'INVALID_REQUEST':
       case 'STORAGE_FAILED': return error.code
@@ -38,22 +50,23 @@ export function libraryOrganizationHandlers(repository: LibraryOrganizationRepos
   committed?: (bookId: string) => void) {
   const handle = <Request>(channel: OrganizationChannel, run: (repository: LibraryOrganizationRepositoryContract, request: Request) => unknown) =>
     async (event: IpcMainInvokeEvent, request: unknown): Promise<IpcResult<unknown>> => {
-      try { assertTrustedSender(event) } catch { return failure('PERMISSION_DENIED') }
-      if (isDisposed()) return failure('CANCELLED')
+      try { assertTrustedSender(event) } catch { return failure(channel, 'PERMISSION_DENIED') }
+      if (isDisposed()) return failure(channel, 'CANCELLED')
       try {
-        if (!validateV1IpcRequest(channel, request)) return failure('INVALID_REQUEST')
-      } catch { return failure('INVALID_REQUEST') }
-      if (!repository) return failure('UNSUPPORTED_FORMAT')
+        if (!validateV1IpcRequest(channel, request)) return failure(channel, 'INVALID_REQUEST')
+      } catch { return failure(channel, 'INVALID_REQUEST') }
+      if (!repository) return failure(channel, 'UNSUPPORTED_FORMAT')
 
       try {
         const result = { ok: true, value: run(repository, request as Request) } as const
-        return validateV1IpcResponse(channel, result, request) ? result : failure('INTERNAL_ERROR')
-      } catch (error) { return failure(errorCode(error)) }
+        return validateV1IpcResponse(channel, result, request) ? result : failure(channel, 'INTERNAL_ERROR')
+      } catch (error) { return failure(channel, errorCode(channel, error)) }
     }
 
   return {
     shelfPage: handle(library.shelfPage, (repo, request: PageRequest) => repo.shelfPage(request)),
     trashPage: handle(library.trashPage, (repo, request: PageRequest) => repo.trashPage(request)),
+    restoreBook: handle(library.restoreBook, (repo, request: RestoreBookRequest) => repo.restoreBook(request, committed)),
     tagPage: handle(library.tagPage, (repo, request: PageRequest) => repo.tagPage(request)),
     organize: handle(library.organize, (repo, request: OrganizeRequest) => repo.organize(request, committed)),
     saveTag: handle(library.saveTag, (repo, request: SaveTagRequest) => repo.saveTag(request, committed)),

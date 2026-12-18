@@ -278,6 +278,22 @@ describe('V1 IPC 运行时校验', () => {
     }
   })
 
+  it('恢复书籍需要 UUID 和规范删除时间，成功响应须与请求一致', () => {
+    const { restoreBook } = V1_IPC_CHANNELS.library
+    const request = { bookId: '11111111-1111-4111-8111-111111111111', deletedAt: '2026-12-17T00:00:00.000Z' }
+    const success = (value: unknown) => ({ ok: true, value })
+    expect(validateV1IpcRequest(restoreBook, request)).toBe(true)
+    expect(validateV1IpcResponse(restoreBook, success(request), request)).toBe(true)
+    for (const invalid of [{ bookId: 'book-1' }, { deletedAt: null }, { deletedAt: request.deletedAt.replace('.000', '') },
+      { deletedAt: '2026-02-30T00:00:00.000Z' }, { originalPath: '/private' }]) {
+      expect(validateV1IpcRequest(restoreBook, { ...request, ...invalid })).toBe(false)
+      expect(validateV1IpcResponse(restoreBook, success({ ...request, ...invalid }), request)).toBe(false)
+    }
+    for (const mismatch of [{ bookId: '22222222-2222-4222-8222-222222222222' }, { deletedAt: '2026-12-18T00:00:00.000Z' }]) {
+      expect(validateV1IpcResponse(restoreBook, success({ ...request, ...mismatch }), request)).toBe(false)
+    }
+  })
+
   it('校验书籍整理与标签变更，并将成功结果绑定到原请求', () => {
     const { organize, saveTag, deleteTag } = V1_IPC_CHANNELS.library
     const request = { bookId: book.id, status: 'finished', tagIds: ['b', 'a'] }

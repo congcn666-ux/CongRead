@@ -224,6 +224,39 @@ describe('书籍元数据', () => {
 })
 
 describe('SQLite Repository V2', () => {
+  it('过期恢复和事务故障保留回收站状态，成功后仅通知一次', async () => {
+    const { context, fixture } = setup()
+    const { book } = await context.books.create(storedBook({ deletedAt: now }))
+    const notified: string[] = []
+    const restore = (deletedAt = now) => context.libraryOrganization.restoreBook(
+      { bookId: book.id, deletedAt }, id => notified.push(id))
+    expect(() => restore(book.importedAt)).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
+    fixture.connection.database.exec(`CREATE TRIGGER fail_restore AFTER UPDATE OF deleted_at ON books
+      BEGIN SELECT RAISE(ABORT, 'restore failure'); END`)
+    expect(() => restore()).toThrow()
+    expect((await context.books.get(book.id, true)).book).toEqual(book)
+    expect(notified).toEqual([])
+    fixture.connection.database.exec('DROP TRIGGER fail_restore')
+    expect(restore()).toEqual({ bookId: book.id, deletedAt: now })
+    expect((await context.books.get(book.id)).book).toEqual({ ...book, deletedAt: null })
+    expect(() => restore()).toThrow(expect.objectContaining({ code: 'BOOK_NOT_FOUND' }))
+    expect(notified).toEqual([book.id])
+  })
+
+  it('同摘要在架书与回收站书冲突时均保留', async () => {
+    const { context, fixture } = setup()
+    const { book } = await context.books.create(storedBook({ deletedAt: now }))
+    const active = legacyBook()
+    await context.library.add(active)
+    // 正式表的全局 UNIQUE 禁止重复摘要，仅在本连接的临时表模拟冲突。
+    const db = fixture.connection.database
+    db.exec('CREATE TEMP TABLE books AS SELECT * FROM main.books')
+    db.prepare('UPDATE temp.books SET content_hash = ? WHERE id = ?').run(book.contentHash, active.id)
+    await expect(context.books.restoreDeleted(book.id)).rejects.toMatchObject({ code: 'DUPLICATE_BOOK' })
+    expect((await context.books.get(book.id, true)).book).toEqual(book)
+    expect((await context.books.get(active.id)).book.title).toBe(active.title)
+  })
+
   it('回收站只投影已删除书籍，删除时间相同时按 ID 倒序，恢复游标对应书籍后仍可续页', async () => {
     const { context } = setup()
     const page = (cursor: string | null = null) => context.books.trashPage({ cursor, pageSize: 1 })

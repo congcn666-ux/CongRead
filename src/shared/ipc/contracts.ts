@@ -43,6 +43,13 @@ export type ShelfPageResponse = IpcResult<PageResponse<ShelfBook>>
 export type TrashPageResponse = IpcResult<PageResponse<TrashBook>>
 export type TagPageResponse = IpcResult<PageResponse<Tag>>
 
+export interface RestoreBookRequest {
+  bookId: string
+  deletedAt: string
+}
+
+export type RestoreBookResponse = IpcResult<RestoreBookRequest>
+
 export interface OrganizeRequest {
   bookId: string
   status: BookStatus
