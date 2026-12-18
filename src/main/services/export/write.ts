@@ -10,16 +10,19 @@ function identity(filename: string) {
   return [stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':')
 }
 
-async function stage(handle: FileHandle, text: string) {
+type ExportContent = string | ((handle: FileHandle) => Promise<void>)
+
+async function stage(handle: FileHandle, content: ExportContent) {
   try {
-    await handle.writeFile(text, 'utf8')
+    if (typeof content === 'string') await handle.writeFile(content, 'utf8')
+    else await content(handle)
     await handle.sync()
     return await handle.stat({ bigint: true })
   } finally { await handle.close() }
 }
 
 /** Only the final same-directory rename can affect an existing destination. */
-export async function writeExport(userData: string, destination: string, text: string, check: () => void) {
+export async function writeExport(userData: string, destination: string, content: ExportContent, check: () => void) {
   const [profile, directory] = await Promise.all([realpath(userData), realpath(path.dirname(destination))])
   const relative = path.relative(profile, directory)
   if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
@@ -31,7 +34,7 @@ export async function writeExport(userData: string, destination: string, text: s
   const temporary = path.join(directory, '.congread-' + randomUUID() + '.tmp')
   const handle = await open(temporary, 'wx', 0o600)
   try {
-    const written = await stage(handle, text)
+    const written = await stage(handle, content)
     check()
     const staged = lstatSync(temporary, { bigint: true })
     if (staged.dev !== written.dev || staged.ino !== written.ino || staged.nlink !== 1n ||

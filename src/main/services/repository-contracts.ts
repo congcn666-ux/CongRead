@@ -51,6 +51,7 @@ export interface LibraryOrganizationRepositoryContract {
 }
 
 export interface RepositoryContext {
+  readonly saveBackup?: (profile: string, target: string, version: string, check: () => void) => Promise<void>
   readonly books?: {
     metadata(bookId: string): BookMetadataSnapshot
     setMetadata(bookId: string, metadata: BookMetadata | null): BookMetadataSnapshot

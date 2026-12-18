@@ -1,3 +1,4 @@
+import { saveBackup } from '../services/backup/save'
 import type { BookMetadata, BookMetadataSnapshot, BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
 import { isBookRecord, isBookStatus, normalizeTagName, MAX_BOOK_TAGS, type BookStatus } from '../../shared/domain'
@@ -795,6 +796,8 @@ export function createSqliteRepositoryContext(
   const annotations = new SqliteAnnotationsRepository(connection, now)
   const encoding = new SqliteEncodingRepository(connection, chapters)
   return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, libraryOrganization, library,
+    saveBackup: (profile: string, target: string, version: string, check: () => void) =>
+      saveBackup({ connection, userDataPath: profile, appVersion: version }, target, check),
     readingSessions: new SqliteReadingSessions(connection),
     covers: new SqliteCovers(connection, now),
     importJobs: new SqliteImportJobs(connection, now),

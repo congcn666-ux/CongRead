@@ -101,6 +101,7 @@ export async function createDatabaseSnapshot(
   connection: DatabaseConnection,
   snapshotPath: string,
   signal?: AbortSignal,
+  purpose: 'local' | 'export' = 'local',
 ): Promise<void> {
   checkAbort(signal)
   await sqliteBackup(connection.database, snapshotPath, {
@@ -113,6 +114,14 @@ export async function createDatabaseSnapshot(
   const snapshotDb = new DatabaseSync(snapshotPath, { allowExtension: false, defensive: true })
   try {
     snapshotDb.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;')
+    if (purpose === 'export') {
+      // Rebuild the copy so deleted records and free pages cannot leak source paths.
+      snapshotDb.exec(`
+        UPDATE books SET original_path = NULL WHERE original_path IS NOT NULL;
+        UPDATE import_items SET source_path = NULL WHERE source_path IS NOT NULL;
+        VACUUM;
+      `)
+    }
     const check = snapshotDb.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined
     if (check?.quick_check !== 'ok') {
       throw new AppError('STORAGE_FAILED', '数据库快照完整性检查失败。')
@@ -260,7 +269,7 @@ export async function collectBackupToTempArchive(options: BackupStagingOptions):
 
   try {
     onProgress?.({ completedUnits: 0, totalUnits: 3, phase: 'snapshot' })
-    await createDatabaseSnapshot(connection, snapshotPath, signal)
+    await createDatabaseSnapshot(connection, snapshotPath, signal, 'export')
     checkAbort(signal)
 
     onProgress?.({ completedUnits: 1, totalUnits: 3, phase: 'collect' })

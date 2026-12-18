@@ -1,3 +1,4 @@
+import { BackupDialog } from './BackupDialog'
 import { BookCover } from '../features/library/BookCover'
 import { MetadataDialog } from '../features/library/MetadataDialog'
 import { useShelfDrop } from '../features/library/useShelfDrop'
@@ -167,6 +168,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
         <div className="library-actions">
+          <BackupDialog disabled={loading || restoring} />
           <button type="button" ref={searchButton} className="secondary-button" disabled={loading || restoring}
             onClick={() => { setUndo(null); setShowSearch(true) }}>全库搜索</button>
           <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}

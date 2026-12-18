@@ -4,6 +4,7 @@ import * as files from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { saveBackup } from '../../src/main/services/backup/save'
 import { crc32, inflateRawSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
@@ -82,6 +83,45 @@ describe('F18-02 一致性快照收集数据库、books、covers 并流式生成
   afterEach(async () => {
     connection.close()
     await files.rm(root, { recursive: true, force: true })
+  })
+
+  it('F18-03 原子覆盖后可读取完整清单，拒绝用户数据目录和错误后缀', async () => {
+    const context = createSqliteRepositoryContext(connection)
+    const target = path.join(root, '书库.congread-backup')
+    const source = path.join(root, '私有来源.txt')
+    await files.writeFile(source, '第一章\n正文。')
+    await new BookImportService(userData, context.library).import(source)
+    const db = connection.database
+    const time = new Date().toISOString()
+    db.prepare("INSERT INTO import_jobs(id,state,total_items,created_at) VALUES ('job','completed',1,?)").run(time)
+    db.prepare(`INSERT INTO import_items(id,job_id,item_index,source_name,source_path,state,created_at,updated_at)
+      VALUES ('item','job',0,'私有来源.txt',?,'success',?,?)`).run(source, time, time)
+    await files.writeFile(target, '原文件')
+    await context.saveBackup!(userData, target, '0.3.0', () => {})
+    const archive = readZipEntries(await files.readFile(target))
+    expect(archive.has(BACKUP_MANIFEST_PATH)).toBe(true)
+    expect(archive.has(BACKUP_DATABASE_PATH)).toBe(true)
+    for (const bytes of archive.values()) expect(bytes.includes(Buffer.from(root))).toBe(false)
+    expect(db.prepare('SELECT original_path FROM books').get()).toMatchObject({ original_path: source })
+    expect(db.prepare('SELECT source_path FROM import_items').get()).toMatchObject({ source_path: source })
+    for (const invalid of [target + '.txt', path.join(userData, '库.congread-backup')]) {
+      await expect(context.saveBackup!(userData, invalid, '0.3.0', () => {})).rejects.toThrow()
+    }
+    expect((await files.readdir(root)).sort()).toEqual(['userData', '书库.congread-backup', '私有来源.txt'])
+  })
+
+  it.each([true, false])('F18-03 提交前取消清理临时文件，已有目标 %s', async exists => {
+    createSqliteRepositoryContext(connection)
+    const target = path.join(root, '库.congread-backup')
+    if (exists) await files.writeFile(target, '保留')
+    const before = await files.readdir(root)
+    let calls = 0
+    await expect(saveBackup({ userDataPath: userData, connection, appVersion: '0.3.0' }, target, () => {
+      if (++calls === 3) throw new Error('撤销授权')
+    })).rejects.toThrow('撤销授权')
+    expect(await files.readdir(root)).toEqual(before)
+    if (exists) expect(await files.readFile(target, 'utf8')).toBe('保留')
+    expect(await files.readdir(path.join(userData, 'backup-staging'))).toEqual([])
   })
 
   it('收集完整事实库快照（含回收站/封面/标签/批注/统计/设置）、books 与 covers，流式计算摘要且排除 search-cache 与点文件', async () => {

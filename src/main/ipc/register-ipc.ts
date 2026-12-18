@@ -14,6 +14,7 @@ import type { TaskCoordinator } from '../services/tasks/coordinator'
 import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationHandlers } from './annotation-handlers'
 import { exportBookHandler } from './export-book'
+import { backupCreateHandler } from './backup-create'
 import { writeExport } from '../services/export/write'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
@@ -84,6 +85,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   })
 
   register(IPC_CHANNELS.chooseAndImportBook, batch.choose)
+  register(V1_IPC_CHANNELS.backup.create, backupCreateHandler(userDataPath, repositories?.saveBackup, () => disposed))
   register(IPC_CHANNELS.batchReport, batch.report)
   register(IPC_CHANNELS.cancelBatch, batch.cancel)
 

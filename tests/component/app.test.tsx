@@ -105,7 +105,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
 }
 
 function mockModal(container: HTMLElement) {
-  const dialog = container.querySelector('dialog')!
+  const dialog = container.querySelector<HTMLDialogElement>('#reader-theme-settings')!
   // JSDOM has no native dialog methods. The Electron test covers Escape and focus restoration.
   dialog.showModal = () => { dialog.open = true }
   dialog.close = () => { dialog.open = false }
