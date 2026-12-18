@@ -555,6 +555,10 @@ export class SqliteBookRepository {
     })
   }
 
+  exists(bookId: string): boolean {
+    return this.connection.run(db => db.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId) !== undefined)
+  }
+
   getTrashPurgeTarget(bookId: string, expectedDeletedAt: string): { bookId: string; deletedAt: string; coverFiles: string[] } {
     return this.connection.run(db => {
       const row = db.prepare('SELECT deleted_at AS deletedAt FROM books WHERE id = ? AND deleted_at IS NOT NULL').get(bookId)

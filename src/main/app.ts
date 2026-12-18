@@ -14,6 +14,7 @@ import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycl
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
 import { createStorageLogger, prepareApplicationStorage } from './db/storage-startup'
 import { recoverImports } from './services/import/recovery'
+import { recoverPurgeTrash } from './services/trash/purge-service'
 import { recoverEncodingSwitches, switchEncoding } from './services/encoding-switch'
 import { LibraryRepository } from './services/library-repository'
 import { SettingsRepository } from './services/settings-repository'
@@ -163,6 +164,7 @@ app.whenReady().then(async () => {
   let failureStage: 'import_recovery' | 'ipc_registration' = 'import_recovery'
   try {
     const { library } = repositories
+    if (storage.backend === 'sqlite') await recoverPurgeTrash(app.getPath('userData'), storage.repositories.books)
     await recoverImports(app.getPath('userData'), library)
     if (storage.backend === 'sqlite') storage.repositories.importJobs.recover()
     if (storage.backend === 'sqlite') await recoverEncodingSwitches(app.getPath('userData'), storage.repositories)
