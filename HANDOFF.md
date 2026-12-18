@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-02](docs/tasks/f19-epub.md)，实现 `714bb68`。
+分支 `codex/f19-epub` 已完成 [F19-03](docs/tasks/f19-epub.md)，实现 `ff7f2ac`。
 
 ## 工作现场
 
-通过主进程已验证的数据流读取 ZIP32，先校验目录与本地头，再限量解压和校验 CRC。保持包内资源在内存中，不向文件系统展开路径。
+使用已锁定的 saxes 解析有大小、深度和节点数量限制的 XML，按 OPF spine 排序并解析 EPUB 2 NCX 和 EPUB 3 导航。
 
 ## 验证与阻塞
 
-EPUB 专项 37 项和 npm run verify 通过（2400 项 Vitest、文档、85 项桌面测试及搜索基准）。
+EPUB 专项 51 项及 npm run verify 通过（2414 项 Vitest、文档、85 项桌面测试和搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-03 容器、OPF、元数据、封面、阅读顺序及导航解析。待运行专项及 npm run verify。
+推进 F19-04 包内资源路径解析，待运行专项及 npm run verify。
 
 ## 持续约束
 
