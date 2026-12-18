@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f19-epub` 已完成 [F19-09](docs/tasks/f19-epub.md)，实现 `4098b28`。
+分支 `codex/f19-epub` 已完成 [F19 EPUB 格式支持](docs/tasks/f19-epub.md) 全部 10 项任务及模块验收标准，收官实现 `32c2dc3`。
 
 ## 工作现场
 
-完成 F19-09：在 `ProductErrorCode` 和 `legacy-errors.ts` 保留 `INVALID_CONTENT -> DECODE_FAILED` 兼容桥（消息精准区分损坏）并新增 `DRM_NOT_SUPPORTED`；`BookImportService.read` 透传损坏/加密/不兼容产品错误；`BatchStatus`、`ReaderPage` 和 `EpubReflowView` 补齐批量错误状态标签、打开失败用户态和运行时图片加载失败占位降级；新增集成与界面测试覆盖 11 类异常/中断/崩溃恢复场景零半导入残留。
+完成 `F19-10`：新增 `tests/e2e/epub.spec.ts`（3 组真实 Electron Playwright 端到端回归，覆盖 11 类 EPUB 样本矩阵、内嵌封面、书内 `congread-epub://` 图片、多级目录、单书与全库搜索、书签、选区写笔记、冷重启续读、危险样本零脚本执行与零外部网络请求、缺图占位阅读及 6 类非法包零半导入残留）。
 
 ## 验证与阻塞
 
-F19-09 专项/契约测试及完整 `npm run verify` 全部通过（193 文件 2480 项 Vitest、文档测试、85 项 Electron E2E 及搜索基准）。
+F19-10 端到端矩阵回归（3/3）及完整 `npm run verify` 全部通过（193 文件 2480 项 Vitest、文档测试、88 项 Electron E2E 及搜索基准）。
 
 
 
 ## 下一步
 
-推进 F19-10（对样本矩阵执行安全、集成和跨功能端到端回归），通过后完成 F19 模块收官并切换至 F20。
+新建并切换至 `codex/f20-pagination` 分支，推进 [F20-01](docs/tasks/f20-pagination.md)（将 scroll/paged 加入 Reader 设置，明确 TXT/EPUB 支持、PDF 固定页面不参与重排）。
 
 ## 持续约束
 
