@@ -85,6 +85,7 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
   const [submittedKeyword, setSubmittedKeyword] = useState('')
 
   const inputRef = useRef<HTMLInputElement>(null)
+  const debounceTimer = useRef<number | undefined>(undefined)
   const handleRef = useRef<SearchDispatchHandle | null>(null)
   const mountedRef = useRef(true)
 
@@ -187,10 +188,11 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
       setSubmittedKeyword('')
       return
     }
-    const timer = window.setTimeout(() => {
+    debounceTimer.current = window.setTimeout(() => {
+      debounceTimer.current = undefined
       void executeSearch(keyword, null)
     }, DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
+    return () => window.clearTimeout(debounceTimer.current)
   }, [keyword, executeSearch])
 
   const toggleField = (field: SearchField) => {
@@ -255,6 +257,8 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
+    window.clearTimeout(debounceTimer.current)
+    debounceTimer.current = undefined
     setNavigationError(null)
     void executeSearch(keyword, null)
   }

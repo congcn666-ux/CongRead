@@ -229,6 +229,9 @@ describe('F17-05 全局搜索入口、筛选、分组与状态提示 UI', () => 
     // 加载更多追加第 2 页
     await user.click(screen.getByRole('button', { name: /加载更多/ }))
     await waitFor(() => expect(screen.getByText(/批注里的/)).toBeInTheDocument())
+    // 等输入防抖窗口结束，手动提交不能再次触发首页查询覆盖已追加的笔记。
+    await new Promise(resolve => setTimeout(resolve, 230))
+    expect(queryCancellable).toHaveBeenCalledTimes(2)
     expect(queryCancellable).toHaveBeenLastCalledWith(expect.objectContaining({
       query: expect.objectContaining({ cursor: 'page-2', scope: { kind: 'library' } }),
     }))
