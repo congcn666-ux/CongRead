@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f20-pagination` 接续 [F20-08](docs/tasks/f20-pagination.md)，前项实现 `937feb6`。
+分支 `codex/f20-pagination` 已完成 [F20-08](docs/tasks/f20-pagination.md)，实现 `2af493a`。下一模块 [F21-01](docs/tasks/f21-pdf.md)。
 
 ## 工作现场
 
-F20-07 在真实窗口连续缩放后逐页检查 TXT 与 EPUB 行序和图片边界，再反向核对每页位置。图片为预设尺寸的懒加载样本。三轮 6 项专项通过。
+F20 已完成，跨章翻页保留指定 CFI，长段采用字符偏移。真实 TXT 和 EPUB 导航、切换模式、重启及十万行分页验证通过。
 
 ## 验证与阻塞
 
-F20-07 完整 npm run verify 通过，含类型检查、2495 项 Vitest、文档、90 项 Electron E2E 和搜索基准。
+F20-08 完整 npm run verify 通过，含类型检查、2496 项 Vitest、文档、92 项 Electron E2E 和搜索基准。
 
 
 
 ## 下一步
 
-F20-08 验证模式切换、重启续读和搜索、目录、书签、批注跳转一致性。专项及 npm run verify 待运行。
+确认同步后在 codex/f21-pdf 开始 F21-01，验证 PDF 引擎在开发和打包环境可用，记录 worker/CSP 配置。专项及 npm run verify 待运行。
 
 ## 持续约束
 

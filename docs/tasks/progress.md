@@ -34,7 +34,7 @@
 ## 0.4.0：EPUB 与分页
 
 - [x] [F19 EPUB 格式支持](./f19-epub.md)（完成：`32c2dc3`）
-- [ ] [F20 分页阅读模式](./f20-pagination.md)
+- [x] [F20 分页阅读模式](./f20-pagination.md)（完成：`2af493a`）
 
 ## 0.5.0：PDF
 
