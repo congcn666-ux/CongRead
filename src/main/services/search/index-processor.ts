@@ -1,8 +1,10 @@
 import { lstat } from 'node:fs/promises'
 import path from 'node:path'
+import { createEpubLocator } from '../../../shared/locator'
 import type { Book } from '../../../shared/models'
 import { DatabaseConnection } from '../../db/connection'
-import { TxtFormatAdapter } from '../../formats'
+import { EpubBookStore, EpubFormatAdapter, TxtFormatAdapter } from '../../formats'
+import { spineRootCfi } from '../../formats/epub/cfi'
 import { AppError } from '../errors'
 import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { PostImportProcessor } from '../import/post-processing-queue'
@@ -42,10 +44,40 @@ export async function readCanonicalFile(filename: string, directory: string, boo
   } finally { await source.close() }
 }
 
+export async function collectEpubIndexDocuments(
+  userDataPath: string,
+  book: Book,
+  signal: AbortSignal,
+  store?: EpubBookStore,
+): Promise<IndexWorkerInput['documents']> {
+  const epubStore = store ?? new EpubBookStore(userDataPath)
+  const adapter = new EpubFormatAdapter(epubStore)
+  const documents: IndexWorkerInput['documents'][number][] = []
+  const loaded = await epubStore.open(book.id, signal)
+  for await (const source of adapter.getSearchDocuments(book.id)) {
+    documents.push({ field: 'body', source })
+  }
+  const rootLocator = Object.freeze(createEpubLocator(spineRootCfi(0), 0))
+  if (book.title.trim()) {
+    documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title, locator: rootLocator } })
+  }
+  if (book.author?.trim()) {
+    documents.push({ field: 'author', source: { id: `${book.id}:author`, bookId: book.id, text: book.author.trim(), locator: rootLocator } })
+  }
+  if (book.description?.trim()) {
+    documents.push({ field: 'description', source: { id: `${book.id}:description`, bookId: book.id, text: book.description.trim(), locator: rootLocator } })
+  }
+  for (const chapter of loaded.navigation) {
+    if (!chapter.title.trim()) continue
+    documents.push({ field: 'chapter', source: { id: chapter.id, bookId: book.id, text: chapter.title, locator: chapter.locator } })
+  }
+  return documents
+}
+
 /** Real index processor: private worker computation -> fresh fact check -> atomic Main publication. */
 export function createIndexProcessor(userDataPath: string, library: Pick<LibraryRepositoryContract, 'get' | 'getIndexFactSnapshot'>,
   workerFile: string, options: { readonly force?: boolean; readonly chapters?: (bookId: string) => ChapterSearchSources;
-    readonly runWorker?: typeof runIndexWorker } = {}): PostImportProcessor {
+    readonly runWorker?: typeof runIndexWorker; readonly epubStore?: EpubBookStore } = {}): PostImportProcessor {
   const runWorker = options.runWorker ?? runIndexWorker
   return async (job, context) => {
     if (!IMPORT_DIRECTORY_ID.test(job.bookId)) throw new AppError('INVALID_REQUEST', '搜索任务输入无效。')
@@ -53,7 +85,8 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
     const facts = library.getIndexFactSnapshot(job.bookId)
     const book = await library.get(job.bookId)
     if (book.contentHash !== job.contentHash) throw new AppError('CANCELLED', '书籍内容已变更。')
-    const chapters = options.chapters?.(book.id)
+    const isEpub = book.format === 'epub'
+    const chapters = !isEpub ? options.chapters?.(book.id) : undefined
     if (chapters && (chapters.bookId !== book.id || chapters.contentHash !== book.contentHash ||
       chapters.contentLength !== book.contentLength)) throw new AppError('CANCELLED', '章节来源已变化。')
     const chapterCurrent = () => {
@@ -87,19 +120,23 @@ export function createIndexProcessor(userDataPath: string, library: Pick<Library
     }
     let workspace: SearchCacheWorkspace | undefined
     try {
-      const adapter = new TxtFormatAdapter({ read: async (id) => {
-        if (id !== book.id) throw new AppError('INVALID_REQUEST', '搜索任务输入无效。')
-        return { book, text: await readCanonical(userDataPath, book, context.signal) }
-      } })
       const documents: IndexWorkerInput['documents'][number][] = []
-      for await (const source of adapter.getSearchDocuments(book.id)) documents.push({ field: 'body', source })
-      documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title,
-        locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
-      if (chapters) documents.push(...chapters.documents)
-      if (chapters?.author) documents.push(...chapters.author)
-      if (chapters?.bookmarks) documents.push(...chapters.bookmarks)
-      if (chapters?.marks) documents.push(...chapters.marks)
-      if (chapters?.tags) documents.push(...chapters.tags)
+      if (isEpub) {
+        documents.push(...await collectEpubIndexDocuments(userDataPath, book, context.signal, options.epubStore))
+      } else {
+        const adapter = new TxtFormatAdapter({ read: async (id) => {
+          if (id !== book.id) throw new AppError('INVALID_REQUEST', '搜索任务输入无效。')
+          return { book, text: await readCanonical(userDataPath, book, context.signal) }
+        } })
+        for await (const source of adapter.getSearchDocuments(book.id)) documents.push({ field: 'body', source })
+        documents.push({ field: 'title', source: { id: `${book.id}:title`, bookId: book.id, text: book.title,
+          locator: { schemaVersion: 1, format: 'txt', offset: 0 } } })
+        if (chapters) documents.push(...chapters.documents)
+        if (chapters?.author) documents.push(...chapters.author)
+        if (chapters?.bookmarks) documents.push(...chapters.bookmarks)
+        if (chapters?.marks) documents.push(...chapters.marks)
+        if (chapters?.tags) documents.push(...chapters.tags)
+      }
       cancelled(context.signal)
       current()
       workspace = await cache.create(book.id, book.contentHash)

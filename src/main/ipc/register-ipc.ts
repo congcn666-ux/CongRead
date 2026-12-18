@@ -1,8 +1,12 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
+import { isEpubLocator, isTxtLocator } from '../../shared/locator'
 import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, isThemeMode } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
+import { validateV1IpcRequest } from '../../shared/validation'
+import { EpubBookStore } from '../formats'
+import { extractEpubCover } from '../services/covers/epub-cover'
 import { AppError, asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
@@ -40,6 +44,13 @@ function assertProgress(value: unknown): asserts value is UpdateProgressInput {
   if (typeof progress.anchorOffset !== 'number' || !Number.isFinite(progress.anchorOffset)) {
     throw new Error('Invalid anchor offset')
   }
+  if (progress.locator !== undefined && !isEpubLocator(progress.locator) && !isTxtLocator(progress.locator)) {
+    throw new Error('Invalid locator')
+  }
+  if (progress.percentage !== undefined &&
+    (typeof progress.percentage !== 'number' || !Number.isFinite(progress.percentage) || progress.percentage < 0 || progress.percentage > 100)) {
+    throw new Error('Invalid percentage')
+  }
 }
 
 function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
@@ -63,10 +74,15 @@ function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
 
 export function registerIpcHandlers(userDataPath: string, repositories?: RepositoryContext, postImportQueue?: PostImportQueue,
   runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void,
-  onTrashed?: (bookId: string) => void, coordinator?: TaskCoordinator) {
+  onTrashed?: (bookId: string) => void, coordinator?: TaskCoordinator, epubStore?: EpubBookStore) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
   const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
-  const books = new BookImportService(userDataPath, library, postImportQueue)
+  const resolvedEpubStore = epubStore ?? new EpubBookStore(userDataPath)
+  const books = new BookImportService(userDataPath, library, postImportQueue, {
+    epubStore: resolvedEpubStore,
+    covers: repositories?.covers,
+    prepareEpubCover: extractEpubCover,
+  })
   const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
   const batch = batchHandlers(books, userDataPath, repositories?.importJobs)
   const stats = readingActivityHandler(repositories)
@@ -131,7 +147,21 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     return asResult(async () => {
       assertProgress(input)
       encodingSwitch.assertBookIdle(input.bookId)
-      return library.updateProgress(input.bookId, input.anchorOffset)
+      return library.updateProgress(input.bookId, input.anchorOffset, input.locator, input.percentage)
+    }, '阅读进度保存失败。')
+  })
+
+  register(V1_IPC_CHANNELS.reader.updateProgress, (event, input: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      if (!validateV1IpcRequest(V1_IPC_CHANNELS.reader.updateProgress, input)) {
+        throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+      }
+      const { bookId, locator } = input as { bookId: string; locator: import('../../shared/locator').Locator }
+      encodingSwitch.assertBookIdle(bookId)
+      const offset = locator.format === 'txt' ? locator.offset : 0
+      const updated = await library.updateProgress(bookId, offset, locator)
+      return { locator: updated.progress.locator ?? locator, updatedAt: updated.progress.updatedAt ?? new Date().toISOString() }
     }, '阅读进度保存失败。')
   })
 
@@ -148,7 +178,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     }, '阅读设置保存失败。')
   })
 
-  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted)
+  const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted, resolvedEpubStore)
   register(V1_IPC_CHANNELS.annotations.create, annotations.create)
   register(V1_IPC_CHANNELS.annotations.listMarks, annotations.listMarks)
   register(V1_IPC_CHANNELS.annotations.update, annotations.update)

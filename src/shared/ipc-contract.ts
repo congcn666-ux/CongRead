@@ -1,4 +1,5 @@
 import type { EncodingPreview, EncodingSwitchResult } from './encoding'
+import type { Locator } from './locator'
 import type { Book, BookContent, ReaderSettings, ReaderSettingsUpdate, Result, SourceEncoding } from './models'
 import type { CongReadV1Api, RestoreBookRequest } from './ipc'
 
@@ -27,6 +28,8 @@ export const IPC_CHANNELS = {
 export interface UpdateProgressInput {
   bookId: string
   anchorOffset: number
+  locator?: Locator
+  percentage?: number
 }
 
 export interface BatchProgress {

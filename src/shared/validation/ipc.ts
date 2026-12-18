@@ -3,7 +3,7 @@ import { isBookRecord, isBookStatus, isTaskId, isTaskSnapshot, isTaskState, MAX_
   type BookMetadata, type ShelfBook, type Tag, type TrashBook } from '../domain'
 import { chapterLocationMatches, chapterPageMatches, chapterStatusMatches, isChapterLocateRequest,
   isChapterPageRequest, isChapterStatusRequest } from '../chapters/validation'
-import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator, type TxtLocator } from '../locator'
+import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locator, type TxtLocator } from '../locator'
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
@@ -396,11 +396,28 @@ interface TxtMarkFields {
   note: string | null
 }
 
+interface EpubMarkFields {
+  kind: AnnotationMarkKind
+  start: EpubLocator
+  end: EpubLocator
+  quote: string
+  note: string | null
+}
+
 function hasTxtMarkFields(value: Partial<Record<keyof TxtMarkFields, unknown>>): value is TxtMarkFields {
   const { kind, start, end, quote, note } = value
   return isAnnotationMarkKind(kind) && isMarkNote(kind, note) && isTxtLocator(start) && isTxtLocator(end) &&
     isBoundedLocatorQuote(start) && isBoundedLocatorQuote(end) && end.offset > start.offset &&
     isMarkText(quote) && quote.length === end.offset - start.offset
+}
+
+function hasEpubMarkFields(value: Partial<Record<keyof EpubMarkFields, unknown>>): value is EpubMarkFields {
+  const { kind, start, end, quote, note } = value
+  return isAnnotationMarkKind(kind) && isMarkNote(kind, note) && isEpubLocator(start) && isEpubLocator(end) &&
+    isNonEmptyBoundedString(start.cfi, MAX_LOCATOR_CFI_LENGTH) &&
+    isNonEmptyBoundedString(end.cfi, MAX_LOCATOR_CFI_LENGTH) &&
+    isBoundedLocatorQuote(start) && isBoundedLocatorQuote(end) &&
+    end.spineIndex >= start.spineIndex && isMarkText(quote)
 }
 
 function isTimestamp(value: unknown): value is string {
@@ -437,8 +454,19 @@ export function isTxtBookmarkRecord(value: unknown): value is AnnotationRecord {
     value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
 }
 
+export function isEpubBookmarkRecord(value: unknown): value is AnnotationRecord {
+  return isAnnotationRecord(value) && value.kind === 'bookmark' && isEpubLocator(value.start) &&
+    value.end === null && value.note === null && value.chapterId !== undefined && value.chapterTitle !== undefined
+}
+
 export function isTxtMarkRecord(value: unknown): value is AnnotationRecord & TxtMarkFields {
   return isAnnotationRecord(value) && hasTxtMarkFields(value) && isIdentifier(value.bookId) &&
+    isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
+    Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
+}
+
+export function isEpubMarkRecord(value: unknown): value is AnnotationRecord & EpubMarkFields {
+  return isAnnotationRecord(value) && hasEpubMarkFields(value) && isIdentifier(value.bookId) &&
     isIdentifier(value.id) && isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
     Date.parse(value.createdAt) <= Date.parse(value.updatedAt)
 }
@@ -455,7 +483,7 @@ function isAnnotationCreateRequest(value: Record<string, unknown>): boolean {
       (value.end === null || isLocator(value.end)) && isNullableBoundedString(value.quote) && isNullableBoundedString(value.note)
   }
   return Object.hasOwn(value, 'contentHash') && isContentHash(value.contentHash) &&
-    isIdentifier(value.bookId) && hasTxtMarkFields(value)
+    isIdentifier(value.bookId) && (hasTxtMarkFields(value) || hasEpubMarkFields(value))
 }
 
 function isAnnotationMutationTarget(value: Record<string, unknown>): boolean {
@@ -594,16 +622,33 @@ function markLocatorMatches(locator: TxtLocator, requested: TxtLocator): boolean
     locator.quote?.prefix === requested.quote?.prefix && locator.quote?.suffix === requested.quote?.suffix
 }
 
+function epubMarkLocatorMatches(locator: EpubLocator, requested: EpubLocator): boolean {
+  return locator.cfi === requested.cfi && locator.spineIndex === requested.spineIndex &&
+    locator.quote?.exact === requested.quote?.exact &&
+    locator.quote?.prefix === requested.quote?.prefix && locator.quote?.suffix === requested.quote?.suffix
+}
+
 function annotationCreateMatches(value: unknown, request: unknown): boolean {
   if (!isAnnotationRecord(value)) return false
   if (value.kind === 'bookmark') {
     return request === undefined || (isRecord(request) && request.bookId === value.bookId && request.kind === value.kind &&
-      (!isTxtLocator(request.start) || (isTxtLocator(value.start) && request.start.offset === value.start.offset)))
+      (!isTxtLocator(request.start) || (isTxtLocator(value.start) && request.start.offset === value.start.offset)) &&
+      (!isEpubLocator(request.start) || (isEpubLocator(value.start) &&
+        request.start.cfi === value.start.cfi && request.start.spineIndex === value.start.spineIndex)))
   }
-  return isTxtMarkRecord(value) && value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
-    hasTxtMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
-    markLocatorMatches(value.start, request.start) && markLocatorMatches(value.end, request.end) &&
-    request.quote === value.quote && request.note === value.note
+  if (isTxtMarkRecord(value)) {
+    return value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
+      hasTxtMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
+      markLocatorMatches(value.start, request.start) && markLocatorMatches(value.end, request.end) &&
+      request.quote === value.quote && request.note === value.note
+  }
+  if (isEpubMarkRecord(value)) {
+    return value.orphaned !== true && isRecord(request) && isAnnotationCreateRequest(request) &&
+      hasEpubMarkFields(request) && request.bookId === value.bookId && request.kind === value.kind &&
+      epubMarkLocatorMatches(value.start, request.start) && epubMarkLocatorMatches(value.end, request.end) &&
+      request.quote === value.quote && request.note === value.note
+  }
+  return false
 }
 
 function isDeleteResponse(value: unknown): boolean {
@@ -799,6 +844,14 @@ function validRestoreResponse(value: unknown, request: unknown) {
         typeof diff.incoming === 'string' && diff.local.length <= 200000 && diff.incoming.length <= 200000))
 }
 
+function isSupportedBookmarkRecord(value: unknown): value is AnnotationRecord {
+  return isTxtBookmarkRecord(value) || isEpubBookmarkRecord(value)
+}
+
+function isSupportedMarkRecord(value: unknown): value is AnnotationRecord {
+  return isTxtMarkRecord(value) || isEpubMarkRecord(value)
+}
+
 export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, request?: unknown): boolean {
   switch (channel) {
     case V1_IPC_CHANNELS.library.list:
@@ -855,7 +908,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.stats.summary:
       return isReadingSummaryRequest(request) && isResult(value, (candidate) => isReadingSummary(candidate, request.range))
     case V1_IPC_CHANNELS.annotations.list:
-      return isResult(value, (candidate) => isPageResponse(candidate, isTxtBookmarkRecord) && (request === undefined ||
+      return isResult(value, (candidate) => isPageResponse(candidate, isSupportedBookmarkRecord) && (request === undefined ||
         annotationsPageMatches(candidate, request)))
     case V1_IPC_CHANNELS.annotations.create:
       return isResult(value, (record) => annotationCreateMatches(record, request))
@@ -863,13 +916,13 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, isDeleteResponse)
     case V1_IPC_CHANNELS.annotations.listMarks:
       return validateV1IpcRequest(channel, request) && isResult(value, (candidate) =>
-        isPageResponse(candidate, isTxtMarkRecord) && annotationsPageMatches(candidate, request) &&
+        isPageResponse(candidate, isSupportedMarkRecord) && annotationsPageMatches(candidate, request) &&
         new Set(candidate.items.map((record) => record.id)).size === candidate.items.length)
     case V1_IPC_CHANNELS.annotations.update: {
       if (!validateV1IpcRequest(channel, request)) return false
       const { bookId, annotationId, kind, note, expectedUpdatedAt } = request as AnnotationUpdateRequest
       const expected = Date.parse(expectedUpdatedAt)
-      return isResult(value, (record) => isTxtMarkRecord(record) && record.bookId === bookId && record.id === annotationId &&
+      return isResult(value, (record) => isSupportedMarkRecord(record) && record.bookId === bookId && record.id === annotationId &&
         record.kind === kind && record.note === note && Date.parse(record.createdAt) <= expected &&
         Date.parse(record.updatedAt) > expected)
     }

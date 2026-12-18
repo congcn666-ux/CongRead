@@ -182,7 +182,7 @@ app.whenReady().then(async () => {
       id => storage.repositories.annotations.searchBookmarks(id), id => storage.repositories.books.readAuthor(id)) : undefined
     let chaptersCommitted = (_bookId: string): void => undefined
     let bookTrashed = (_bookId: string): void => undefined
-    postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js'), { chapters }))
+    postImportQueue.register('index', createIndexProcessor(app.getPath('userData'), library, path.join(__dirname, 'search-worker.js'), { chapters, epubStore }))
     if (storage.backend === 'sqlite') {
       const processor = createChapterProcessor(app.getPath('userData'), storage.repositories.chapters,
         path.join(__dirname, 'chapter-worker.js'), { onCommitted: (bookId) => chaptersCommitted(bookId) })
@@ -209,7 +209,7 @@ app.whenReady().then(async () => {
       ? (id, encoding, signal, confirmedRevision) => switchEncoding(
         userData, storage.repositories, __dirname, id, encoding, signal, confirmedRevision,
       )
-      : undefined, bookId => chaptersCommitted(bookId), bookId => bookTrashed(bookId), coordinator)
+      : undefined, bookId => chaptersCommitted(bookId), bookId => bookTrashed(bookId), coordinator, epubStore)
     let disposeChapters = (): void => undefined
     try {
       disposeChapters = registerChapterIpc(new ChapterNavigation(library, coordinator,
@@ -217,6 +217,8 @@ app.whenReady().then(async () => {
       disposeTasks = registerTaskIpc(coordinator)
       try {
         const search = createSearchRuntime(app.getPath('userData'), library, __dirname, coordinator, postImportQueue, { chapters,
+          supportedFormats: ['txt', 'epub'],
+          epubStore,
           retryPendingIndex: async (bookId) => { await postImportQueue.dispatchIndex(await library.get(bookId)) },
         })
         chaptersCommitted = search.chaptersCommitted

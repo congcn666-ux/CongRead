@@ -36,7 +36,9 @@ function readyPage(page: SearchPage): page is ReadyPage {
 function sameHit(old: SearchHit, fresh: SearchHit) {
   const a = old.locator, b = fresh.locator
   return old.id === fresh.id && old.bookId === fresh.bookId && old.field === fresh.field && old.sourceId === fresh.sourceId &&
-    a.format === 'txt' && b.format === 'txt' && a.schemaVersion === b.schemaVersion && a.offset === b.offset &&
+    a.schemaVersion === b.schemaVersion &&
+    ((a.format === 'txt' && b.format === 'txt' && a.offset === b.offset) ||
+      (a.format === 'epub' && b.format === 'epub' && a.cfi === b.cfi && a.spineIndex === b.spineIndex && old.matchOffset === fresh.matchOffset)) &&
     a.quote?.exact === b.quote?.exact && a.quote?.prefix === b.quote?.prefix && a.quote?.suffix === b.quote?.suffix
 }
 

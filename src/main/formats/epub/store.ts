@@ -81,16 +81,21 @@ export class EpubBookStore {
     const missingSet = new Set<string>(pkg.missing)
     let blockedCount = 0
 
+    let textOffset = 0
     const renderedChapters: EpubRenderedChapter[] = sanitized.map((chapter, index) => {
       for (const missingPath of chapter.missingResources) missingSet.add(missingPath)
       blockedCount += chapter.blockedCount
+      const chapterOffset = textOffset
+      const visibleText = chapters[index]!.visibleText
+      textOffset += visibleText.length + (visibleText.length > 0 ? 2 : 0)
       return Object.freeze({
         spineIndex: chapter.spineIndex,
         path: chapter.path,
         lang: chapter.lang,
         html: chapter.html,
         css: chapter.css,
-        visibleText: chapters[index]!.visibleText,
+        visibleText,
+        textOffset: chapterOffset,
         rootCfi: chapters[index]!.rootCfi,
         missingResources: Object.freeze([...chapter.missingResources]),
         blockedCount: chapter.blockedCount,
@@ -127,6 +132,15 @@ export class EpubBookStore {
 
   async loadRenderPayload(bookId: string, signal?: AbortSignal): Promise<EpubRenderPayload> {
     return (await this.open(bookId, signal)).payload
+  }
+
+  async loadCover(bookId: string): Promise<EpubAssetData | null> {
+    const loaded = await this.open(bookId)
+    const cover = loaded.pkg.cover
+    if (!cover || !EPUB_RASTER_IMAGE_TYPES.has(cover.mediaType)) return null
+    const bytes = loaded.files.get(cover.path)
+    if (!bytes?.length) return null
+    return Object.freeze({ bytes, mediaType: cover.mediaType })
   }
 
   async loadImageAsset(bookId: string, manifestPath: string): Promise<EpubAssetData | null> {

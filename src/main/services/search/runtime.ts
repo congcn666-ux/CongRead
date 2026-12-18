@@ -1,4 +1,6 @@
 import path from 'node:path'
+import type { BookFormat } from '../../../shared/domain'
+import type { EpubBookStore } from '../../formats'
 import type { PostImportQueue } from '../import/post-processing-queue'
 import type { LibraryRepositoryContract } from '../repository-contracts'
 import type { TaskCoordinator } from '../tasks/coordinator'
@@ -20,6 +22,8 @@ export function combineIndexTaskSources(coordinator: TaskCoordinator,
 export function createSearchRuntime(userData: string, library: LibraryRepositoryContract, workerDirectory: string,
   coordinator: TaskCoordinator, postImportQueue: Pick<PostImportQueue, 'getTask'>,
   options: { readonly chapters?: (bookId: string) => ChapterSearchSources;
+    readonly supportedFormats?: readonly BookFormat[];
+    readonly epubStore?: EpubBookStore;
     readonly retryPendingIndex?: (bookId: string) => Promise<void> } = {}) {
   const maintenance = new SearchMaintenance(userData, library, path.join(workerDirectory, 'search-worker.js'), coordinator, options)
   const service = new SearchService(userData, library, path.join(workerDirectory, 'query-worker.js'),

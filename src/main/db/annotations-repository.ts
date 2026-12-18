@@ -2,9 +2,27 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { V1_IPC_CHANNELS, type AnnotationCreateRequest, type AnnotationUpdateRequest, type AnnotationDeleteRequest,
   type AnnotationRecord, type AnnotationsListRequest, type BookmarkDeleteRequest, type PageResponse } from '../../shared/ipc'
-import { deserializeTxtLocator, LOCATOR_SCHEMA_VERSION, serializeTxtLocator, type TxtLocator } from '../../shared/locator'
-import { isAnnotationTimestamp, isTxtBookmarkRecord, isTxtMarkRecord, MAX_TEXT_SNIPPET_LENGTH,
-  validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
+import {
+  deserializeEpubLocator,
+  deserializeTxtLocator,
+  LOCATOR_SCHEMA_VERSION,
+  serializeEpubLocator,
+  serializeTxtLocator,
+  type EpubLocator,
+  type Locator,
+  type TxtLocator,
+} from '../../shared/locator'
+import {
+  isAnnotationTimestamp,
+  isEpubBookmarkRecord,
+  isEpubMarkRecord,
+  isTxtBookmarkRecord,
+  isTxtMarkRecord,
+  MAX_TEXT_SNIPPET_LENGTH,
+  validateV1IpcRequest,
+  validateV1IpcResponse,
+} from '../../shared/validation'
+import { parseEpubCfi } from '../formats/epub/cfi'
 import { BookmarkConflict, readAnnotationExcerpt } from '../services/bookmark-excerpt'
 import { openBookCanonical } from '../services/chapters/canonical-capability'
 import { AppError } from '../services/errors'
@@ -17,6 +35,13 @@ import { MAX_TXT_CHAPTERS } from '../services/chapters/outline'
 type BookContentFacts = ReturnType<typeof readBookContentFacts>
 type AnnotationKey = Pick<AnnotationRecord, 'createdAt' | 'id'>
 type AnnotationRow = Record<string, SQLOutputValue>
+
+export interface EpubAnnotationSource {
+  open(bookId: string): Promise<{
+    chapters: readonly { visibleText: string; firstHeading: string | null }[]
+    navigation: readonly { title: string; locator: { spineIndex: number } }[]
+  }>
+}
 
 const ANNOTATION_SELECT = `SELECT a.id, a.book_id, a.kind, a.chapter_id, a.chapter_title,
   a.locator_schema_version, a.locator_format,
@@ -34,9 +59,9 @@ const MARK_SELECT = ANNOTATION_SELECT + " AND a.kind != 'bookmark'"
 const ANNOTATION_ORDER = 'ORDER BY a.created_at DESC, a.id ASC LIMIT ?'
 const CURSOR = /^(bookmark|mark)\.v1\.([a-zA-Z0-9_-]{43})\.([^|]+)\|([\s\S]+)$/
 
-function requireTxt(book: BookContentFacts): void {
+function requireSupportedFormat(book: BookContentFacts): void {
   if (book.deletedAt !== null) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
-  if (book.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 书签和批注。')
+  if (book.format !== 'txt' && book.format !== 'epub') throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 与 EPUB 书签和批注。')
 }
 
 export function currentChapter(db: DatabaseSync, book: ChapterBookSnapshot, anchor: number) {
@@ -57,7 +82,9 @@ function validAnnotationId(id: unknown): id is string {
 
 function decodeAnnotationRow(row: AnnotationRow, book: BookContentFacts): AnnotationRecord {
   if (!validAnnotationId(row.id) || row.book_id !== book.bookId ||
-    row.locator_schema_version !== LOCATOR_SCHEMA_VERSION || row.locator_format !== 'txt' ||
+    row.locator_schema_version !== LOCATOR_SCHEMA_VERSION ||
+    (row.locator_format !== 'txt' && row.locator_format !== 'epub') ||
+    row.locator_format !== book.format ||
     typeof row.start_locator_json !== 'string' || (row.end_locator_json !== null && typeof row.end_locator_json !== 'string') ||
     (row.note !== null && typeof row.note !== 'string') ||
     (row.quote !== null && typeof row.quote !== 'string') || typeof row.created_at !== 'string' ||
@@ -65,6 +92,21 @@ function decodeAnnotationRow(row: AnnotationRow, book: BookContentFacts): Annota
     (row.chapter_title !== null && typeof row.chapter_title !== 'string') ||
     (row.chapter_id !== null && (typeof row.chapter_id !== 'string' || row.chapter_id !== row.owned_chapter_id))) {
     throw new StorageError('CORRUPT')
+  }
+  if (row.locator_format === 'epub') {
+    let storedStart: EpubLocator, end: EpubLocator | null
+    try {
+      storedStart = deserializeEpubLocator(row.start_locator_json)
+      end = row.end_locator_json === null ? null : deserializeEpubLocator(row.end_locator_json)
+    } catch { throw new StorageError('CORRUPT') }
+    const record: AnnotationRecord = {
+      id: row.id, kind: row.kind as AnnotationRecord['kind'], bookId: row.book_id, start: storedStart, end,
+      chapterId: row.chapter_id, chapterTitle: row.chapter_title, quote: row.quote, note: row.note,
+      createdAt: row.created_at, updatedAt: row.updated_at,
+      ...(row.orphaned === 1 ? { orphaned: true } : {}),
+    }
+    if (!(row.kind === 'bookmark' ? isEpubBookmarkRecord(record) : isEpubMarkRecord(record))) throw new StorageError('CORRUPT')
+    return record
   }
   let storedStart: TxtLocator, end: TxtLocator | null
   try {
@@ -79,11 +121,17 @@ function decodeAnnotationRow(row: AnnotationRow, book: BookContentFacts): Annota
   return record
 }
 
-function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequest, start: TxtLocator,
+function readConflictingBookmark(db: DatabaseSync, request: AnnotationCreateRequest, start: Locator,
   book: BookContentFacts): AnnotationRecord {
-  const row = db.prepare(`${BOOKMARK_SELECT}
-    AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
-    AND a.locator_format = 'txt'`).get(request.bookId, start.schemaVersion, start.offset)
+  const row = start.format === 'epub'
+    ? db.prepare(`${BOOKMARK_SELECT}
+        AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.cfi') = ?
+        AND json_extract(a.start_locator_json, '$.spineIndex') = ? AND a.locator_format = 'epub'`)
+      .get(request.bookId, start.schemaVersion, start.cfi, start.spineIndex)
+    : db.prepare(`${BOOKMARK_SELECT}
+        AND a.locator_schema_version = ? AND json_extract(a.start_locator_json, '$.offset') = ?
+        AND a.locator_format = 'txt'`)
+      .get(request.bookId, start.schemaVersion, (start as TxtLocator).offset)
   if (!row) throw new StorageError('CORRUPT')
   const record = decodeAnnotationRow(row, book)
   if (record.orphaned) throw new BookmarkConflict()
@@ -112,6 +160,7 @@ function invalidList(): never {
 
 export function readSearchMarks(db: DatabaseSync, bookId: string): SearchMark[] {
   const book = readBookContentFacts(db, bookId)
+  if (book.format !== 'txt') return []
   const marks: SearchMark[] = []
   for (const row of db.prepare(MARK_SELECT + ' ORDER BY a.id').iterate(bookId)) {
     const mark = decodeAnnotationRow(row, book)
@@ -123,6 +172,7 @@ export function readSearchMarks(db: DatabaseSync, bookId: string): SearchMark[] 
 
 export function readSearchBookmarks(db: DatabaseSync, bookId: string): SearchBookmark[] {
   const book = readBookContentFacts(db, bookId)
+  if (book.format !== 'txt') return []
   const bookmarks: SearchBookmark[] = []
   for (const row of db.prepare(BOOKMARK_SELECT + ' ORDER BY a.id').iterate(bookId)) {
     const bookmark = decodeAnnotationRow(row, book)
@@ -137,10 +187,30 @@ export class SqliteAnnotationsRepository {
   exportBook(bookId: string): BookExport {
     return this.connection.transaction(db => {
       const book = readChapterSnapshot(db, bookId)
-      requireTxt(book)
+      requireSupportedFormat(book)
       const metadata = db.prepare('SELECT title, author FROM books WHERE id = ?').get(bookId)
       if (typeof metadata?.title !== 'string' || !(metadata.author === null || typeof metadata.author === 'string')) {
         throw new StorageError('CORRUPT')
+      }
+      if (book.format === 'epub') {
+        const kindOrder = { bookmark: 0, highlight: 1, underline: 2, note: 3 }
+        const epubRecords: AnnotationRecord[] = []
+        for (const row of db.prepare(ANNOTATION_SELECT).iterate(bookId)) {
+          const record = decodeAnnotationRow(row, book)
+          if (record.start.format !== 'epub') throw new StorageError('CORRUPT')
+          epubRecords.push(record)
+        }
+        epubRecords.sort((a, b) => Number(!!a.orphaned) - Number(!!b.orphaned) ||
+          (a.start as EpubLocator).spineIndex - (b.start as EpubLocator).spineIndex ||
+          (a.start as EpubLocator).cfi.localeCompare((b.start as EpubLocator).cfi) ||
+          kindOrder[a.kind] - kindOrder[b.kind] || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        return {
+          title: metadata.title,
+          author: metadata.author?.trim() ? metadata.author : null,
+          entries: epubRecords.map(({ kind, chapterTitle, quote, note, createdAt, updatedAt, orphaned = false }) => ({
+            kind, chapter: chapterTitle ?? null, quote, note, createdAt, updatedAt, orphaned,
+          })),
+        }
       }
       const chapters = book.state === 'ready' ? readStoredChapters(db, book, null, false, MAX_TXT_CHAPTERS) : []
       const records = []
@@ -196,7 +266,7 @@ export class SqliteAnnotationsRepository {
     const { bookId, cursor, pageSize } = request
     return this.connection.transaction((db) => {
       const book = readBookContentFacts(db, bookId)
-      requireTxt(book)
+      requireSupportedFormat(book)
       const anchor = this.readCursor(scope, cursor, book)
       const select = scope === 'bookmark' ? BOOKMARK_SELECT : MARK_SELECT
       const records = readAnnotationRows(db, select, bookId, anchor, pageSize + 1).map(row => decodeAnnotationRow(row, book))
@@ -214,7 +284,7 @@ export class SqliteAnnotationsRepository {
       const { changes } = db.prepare(`DELETE FROM annotations
         WHERE id = ? AND book_id = ? AND kind = 'bookmark'
           AND EXISTS (SELECT 1 FROM books WHERE books.id = annotations.book_id
-            AND books.deleted_at IS NULL AND books.format = 'txt')`).run(annotationId, bookId)
+            AND books.deleted_at IS NULL AND books.format IN ('txt', 'epub'))`).run(annotationId, bookId)
       return changes === 1
     })
   }
@@ -225,7 +295,7 @@ export class SqliteAnnotationsRepository {
     const { bookId, annotationId, kind, note, expectedUpdatedAt } = request
     return this.connection.transaction(db => {
       const book = readBookContentFacts(db, bookId)
-      requireTxt(book)
+      requireSupportedFormat(book)
       const row = db.prepare(`${MARK_SELECT} AND a.id = ?`).get(bookId, annotationId)
       if (!row) throw new AppError('BOOK_NOT_FOUND', '找不到这条批注。')
       const current = decodeAnnotationRow(row, book)
@@ -247,7 +317,7 @@ export class SqliteAnnotationsRepository {
     }
     const { bookId, annotationId, expectedUpdatedAt } = request
     return this.connection.transaction(db => {
-      requireTxt(readBookContentFacts(db, bookId))
+      requireSupportedFormat(readBookContentFacts(db, bookId))
       const row = db.prepare("SELECT updated_at FROM annotations WHERE book_id = ? AND id = ? AND kind != 'bookmark'")
         .get(bookId, annotationId)
       if (!row) return false
@@ -256,31 +326,104 @@ export class SqliteAnnotationsRepository {
     })
   }
 
-  async create(userData: string, request: AnnotationCreateRequest, assertActive: () => void): Promise<AnnotationRecord> {
+  async create(
+    userData: string,
+    request: AnnotationCreateRequest,
+    assertActive: () => void,
+    epubStore?: EpubAnnotationSource,
+  ): Promise<AnnotationRecord> {
     if (!validateV1IpcRequest(V1_IPC_CHANNELS.annotations.create, request) ||
       (request.kind === 'bookmark' && (request.end !== null || request.note !== null))) {
       throw new AppError('INVALID_REQUEST', '批注请求无效。')
     }
     const { bookId, start, end, kind, note } = request
-    if (start.format !== 'txt' || (end && end.format !== 'txt')) throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 批注。')
+    if ((start.format !== 'txt' && start.format !== 'epub') || (end && end.format !== start.format)) {
+      throw new AppError('UNSUPPORTED_FILE', '当前只支持 TXT 与 EPUB 批注。')
+    }
     assertActive()
     const book = this.connection.run((db) => readChapterSnapshot(db, bookId))
-    requireTxt(book)
+    requireSupportedFormat(book)
+    if (book.format !== start.format) throw new AppError('UNSUPPORTED_FILE', '批注定位与书籍格式不符。')
     if (request.contentHash !== undefined && request.contentHash !== book.contentHash) throw new BookmarkConflict()
-    if ((end ?? start).offset > book.contentLength) throw new AppError('INVALID_REQUEST', '批注超出正文范围。')
+
+    if (start.format === 'epub') {
+      try {
+        const parsedStart = parseEpubCfi(start.cfi)
+        if (parsedStart.spineIndex !== start.spineIndex) throw new AppError('INVALID_REQUEST', '批注定位无效。')
+        if (end && end.format === 'epub') {
+          const parsedEnd = parseEpubCfi(end.cfi)
+          if (parsedEnd.spineIndex !== end.spineIndex || end.spineIndex < start.spineIndex) {
+            throw new AppError('INVALID_REQUEST', '批注范围无效。')
+          }
+        }
+      } catch (error) {
+        if (error instanceof AppError) throw error
+        throw new AppError('INVALID_REQUEST', '批注定位无效。')
+      }
+      if (!epubStore) throw new AppError('UNSUPPORTED_FILE', '当前书库未启用 EPUB 批注读取器。')
+      const loaded = await epubStore.open(bookId)
+      assertActive()
+      if (start.spineIndex >= loaded.chapters.length || (end && end.format === 'epub' && end.spineIndex >= loaded.chapters.length)) {
+        throw new AppError('INVALID_REQUEST', '批注超出章节范围。')
+      }
+      const chapterText = loaded.chapters[start.spineIndex]!.visibleText
+      const endSpine = end && end.format === 'epub' ? end.spineIndex : start.spineIndex
+      const navMatch = [...loaded.navigation].reverse().find(item => item.locator.spineIndex <= start.spineIndex)
+      const chapterTitle = navMatch?.title ?? loaded.chapters[start.spineIndex]?.firstHeading ?? null
+      let quote: string | null = request.quote
+      if (kind === 'bookmark') {
+        const raw = request.quote?.trim() || start.quote?.exact?.trim() || chapterText.replace(/\s+/gu, ' ').trim().slice(0, 80)
+        quote = raw ? raw.slice(0, MAX_TEXT_SNIPPET_LENGTH) : null
+      } else {
+        if (!quote || !quote.trim()) throw new AppError('INVALID_REQUEST', '批注原文不能为空。')
+        const spanText = loaded.chapters.slice(start.spineIndex, endSpine + 1).map(c => c.visibleText).join('\n')
+        const normalizedSpan = spanText.replace(/\s+/gu, ' ')
+        const normalizedQuote = quote.replace(/\s+/gu, ' ').trim()
+        if (!normalizedSpan.includes(normalizedQuote)) throw new BookmarkConflict()
+      }
+      return this.connection.transaction((db) => {
+        const current = readChapterSnapshot(db, bookId)
+        requireSupportedFormat(current)
+        if (book.contentHash !== current.contentHash || book.contentLength !== current.contentLength) throw new BookmarkConflict()
+        const timestamp = this.now()
+        const record: AnnotationRecord = {
+          id: randomUUID(), kind, bookId, start, end,
+          chapterId: null, chapterTitle, quote, note,
+          createdAt: timestamp, updatedAt: timestamp,
+        }
+        if (!validateV1IpcResponse(V1_IPC_CHANNELS.annotations.create, { ok: true, value: record }, request)) {
+          throw new StorageError('CORRUPT')
+        }
+        assertActive()
+        const { changes } = db.prepare(`INSERT INTO annotations
+          (id, book_id, kind, chapter_id, chapter_title, locator_schema_version, locator_format, start_locator_json,
+            end_locator_json, quote, note, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 1, 'epub', ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (book_id, locator_schema_version, json_extract(start_locator_json, '$.cfi'), json_extract(start_locator_json, '$.spineIndex'))
+            WHERE kind = 'bookmark' AND locator_format = 'epub' DO NOTHING`).run(
+          record.id, bookId, kind, chapterTitle, serializeEpubLocator(start),
+          end && end.format === 'epub' ? serializeEpubLocator(end) : null,
+          quote, note, record.createdAt, record.updatedAt,
+        )
+        return changes === 0 ? readConflictingBookmark(db, request, start, current) : record
+      })
+    }
+
+    const txtStart = start as TxtLocator
+    const txtEnd = end as TxtLocator | null
+    if ((txtEnd ?? txtStart).offset > book.contentLength) throw new AppError('INVALID_REQUEST', '批注超出正文范围。')
     let file: ReturnType<typeof openBookCanonical> | undefined
     try {
       const canonical = openBookCanonical(userData, bookId)
       file = canonical
-      const quote = await readAnnotationExcerpt(canonical, book.contentHash, book.contentLength, start, assertActive, end)
-      if (end && quote !== request.quote) throw new BookmarkConflict()
+      const quote = await readAnnotationExcerpt(canonical, book.contentHash, book.contentLength, txtStart, assertActive, txtEnd)
+      if (txtEnd && quote !== request.quote) throw new BookmarkConflict()
       return this.connection.transaction((db) => {
         const current = readChapterSnapshot(db, bookId)
-        requireTxt(current)
+        requireSupportedFormat(current)
         if (book.contentHash !== current.contentHash || book.contentLength !== current.contentLength) throw new BookmarkConflict()
-        const chapter = currentChapter(db, current, start.offset)
+        const chapter = currentChapter(db, current, txtStart.offset)
         const timestamp = this.now()
-        const record: AnnotationRecord = { id: randomUUID(), kind, bookId, start, end,
+        const record: AnnotationRecord = { id: randomUUID(), kind, bookId, start: txtStart, end: txtEnd,
           chapterId: chapter?.id ?? null, chapterTitle: chapter?.title ?? null, quote, note,
           createdAt: timestamp, updatedAt: timestamp }
         if (!validateV1IpcResponse(V1_IPC_CHANNELS.annotations.create, { ok: true, value: record }, request)) {
@@ -293,9 +436,9 @@ export class SqliteAnnotationsRepository {
             end_locator_json, quote, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 'txt', ?, ?, ?, ?, ?, ?)
           ON CONFLICT (book_id, locator_schema_version, json_extract(start_locator_json, '$.offset'))
             WHERE kind = 'bookmark' AND locator_format = 'txt' DO NOTHING`).run(record.id, bookId, kind,
-          chapter?.id ?? null, chapter?.title ?? null, serializeTxtLocator(start), end && serializeTxtLocator(end),
+          chapter?.id ?? null, chapter?.title ?? null, serializeTxtLocator(txtStart), txtEnd && serializeTxtLocator(txtEnd),
           quote, note, record.createdAt, record.updatedAt)
-        return changes === 0 ? readConflictingBookmark(db, request, start, current) : record
+        return changes === 0 ? readConflictingBookmark(db, request, txtStart, current) : record
       })
     } catch (error) {
       if (error instanceof AppError) throw error

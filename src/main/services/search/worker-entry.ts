@@ -13,7 +13,7 @@ import { MAX_SEARCH_CHUNKS_PER_BOOK, SearchRepository } from './repository'
 import { parseSearchFieldUpdate } from './contracts'
 import { MAX_TXT_CHAPTERS } from '../chapters/outline'
 import { assertSearchCacheIntegrity } from './integrity'
-import { chunkTxtDocument } from './txt-chunks'
+import { chunkLogicalDocument } from './txt-chunks'
 import type { IndexWorkerInput, IndexWorkerMessage } from './worker-protocol'
 
 function post(message: IndexWorkerMessage): void { parentPort?.postMessage(message) }
@@ -77,16 +77,24 @@ function run(input: IndexWorkerInput): void {
   const check = () => { if (Atomics.load(flag, 0) !== 0) throw new AppError('CANCELLED', '索引任务已取消。') }
   check()
   let total = 0, bodies = 0
+  let format: 'txt' | 'epub' | undefined
   for (const { field, source } of input.documents) {
     if (!isSearchField(field) || !source || source.bookId !== input.bookId || !isSearchIdentifier(source.id) ||
       typeof source.text !== 'string' || source.text.length > MAX_CANONICAL_TEXT_UNITS || (update && !update.fields.includes(field))) throw new Error('Invalid worker document')
+    const docFormat = source.locator?.format
+    if (docFormat !== 'txt' && docFormat !== 'epub') throw new Error('Invalid worker document')
+    if (format !== undefined && format !== docFormat) throw new Error('Invalid worker document')
+    format = docFormat
     total += source.text.length
     if (field === 'body') {
       bodies++
-      if (createHash('sha256').update(source.text, 'utf8').digest('hex') !== input.contentHash) throw new Error('Content changed')
+      if (docFormat === 'txt' && createHash('sha256').update(source.text, 'utf8').digest('hex') !== input.contentHash) throw new Error('Content changed')
     }
   }
-  if (bodies !== (verifying || update && !update.fields.includes('body') ? 0 : 1) || total > 4 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
+  const validBodies = format === 'epub'
+    ? (verifying ? bodies === 0 : bodies <= MAX_SEARCH_CHUNKS_PER_BOOK)
+    : bodies === (verifying || update && !update.fields.includes('body') ? 0 : 1)
+  if (!validBodies || total > 4 * MAX_BOOK_BYTES) throw new Error('Invalid worker document')
   check(); inspect(input)
   const connection = new DatabaseConnection(input.filename, 1000, 'DELETE').open()
   let lastSent = -Infinity
@@ -104,7 +112,7 @@ function run(input: IndexWorkerInput): void {
       function *documents() {
         let base = 0
         for (const document of input.documents) {
-          for (const chunk of chunkTxtDocument(document.source, input.contentHash,
+          for (const chunk of chunkLogicalDocument(document.source, input.contentHash,
             { field: document.field, reportProgress: (completed) => progress(base + completed) })) {
             check()
             yield chunk

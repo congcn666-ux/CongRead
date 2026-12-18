@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
+import type { Locator } from '../../../shared/locator'
 import { ExportBook } from '../annotations/ExportBook'
 
 interface Props {
@@ -7,13 +8,15 @@ interface Props {
   refresh: number
   offsetFor(bookmark: AnnotationRecord): number | null
   onNavigate(offset: number): void
+  locatorFor?(bookmark: AnnotationRecord): Locator | null
+  onNavigateLocator?(locator: Locator): void
   onClose(): void
 }
 
 const PAGE_SIZE = 20
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
-export function BookmarkPanel({ bookId, refresh, offsetFor, onNavigate, onClose }: Props) {
+export function BookmarkPanel({ bookId, refresh, offsetFor, onNavigate, locatorFor, onNavigateLocator, onClose }: Props) {
   const closeButton = useRef<HTMLButtonElement>(null)
   const request = useRef(0)
   const [items, setItems] = useState<AnnotationRecord[]>([])
@@ -81,15 +84,20 @@ export function BookmarkPanel({ bookId, refresh, offsetFor, onNavigate, onClose 
     }}>重试</button>}
     {!!items.length && <ul className="book-search-snippets" aria-label="已保存书签" aria-busy={busy}>
       {items.map((item) => {
-        const offset = offsetFor(item)
+        const locator = locatorFor?.(item) ?? null
+        const offset = locator ? null : offsetFor(item)
+        const canNavigate = locator !== null || offset !== null
         return <li key={item.id} className="bookmark-item">
-          <button type="button" className="book-search-hit" disabled={busy || offset === null}
-            onClick={() => { if (offset !== null) onNavigate(offset) }} aria-label={'跳转到书签：' + (item.quote || item.chapterTitle || '正文')}>
+          <button type="button" className="book-search-hit" disabled={busy || !canNavigate}
+            onClick={() => {
+              if (locator && onNavigateLocator) onNavigateLocator(locator)
+              else if (offset !== null) onNavigate(offset)
+            }} aria-label={'跳转到书签：' + (item.quote || item.chapterTitle || '正文')}>
             <strong>{item.chapterTitle ?? '正文'}</strong>
             {item.quote && <span className="bookmark-excerpt">{item.quote}</span>}
             <time dateTime={item.createdAt}>{dateFormat.format(new Date(item.createdAt))}</time>
           </button>
-          {offset === null && <span className="book-search-status">此书签无法定位。</span>}
+          {!canNavigate && <span className="book-search-status">此书签无法定位。</span>}
           <button className="toolbar-button bookmark-remove" type="button"
             aria-label={'删除书签：' + (item.quote || item.chapterTitle || '正文')} aria-disabled={busy || undefined}
             onClick={(event) => { if (!busy) void remove(item, event.currentTarget) }}>删除</button>

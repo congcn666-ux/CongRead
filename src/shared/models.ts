@@ -1,3 +1,6 @@
+import type { BookFormat } from './domain'
+import type { EpubRenderPayload } from './epub'
+import type { Locator } from './locator'
 import {
   DEFAULT_READER_TYPOGRAPHY,
   READER_TYPOGRAPHY_LIMITS,
@@ -30,11 +33,15 @@ export interface ReadingProgress {
   anchorOffset: number
   percentage: number
   updatedAt: string | null
+  locator?: Locator
 }
 
 export interface Book {
   id: string
+  format?: BookFormat
   title: string
+  author?: string | null
+  description?: string | null
   originalFileName: string
   originalPath: string
   sourceEncoding: SourceEncoding
@@ -69,6 +76,7 @@ export interface SettingsData {
 export interface BookContent {
   book: Book
   text: string
+  epub?: EpubRenderPayload
 }
 
 export interface TextBlock {

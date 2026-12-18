@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AnnotationMarkKind, AnnotationRecord } from '../../../shared/ipc/contracts'
+import type { Locator } from '../../../shared/locator'
 import { ExportBook } from './ExportBook'
 import type { SearchIndexState } from '../../../shared/search'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
@@ -21,6 +22,8 @@ interface Props {
   onClose: () => void
   offsetFor: (item: AnnotationRecord) => number | null
   onNavigate: (offset: number) => void
+  locatorFor?: (item: AnnotationRecord) => Locator | null
+  onNavigateLocator?: (locator: Locator) => void
 }
 
 function foldAscii(text: string): string {
@@ -160,7 +163,7 @@ function MarkDialog({ item, removing, onClose, reload }: {
   </dialog>
 }
 
-export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor, onNavigate }: Props) {
+export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor, onNavigate, locatorFor, onNavigateLocator }: Props) {
   const close = useRef<HTMLButtonElement>(null)
   const highlightedRef = useRef<HTMLLIElement | null>(null)
   const [action, setAction] = useState<{ item: AnnotationRecord; removing: boolean }>()
@@ -199,16 +202,21 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
       !marks.length && <p className="book-search-status">还没有批注。</p>}
     {page && <ul className="book-search-snippets">
       {marks.slice(0, visibleLimit).map(item => {
-        const offset = offsetFor(item)
+        const locator = locatorFor?.(item) ?? null
+        const offset = locator ? null : offsetFor(item)
+        const canNavigate = locator !== null || offset !== null
         const highlighted = item.id === matchedId
         return <li key={item.id} ref={highlighted ? highlightedRef : undefined} data-highlighted={highlighted || undefined}>
           <strong>{labels[item.kind as AnnotationMarkKind]}</strong> {item.chapterTitle}
           <blockquote>{item.quote}</blockquote>
           {item.note && <p>{item.note}</p>}
-          {offset === null && <p className="book-search-status">原文位置可能已变化。摘录已保留，仍可编辑批注。</p>}
+          {!canNavigate && <p className="book-search-status">原文位置可能已变化。摘录已保留，仍可编辑批注。</p>}
           <div>
-            <button className="toolbar-button" disabled={offset === null}
-              onClick={() => offset !== null && onNavigate(offset)}>跳回原文</button>
+            <button className="toolbar-button" disabled={!canNavigate}
+              onClick={() => {
+                if (locator && onNavigateLocator) onNavigateLocator(locator)
+                else if (offset !== null) onNavigate(offset)
+              }}>跳回原文</button>
             <button className="toolbar-button" onClick={() => setAction({ item, removing: false })}>编辑</button>
             <button className="toolbar-button" onClick={() => setAction({ item, removing: true })}>删除</button>
           </div>

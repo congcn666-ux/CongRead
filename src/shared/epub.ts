@@ -18,6 +18,7 @@ export interface EpubRenderedChapter {
   readonly html: string
   readonly css: string
   readonly visibleText: string
+  readonly textOffset: number
   readonly rootCfi: string
   readonly missingResources: readonly string[]
   readonly blockedCount: number

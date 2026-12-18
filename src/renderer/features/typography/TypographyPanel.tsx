@@ -61,7 +61,7 @@ export function TypographyPanel({ book, saved, draft, resolved, onChange, onPrev
     }}>
     <div className="book-search-heading">
       <h2 id="typography-heading">正文排版</h2>
-      <EncodingPicker key={book.id} book={book} disabled={saving} onSwitch={onSwitchEncoding} />
+      {book.format !== 'epub' && <EncodingPicker key={book.id} book={book} disabled={saving} onSwitch={onSwitchEncoding} />}
       <button className="toolbar-button" type="button" aria-label="关闭排版设置" onClick={onClose}>×</button>
     </div>
     <form ref={form} className="typography-form" noValidate aria-busy={saving}

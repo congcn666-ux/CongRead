@@ -1,13 +1,45 @@
-import { createTxtLocator, type TxtLocator } from '../../../shared/locator'
+import { createEpubLocator, createTxtLocator, type Locator } from '../../../shared/locator'
 import type { BookContent, TextBlock } from '../../../shared/models'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
+import { buildEpubCfiForDomPoint } from '../epub/EpubReflowView'
 
 export interface AnnotationSelection {
   bookId: string
   contentHash: string
-  start: TxtLocator
-  end: TxtLocator
+  start: Locator
+  end: Locator
   quote: string
+}
+
+function captureEpubSelection(
+  article: HTMLElement,
+  content: BookContent,
+  selection: Selection,
+): AnnotationSelection | 'too-long' | null {
+  const { book, epub } = content
+  if (!epub) return null
+  const range = selection.getRangeAt(0)
+  const startEl = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)
+    ?.closest<HTMLElement>('.congread-epub-content[data-spine-index]')
+  const endEl = (range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement)
+    ?.closest<HTMLElement>('.congread-epub-content[data-spine-index]')
+  if (!startEl || !endEl || !article.contains(startEl) || !article.contains(endEl)) return null
+  const startSpine = Number(startEl.dataset.spineIndex)
+  const endSpine = Number(endEl.dataset.spineIndex)
+  if (!Number.isSafeInteger(startSpine) || !Number.isSafeInteger(endSpine) || endSpine < startSpine) return null
+  const quote = range.toString()
+  if (!quote.trim() || /[\0\uD800-\uDFFF]/u.test(quote)) return null
+  if (quote.length > MAX_TEXT_SNIPPET_LENGTH) return 'too-long'
+  const startCfi = buildEpubCfiForDomPoint(startEl, startSpine, range.startContainer, range.startOffset)
+  const endCfi = buildEpubCfiForDomPoint(endEl, endSpine, range.endContainer, range.endOffset)
+  if (!startCfi || !endCfi) return null
+  return {
+    bookId: book.id,
+    contentHash: book.contentHash,
+    quote,
+    start: createEpubLocator(startCfi, startSpine, { exact: quote }),
+    end: createEpubLocator(endCfi, endSpine),
+  }
 }
 
 function sourceOffset(article: HTMLElement, blocks: readonly TextBlock[], node: Node, offset: number): number | null {
@@ -28,12 +60,13 @@ function sourceOffset(article: HTMLElement, blocks: readonly TextBlock[], node: 
   return block.startOffset + prefix.toString().length
 }
 
-/** A DOM range spans only mounted rows. Persist offsets in the complete canonical TXT. */
+/** A DOM range spans only mounted rows. Persist offsets in the complete canonical TXT or EPUB CFI. */
 export function captureAnnotationSelection(article: HTMLElement, content: BookContent, blocks: readonly TextBlock[],
   selection = article.ownerDocument.getSelection()): AnnotationSelection | 'too-long' | null {
   const { book, text } = content
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed || !article.isConnected ||
     article.dataset.bookId !== book.id || article.dataset.contentHash !== book.contentHash) return null
+  if (content.epub) return captureEpubSelection(article, content, selection)
   const range = selection.getRangeAt(0)
   if (selection.anchorNode !== range.startContainer || selection.anchorOffset !== range.startOffset) return null
   const from = sourceOffset(article, blocks, range.startContainer, range.startOffset)

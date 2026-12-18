@@ -123,9 +123,13 @@ export class ImportWorkspace {
 
   async validateAssets(assets: readonly ImportedAsset[]): Promise<void> {
     await this.assertOwned()
-    if (!Array.isArray(assets) || assets.length !== 2) throw new ImportError('INVALID_CONTENT')
-    const expected = new Map([['source', ['source.bin', 'application/octet-stream']],
-      ['content', ['content.txt', 'text/plain; charset=utf-8']]])
+    const isEpub = Array.isArray(assets) && assets.length === 1 && assets[0]?.relativePath === 'source.epub'
+    const isTxt = Array.isArray(assets) && assets.length === 2
+    if (!isEpub && !isTxt) throw new ImportError('INVALID_CONTENT')
+    const expected = isEpub
+      ? new Map([['source', ['source.epub', 'application/epub+zip']]])
+      : new Map([['source', ['source.bin', 'application/octet-stream']],
+        ['content', ['content.txt', 'text/plain; charset=utf-8']]])
     const names = new Set<string>()
     for (const asset of assets) {
       const definition = expected.get(asset?.role)
@@ -147,7 +151,7 @@ export class ImportWorkspace {
   }
 
   private async assertAssetsUnchanged(): Promise<void> {
-    if (this.assetIdentities.size !== 2) throw new ImportError('INVALID_CONTENT')
+    if (this.assetIdentities.size !== 1 && this.assetIdentities.size !== 2) throw new ImportError('INVALID_CONTENT')
     for (const [name, expected] of this.assetIdentities) {
       const actual = await inspectImportPath(path.join(this.temporaryDirectory, name), 'file')
       if (!sameFile(actual.stats, expected) || actual.stats.nlink !== 1) throw new ImportError('INVALID_CONTENT')
@@ -159,7 +163,8 @@ export class ImportWorkspace {
     const entries = await readdir(this.temporaryDirectory)
     const owner = await inspectImportPath(path.join(this.temporaryDirectory, IMPORT_OWNER_FILE), 'file')
     if (!this.ownerIdentity || !sameFile(owner.stats, this.ownerIdentity) || owner.stats.nlink !== 1 ||
-      entries.length !== 4 + (this.processingIdentity ? 1 : 0) || entries.some((name) => !this.assetIdentities.has(name) &&
+      entries.length !== this.assetIdentities.size + 2 + (this.processingIdentity ? 1 : 0) ||
+      entries.some((name) => !this.assetIdentities.has(name) &&
         name !== IMPORT_INTENT_FILE && name !== IMPORT_OWNER_FILE && !(this.processingIdentity && name === POST_IMPORT_FILE))) {
       throw new ImportError('INVALID_CONTENT')
     }

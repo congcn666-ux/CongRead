@@ -1,3 +1,4 @@
+import type { Locator } from '../../shared/locator'
 import type { Book, ReaderSettings, ReaderSettingsUpdate } from '../../shared/models'
 import type { BookMetadata, BookMetadataSnapshot, ShelfBook, Tag, TrashBook } from '../../shared/domain'
 import type { DeleteTagRequest, OrganizeRequest, PageRequest, PageResponse, RestoreBookRequest, SaveTagRequest } from '../../shared/ipc'
@@ -27,7 +28,7 @@ export interface LibraryRepositoryContract {
   moveToTrash?(bookId: string): Promise<RestoreBookRequest>
   remove(bookId: string): Promise<Book>
   restore(book: Book): Promise<void>
-  updateProgress(bookId: string, anchorOffset: number): Promise<Book>
+  updateProgress(bookId: string, anchorOffset: number, locator?: Locator, percentage?: number): Promise<Book>
 }
 
 export type BookImportRepositoryContract = Pick<

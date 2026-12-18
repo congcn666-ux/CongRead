@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Book, BookContent } from '../../shared/models'
 import { isSourceEncoding } from '../../shared/models'
 import type { RestoreBookRequest } from '../../shared/ipc'
 import { MAX_PREVIEW_UNITS, type EncodingPreview, type EncodingSourceState } from '../../shared/encoding'
-import { BookFormatAdapterRegistry, TxtFormatAdapter } from '../formats'
+import { BookFormatAdapterRegistry, EpubBookStore, EpubFormatAdapter, TxtFormatAdapter } from '../formats'
+import type { SqliteCovers } from '../db/covers'
+import { CoverStore, type PreparedCover } from './covers/store'
 import { AppError } from './errors'
 import { ImportError } from './import/errors'
 import { digestCanonicalFile, digestTxtSource } from './import/digest'
@@ -30,19 +32,49 @@ export interface BookImportOptions extends Pick<ImportSourceOptions, 'allowedRoo
   readonly enterCommit?: () => boolean
 }
 
+export interface BookImportServiceOptions {
+  readonly epubStore?: EpubBookStore
+  readonly covers?: Pick<SqliteCovers, 'current' | 'replace'>
+  readonly prepareEpubCover?: (bytes: Buffer, mediaType: string) => PreparedCover | null
+}
+
+async function digestRawSource(
+  source: OpenedImportSource,
+  signal: AbortSignal,
+  onChunk?: (completedBytes: number) => void,
+): Promise<string> {
+  const hash = createHash('sha256')
+  let completed = 0
+  for await (const chunk of source.readChunks(signal)) {
+    checkTxtAbort(signal)
+    hash.update(chunk)
+    completed += chunk.byteLength
+    onChunk?.(completed)
+  }
+  return hash.digest('hex')
+}
+
 export class BookImportService {
   private readonly booksRoot: string
   get formats() { return this.adapters.listFormats() }
 
   private readonly adapters: BookFormatAdapterRegistry
+  private readonly epubStore: EpubBookStore
+  private readonly coverStore?: CoverStore
+  private readonly prepareEpubCover?: (bytes: Buffer, mediaType: string) => PreparedCover | null
 
   constructor(
     private readonly userDataPath: string,
     private readonly library: BookImportRepositoryContract,
     private readonly postImportQueue?: Pick<PostImportQueue, 'dispatch'>,
+    options: BookImportServiceOptions = {},
   ) {
     this.booksRoot = path.join(userDataPath, 'books')
-    this.adapters = new BookFormatAdapterRegistry([new TxtFormatAdapter({ read: (id) => this.read(id) })])
+    this.epubStore = options.epubStore ?? new EpubBookStore(userDataPath)
+    if (options.covers) this.coverStore = new CoverStore(userDataPath, options.covers)
+    this.prepareEpubCover = options.prepareEpubCover
+    const registered = [new TxtFormatAdapter({ read: (id) => this.read(id) }), ...(library.importBackend === 'sqlite' ? [new EpubFormatAdapter(this.epubStore)] : [])]
+    this.adapters = new BookFormatAdapterRegistry(registered)
   }
 
   async import(filePath: string, options: BookImportOptions = {}): Promise<Book> {
@@ -56,15 +88,24 @@ export class BookImportService {
       checkTxtAbort(signal)
       source = await openImportSource(filePath, { allowedRoot: options.allowedRoot, formats: this.adapters.listFormats() })
       checkTxtAbort(signal)
-      const adapter = this.adapters.get('txt')
+      const adapter = this.adapters.get(source.format)
       if (!(await adapter.probe(source)).matched) throw new ImportError('UNSUPPORTED_FORMAT')
       let digestProgress = 0, parseProgress = 0
       const totalBytes = source.byteLength
-      const digest = await digestTxtSource(source, signal, { onRawChunk: (_chunk, completedBytes) => {
-        digestProgress = Math.max(digestProgress, completedBytes)
-        options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
-      } })
-      const contentHash = digest.contentHash
+      let contentHash: string
+      let txtDigest: Awaited<ReturnType<typeof digestTxtSource>> | undefined
+      if (source.format === 'epub') {
+        contentHash = await digestRawSource(source, signal, (completedBytes) => {
+          digestProgress = Math.max(digestProgress, completedBytes)
+          options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
+        })
+      } else {
+        txtDigest = await digestTxtSource(source, signal, { onRawChunk: (_chunk, completedBytes) => {
+          digestProgress = Math.max(digestProgress, completedBytes)
+          options.reportProgress?.({ phase: 'digest', completedBytes: digestProgress, totalBytes })
+        } })
+        contentHash = txtDigest.contentHash
+      }
       if (options.previousItem) {
         await options.previousItem
         checkTxtAbort(signal)
@@ -80,15 +121,30 @@ export class BookImportService {
         } })
       checkTxtAbort(signal)
       await workspace.validateAssets(parsed.assets)
-      const produced = await digestCanonicalFile(path.join(temporaryDirectory, 'content.txt'), signal)
-      if (parsed.format !== 'txt' || parsed.contentLength !== digest.contentLength ||
-        parsed.sourceEncoding !== digest.sourceEncoding || produced.contentHash !== contentHash ||
-        produced.contentLength !== digest.contentLength) throw new ImportError('INVALID_CONTENT')
-      const book: Book = {
-        id, title: parsed.title, originalFileName: source.fileName, originalPath: source.filePath,
-        sourceEncoding: parsed.sourceEncoding, contentHash, contentLength: parsed.contentLength,
-        importedAt: new Date().toISOString(), lastReadAt: null,
-        progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+      let book: Book
+      if (parsed.format === 'epub') {
+        const storedSource = await openImportSource(path.join(temporaryDirectory, 'source.epub'), { allowedRoot: temporaryDirectory, formats: ['epub'] })
+        let producedHash: string
+        try { producedHash = await digestRawSource(storedSource, signal) } finally { await storedSource.close() }
+        if (producedHash !== contentHash) throw new ImportError('INVALID_CONTENT')
+        book = {
+          id, format: 'epub', title: parsed.title, author: parsed.author, description: parsed.description,
+          originalFileName: source.fileName, originalPath: source.filePath,
+          sourceEncoding: 'utf-8', contentHash, contentLength: parsed.contentLength,
+          importedAt: new Date().toISOString(), lastReadAt: null,
+          progress: { anchorOffset: 0, percentage: 0, updatedAt: null, locator: parsed.initialLocator },
+        }
+      } else {
+        const produced = await digestCanonicalFile(path.join(temporaryDirectory, 'content.txt'), signal)
+        if (!txtDigest || parsed.format !== 'txt' || parsed.contentLength !== txtDigest.contentLength ||
+          parsed.sourceEncoding !== txtDigest.sourceEncoding || produced.contentHash !== contentHash ||
+          produced.contentLength !== txtDigest.contentLength) throw new ImportError('INVALID_CONTENT')
+        book = {
+          id, title: parsed.title, originalFileName: source.fileName, originalPath: source.filePath,
+          sourceEncoding: parsed.sourceEncoding, contentHash, contentLength: parsed.contentLength,
+          importedAt: new Date().toISOString(), lastReadAt: null,
+          progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
+        }
       }
       await source.assertUnchanged()
       await workspace.validateAssets(parsed.assets)
@@ -101,6 +157,13 @@ export class BookImportService {
       await this.library.add(book)
       await workspace.publish()
       await workspace.complete()
+      if (book.format === 'epub' && this.coverStore && this.prepareEpubCover) {
+        try {
+          const rawCover = await this.epubStore.loadCover(book.id)
+          const prepared = rawCover ? this.prepareEpubCover(rawCover.bytes, rawCover.mediaType) : null
+          if (prepared) await this.coverStore.replace(book.id, prepared)
+        } catch { /* A missing or unsupported embedded cover must not block a valid EPUB book. */ }
+      }
       // Scheduling is independent: a missing/failed worker must not roll back a readable book.
       void Promise.resolve().then(() => this.postImportQueue?.dispatch(book)).catch(() => undefined)
       return book
@@ -149,6 +212,10 @@ export class BookImportService {
   async read(bookId: string): Promise<BookContent> {
     const book = await this.library.get(bookId)
     try {
+      if (book.format === 'epub') {
+        const epub = await this.epubStore.loadRenderPayload(book.id)
+        return { book, text: '', epub }
+      }
       const text = await readFile(path.join(this.booksRoot, book.id, 'content.txt'), 'utf8')
       if (this.library.importBackend === 'sqlite') {
         const latest = await this.library.get(bookId)
@@ -164,6 +231,7 @@ export class BookImportService {
   }
 
   async delete(bookId: string): Promise<true | RestoreBookRequest> {
+    this.epubStore.evict(bookId)
     if (this.library.importBackend === 'sqlite') {
       if (!this.library.moveToTrash) throw new AppError('STORAGE_FAILED', '无法移入回收站。')
       return this.library.moveToTrash(bookId)

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { Tag } from '../../../shared/domain'
 import { createTxtLocator } from '../../../shared/locator'
 import { MAX_BOOK_BYTES } from '../../../shared/models'
-import { isSearchIdentifier } from '../../../shared/search'
+import { isSearchIdentifier, type SearchField } from '../../../shared/search'
+import type { SearchDocument as LogicalDocument } from '../../formats/contracts'
 import { createTxtChapterId, MAX_CHAPTER_PAGE_SIZE, type SqliteChaptersRepository } from '../../db/chapters-repository'
 import { AppError } from '../errors'
 import { chapterInteger, isChapterGeneration, isChapterHash, isChapterLocator, isChapterTitle } from '../chapters/outline-validation'
@@ -13,7 +14,7 @@ import { withAnnotationSources, withBookmarkSources, type SearchBookmark, type S
 
 type ChapterRepository = Pick<SqliteChaptersRepository, 'getSnapshot' | 'getPage'> &
   Partial<Pick<SqliteChaptersRepository, 'withReadSnapshot' | 'getSearchPage'>>
-type ChapterDocument = IndexWorkerInput['documents'][number]
+type ChapterDocument = { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }
 export interface ChapterSearchSources {
   readonly bookId: string
   readonly contentHash: string

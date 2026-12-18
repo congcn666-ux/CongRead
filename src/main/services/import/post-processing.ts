@@ -41,12 +41,13 @@ export async function readPostImportWork(userDataPath: string, book: Pick<Book, 
 }
 
 /** Called only inside an exclusively owned import workspace, before publishing its directory. */
-export async function createPostImportWork(directory: string, book: Pick<Book, 'id' | 'contentHash'>): Promise<void> {
+export async function createPostImportWork(directory: string, book: Pick<Book, 'id' | 'contentHash' | 'format'>): Promise<void> {
   validateIdentity(book)
   await inspectImportPath(normalizeImportPath(directory), 'directory')
+  const pending: readonly PostImportType[] = book.format === 'epub' ? ['index'] : POST_IMPORT_TYPES
   const handle = await open(path.join(directory, POST_IMPORT_FILE), 'wx', 0o600)
   try {
-    await handle.writeFile(JSON.stringify(snapshot(book, POST_IMPORT_TYPES)), 'utf8')
+    await handle.writeFile(JSON.stringify(snapshot(book, pending)), 'utf8')
     await handle.sync()
   } finally { await handle.close() }
 }

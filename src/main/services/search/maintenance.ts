@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { TaskSnapshot } from '../../../shared/domain'
+import type { BookFormat, TaskSnapshot } from '../../../shared/domain'
+import type { EpubBookStore } from '../../formats'
 import { AppError } from '../errors'
 import type { PostImportJob, PostImportProcessor } from '../import/post-processing-queue'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
@@ -49,9 +50,11 @@ export class SearchMaintenance {
   constructor(private readonly userData: string, private readonly library: FactsRepository,
     private readonly workerFile: string, private readonly coordinator: TaskCoordinator,
     private readonly options: { readonly rebuild?: PostImportProcessor; readonly verify?: typeof verifyPublishedSearchCache;
-      readonly chapters?: (bookId: string) => ChapterSearchSources } = {}) {
+      readonly chapters?: (bookId: string) => ChapterSearchSources;
+      readonly supportedFormats?: readonly BookFormat[];
+      readonly epubStore?: EpubBookStore } = {}) {
     this.rebuild = options.rebuild ?? createRebuildIndexProcessor(userData, library, workerFile,
-      { chapters: options.chapters })
+      { chapters: options.chapters, supportedFormats: options.supportedFormats, epubStore: options.epubStore })
     this.verify = options.verify ?? verifyPublishedSearchCache
     this.refreshMetadata = options.chapters ? createIncrementalIndexProcessor(userData, workerFile,
       createMetadataIncrementalIndexSource(library, options.chapters), { retainPrevious: true }) : null
@@ -76,7 +79,7 @@ export class SearchMaintenance {
     this.check(); validateMode(mode)
     if (typeof bookId !== 'string' || !IMPORT_DIRECTORY_ID.test(bookId)) throw new AppError('INVALID_REQUEST', '书籍标识无效。')
     const facts = this.library.getIndexFactSnapshot(bookId)
-    if (facts.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引维护。')
+    if (!(this.options.supportedFormats ?? ['txt']).includes(facts.format)) throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引维护。')
     const previous = this.previous(bookId), association = this.latest.get(bookId)
     if (active(previous)) {
       if (association?.hash === facts.contentHash && (mode === 'check' || association.mode === 'rebuild')) return previous!
@@ -98,8 +101,9 @@ export class SearchMaintenance {
   private async execute(job: PostImportJob, mode: SearchMaintenanceMode, context: TaskExecutionContext): Promise<void> {
     this.check(context.signal)
     const facts = this.library.getIndexFactSnapshot(job.bookId)
-    if (facts.format !== 'txt') throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引维护。')
-    const chapters = this.options.chapters?.(job.bookId)
+    if (!(this.options.supportedFormats ?? ['txt']).includes(facts.format)) throw new AppError('UNSUPPORTED_FILE', '此格式暂不支持索引维护。')
+    const isEpub = facts.format === 'epub'
+    const chapters = !isEpub ? this.options.chapters?.(job.bookId) : undefined
     if (chapters && (chapters.bookId !== facts.id || chapters.contentHash !== facts.contentHash ||
       chapters.contentLength !== facts.contentLength)) cancelled()
     const current = (checkLifecycle = true) => {
@@ -111,7 +115,27 @@ export class SearchMaintenance {
       if (!context.reportProgress({ completedUnits, totalUnits: 9 })) cancelled()
     }
     current(); progress(0)
-    if (mode === 'check') {
+    if (mode === 'check' && isEpub) {
+      let ready = false
+      try {
+        const cache = await SearchCacheFiles.open(this.userData)
+        const published = await cache.inspectPublished(job.bookId)
+        if (published) {
+          const reader = new ReadOnlySearchConnection(published.filename)
+          try {
+            ready = new SearchRepository(reader, { readOnly: true }).getStatus({ id: facts.id, contentHash: facts.contentHash }).state === 'ready'
+          } finally { reader.close() }
+        }
+      } catch { /* Damaged EPUB cache will be rebuilt below. */ }
+      current()
+      if (ready) {
+        progress(9)
+        if (!context.enterFinalize()) cancelled()
+        current(false)
+        return
+      }
+    }
+    if (mode === 'check' && !isEpub) {
       let healthy = false
       try {
         healthy = await this.verify(this.userData, this.workerFile, facts, context.signal, (phase) => progress(phase), chapters) !== null
@@ -129,7 +153,7 @@ export class SearchMaintenance {
       }
     }
     current(); progress(3)
-    if (mode === 'check' && this.refreshMetadata) {
+    if (mode === 'check' && !isEpub && this.refreshMetadata) {
       let enteredCommit = false
       try {
         const cache = await SearchCacheFiles.open(this.userData)

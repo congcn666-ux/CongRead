@@ -23,8 +23,12 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     const { canceled, filePaths } = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(folder ? {
       title: '导入文件夹', properties: ['openDirectory'],
     } : {
-      title: '导入 TXT 书籍（可多选）', properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
+      title: '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '支持的电子书（TXT / EPUB）', extensions: ['txt', 'epub'] },
+        { name: 'TXT 文本', extensions: ['txt'] },
+        { name: 'EPUB 电子书', extensions: ['epub'] },
+      ],
     })
     if (canceled || !filePaths[0] || signal.aborted) return null
     function progress(total: number | null, item?: BatchProgress['item']) {

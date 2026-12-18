@@ -39,7 +39,7 @@ export interface IndexWorkerInput {
   readonly contentHash: string
   /** Revision of committed chapter and annotation sources, absent for legacy/body-only callers. */
   readonly chapterRevision?: string
-  readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt'> }[]
+  readonly documents: readonly { readonly field: SearchField; readonly source: LogicalDocument<'txt' | 'epub'> }[]
   readonly cancellation: SharedArrayBuffer
   readonly update?: SearchFieldUpdate
   readonly mode?: 'build' | 'integrity'

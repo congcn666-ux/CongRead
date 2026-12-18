@@ -312,7 +312,7 @@ describe('TXT 书签分页', () => {
     const other = { ...f.book, id: randomUUID() }
     await f.context.library.add(other)
     db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(other.id)
-    db.prepare("UPDATE books SET format = 'epub' WHERE id = ?").run(other.id)
+    db.prepare("UPDATE books SET format = 'pdf' WHERE id = ?").run(other.id)
     await expect(f.list(1, null, other.id)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
   })
 
@@ -358,17 +358,17 @@ describe('TXT 书签删除', () => {
     f.insert('highlight', 2, now, f.book.id, 'highlight')
 
     const otherId = randomUUID()
-    const epubId = randomUUID()
+    const pdfId = randomUUID()
     await f.context.library.add({ ...f.book, id: otherId, contentHash: hash('其他书籍') })
-    await f.context.library.add({ ...f.book, id: epubId, contentHash: hash('EPUB 书籍') })
+    await f.context.library.add({ ...f.book, id: pdfId, contentHash: hash('PDF 书籍') })
     f.insert('other-book', 1, now, otherId)
     await f.context.books.softDelete(otherId)
-    db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(epubId)
-    db.prepare("UPDATE books SET format = 'epub' WHERE id = ?").run(epubId)
+    db.prepare('DELETE FROM reading_progress WHERE book_id = ?').run(pdfId)
+    db.prepare("UPDATE books SET format = 'pdf' WHERE id = ?").run(pdfId)
     db.prepare(`INSERT INTO annotations
       (id, book_id, kind, locator_schema_version, locator_format, start_locator_json, created_at, updated_at)
-      VALUES (?, ?, 'bookmark', 1, 'epub', ?, ?, ?)`)
-      .run('epub-bookmark', epubId, '{"schemaVersion":1,"format":"epub","cfi":"epubcfi(/6/2)"}', now, now)
+      VALUES (?, ?, 'bookmark', 1, 'pdf', ?, ?, ?)`)
+      .run('pdf-bookmark', pdfId, '{"schemaVersion":1,"format":"pdf","pageIndex":0}', now, now)
 
     const annotationRows = () => db.prepare('SELECT * FROM annotations ORDER BY id').all()
     const bookState = () => ({
@@ -386,7 +386,7 @@ describe('TXT 书签删除', () => {
     expect(remove('other-book')).toBe(false)
     expect(remove('highlight')).toBe(false)
     expect(remove('other-book', otherId)).toBe(false)
-    expect(remove('epub-bookmark', epubId)).toBe(false)
+    expect(remove('pdf-bookmark', pdfId)).toBe(false)
     expect(annotationRows()).toEqual(before)
     expect(remove(selected.id)).toBe(true)
     expect(remove(selected.id)).toBe(false)

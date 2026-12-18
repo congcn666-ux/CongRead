@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,20 +12,31 @@ import {
   type MouseEvent,
 } from 'react'
 import type { EpubRenderPayload, EpubRenderedChapter } from '../../../shared/epub'
+import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import { createEpubLocator, type EpubLocator } from '../../../shared/locator'
 import type { ReaderTypography } from '../../../shared/reader-typography'
 import { buildSafeEpubFragment } from './safe-dom'
 import './epub-view.css'
 
+export interface EpubVisiblePosition {
+  readonly locator: EpubLocator
+  readonly percentage: number
+  readonly spineIndex: number
+  readonly quote: string | null
+}
+
 export interface EpubReflowHandle {
   scrollToSpine(spineIndex: number, fragment?: string): boolean
   scrollToLocator(locator: EpubLocator): boolean
+  scrollToSearchHit(spineIndex: number, keyword: string, matchOffset?: number): boolean
   getCurrentLocator(): EpubLocator
+  getVisiblePosition(): EpubVisiblePosition
 }
 
 export interface EpubReflowViewProps {
   readonly payload: EpubRenderPayload
   readonly typography: ReaderTypography
+  readonly marks?: readonly AnnotationRecord[]
   readonly onNavigateInternal?: (spineIndex: number, fragment: string) => void
   readonly onVisibleLocatorChange?: (locator: EpubLocator, percentage: number) => void
 }
@@ -38,7 +50,62 @@ function cssAttrEscape(value: string): string {
   return value.replace(/["\\]/g, ch => `\\${ch}`)
 }
 
+function escapeCfiId(value: string): string {
+  return value.replace(/[\[\](),;=^]/g, ch => `^${ch}`)
+}
+
 const SAFE_CSS_GUARD = /(?:url\s*\(|@import|@font-face|expression\s*\(|<\/style)/i
+
+export function buildEpubCfiForElement(chapterEl: HTMLElement, spineIndex: number, target: Element): string {
+  const steps: number[] = []
+  let current: Element | null = target
+  while (current && current !== chapterEl) {
+    const parent: Element | null = current.parentElement
+    if (!parent) break
+    const index = Array.from(parent.children).indexOf(current)
+    if (index < 0) break
+    steps.unshift((index + 1) * 2)
+    current = parent
+  }
+  const id = target.getAttribute('data-epub-id')
+  const stepPath = steps.map(step => `/${step}`).join('')
+  const assertion = id ? `[${escapeCfiId(id)}]` : ''
+  return `epubcfi(/6/${(spineIndex + 1) * 2}!/4${stepPath}${assertion})`
+}
+
+export function buildEpubCfiForDomPoint(
+  chapterEl: HTMLElement,
+  spineIndex: number,
+  container: Node,
+  offset: number,
+): string | null {
+  if (!chapterEl.contains(container)) return null
+  if (container.nodeType === Node.ELEMENT_NODE) {
+    return buildEpubCfiForElement(chapterEl, spineIndex, container as Element)
+  }
+  if (container.nodeType !== Node.TEXT_NODE) return null
+  const parent = container.parentElement
+  if (!parent || !chapterEl.contains(parent)) return null
+  let elementIndex = 0
+  let charOffset = 0
+  let found = false
+  for (const child of Array.from(parent.childNodes)) {
+    if (child === container) {
+      charOffset += Math.max(0, Math.min((child.textContent ?? '').length, offset))
+      found = true
+      break
+    }
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      elementIndex++
+      charOffset = 0
+    } else if (child.nodeType === Node.TEXT_NODE) {
+      charOffset += (child.textContent ?? '').length
+    }
+  }
+  if (!found) return null
+  const base = buildEpubCfiForElement(chapterEl, spineIndex, parent).slice(0, -1)
+  return `${base}/${elementIndex * 2 + 1}:${charOffset})`
+}
 
 function resolveCfiElement(chapterEl: HTMLElement, cfi: string): HTMLElement | null {
   const idMatch = cfi.match(/\[((?:[^\]^]|\^.)+)\](?:\/\d+(?::\d+)?)?\)$/)
@@ -58,6 +125,76 @@ function resolveCfiElement(chapterEl: HTMLElement, cfi: string): HTMLElement | n
     current = next
   }
   return current instanceof HTMLElement ? current : null
+}
+
+function collectTextNodes(root: HTMLElement): Text[] {
+  const doc = root.ownerDocument
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text && node.data.length > 0) nodes.push(node)
+  }
+  return nodes
+}
+
+function findTextRange(
+  chapterEl: HTMLElement,
+  needle: string,
+  options: { readonly caseInsensitive?: boolean; readonly nearOffset?: number } = {},
+): Range | null {
+  if (!needle) return null
+  const nodes = collectTextNodes(chapterEl)
+  if (!nodes.length) return null
+  let full = ''
+  const starts: number[] = []
+  for (const node of nodes) {
+    starts.push(full.length)
+    full += node.data
+  }
+  const fold = (value: string) => options.caseInsensitive ? value.replace(/[A-Z]/g, ch => ch.toLowerCase()) : value
+  const hay = fold(full)
+  const target = fold(needle)
+  let matchIndex = -1
+  if (options.nearOffset !== undefined) {
+    let bestDistance = Infinity
+    let from = 0
+    while (from <= hay.length - target.length) {
+      const idx = hay.indexOf(target, from)
+      if (idx < 0) break
+      const distance = Math.abs(idx - options.nearOffset)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        matchIndex = idx
+      }
+      from = idx + 1
+    }
+  } else {
+    matchIndex = hay.indexOf(target)
+  }
+  if (matchIndex < 0) return null
+  const matchEnd = matchIndex + target.length
+
+  const locate = (globalOffset: number) => {
+    let low = 0
+    let high = starts.length - 1
+    while (low <= high) {
+      const mid = (low + high) >> 1
+      const start = starts[mid]!
+      const end = start + nodes[mid]!.data.length
+      if (globalOffset < start) high = mid - 1
+      else if (globalOffset > end) low = mid + 1
+      else return { node: nodes[mid]!, offset: globalOffset - start }
+    }
+    const last = nodes.length - 1
+    return { node: nodes[last]!, offset: nodes[last]!.data.length }
+  }
+
+  const startPos = locate(matchIndex)
+  const endPos = locate(matchEnd)
+  const range = chapterEl.ownerDocument.createRange()
+  range.setStart(startPos.node, startPos.offset)
+  range.setEnd(endPos.node, endPos.offset)
+  return range
 }
 
 const EpubChapterBlock = memo(function EpubChapterBlock({
@@ -102,15 +239,17 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
 })
 
 export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(function EpubReflowView(
-  { payload, typography, onNavigateInternal, onVisibleLocatorChange },
+  { payload, typography, marks, onNavigateInternal, onVisibleLocatorChange },
   ref,
 ) {
   const rootRef = useRef<HTMLDivElement>(null)
   const chapterRefs = useRef(new Map<number, HTMLElement>())
   const [noticeDismissed, setNoticeDismissed] = useState(false)
+  const [searchHitHighlight, setSearchHitHighlight] = useState<{ spineIndex: number; keyword: string; matchOffset?: number } | null>(null)
 
   useEffect(() => {
     setNoticeDismissed(false)
+    setSearchHitHighlight(null)
   }, [payload.bookId])
 
   const registerChapterRef = useCallback((spineIndex: number, element: HTMLElement | null) => {
@@ -126,24 +265,100 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
     [payload.chapters],
   )
 
-  const getCurrentLocator = useCallback((): EpubLocator => {
+  useLayoutEffect(() => {
+    if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return
+    const layers = { highlight: new Highlight(), underline: new Highlight(), note: new Highlight() }
+    layers.highlight.priority = -3
+    layers.underline.priority = -2
+    layers.note.priority = -1
+    for (const mark of marks ?? []) {
+      if (mark.orphaned || mark.kind === 'bookmark' || mark.start.format !== 'epub' || !mark.quote) continue
+      const chapterEl = chapterRefs.current.get(mark.start.spineIndex)
+      if (!chapterEl) continue
+      const range = findTextRange(chapterEl, mark.quote)
+      if (range) layers[mark.kind].add(range)
+    }
+    for (const [kind, layer] of Object.entries(layers)) {
+      if (layer.size) CSS.highlights.set(`congread-${kind}`, layer)
+    }
+    return () => {
+      for (const [kind, layer] of Object.entries(layers)) {
+        const key = `congread-${kind}`
+        if (CSS.highlights.get(key) === layer) CSS.highlights.delete(key)
+      }
+    }
+  }, [marks, payload])
+
+  useLayoutEffect(() => {
+    if (!searchHitHighlight || typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return
+    const chapterEl = chapterRefs.current.get(searchHitHighlight.spineIndex)
+    if (!chapterEl) return
+    const range = findTextRange(chapterEl, searchHitHighlight.keyword, {
+      caseInsensitive: true,
+      nearOffset: searchHitHighlight.matchOffset,
+    })
+    if (!range) return
+    const layer = new Highlight(range)
+    layer.priority = 1
+    CSS.highlights.set('congread-search-current', layer)
+    return () => {
+      if (CSS.highlights.get('congread-search-current') === layer) {
+        CSS.highlights.delete('congread-search-current')
+      }
+    }
+  }, [searchHitHighlight, payload])
+
+  const getVisiblePosition = useCallback((): EpubVisiblePosition => {
     const first = payload.chapters[0]
-    if (!first) return createEpubLocator('epubcfi(/6/2!/4)', 0)
+    if (!first) {
+      return { locator: createEpubLocator('epubcfi(/6/2!/4)', 0), percentage: 0, spineIndex: 0, quote: null }
+    }
     const root = rootRef.current
-    const topEdge = root?.parentElement?.getBoundingClientRect?.().top ?? 0
+    const scroll = root?.closest<HTMLElement>('.reader-scroll') ?? root?.parentElement ?? null
+    const topEdge = scroll?.getBoundingClientRect?.().top ?? 0
+    const scrollable = scroll ? Math.max(0, scroll.scrollHeight - scroll.clientHeight) : 0
+    const scrollTop = scroll?.scrollTop ?? 0
+    const percentage = scrollable > 0
+      ? (scrollTop >= scrollable - 1 ? 100 : Math.min(100, Math.max(0, Math.round((scrollTop / scrollable) * 1000) / 10)))
+      : 0
+
     let activeChapter = first
+    let activeChapterEl: HTMLElement | null = chapterRefs.current.get(first.spineIndex) ?? null
     for (const chapter of payload.chapters) {
       const node = chapterRefs.current.get(chapter.spineIndex)
       if (!node) continue
       const rect = node.getBoundingClientRect()
-      if (rect.bottom > topEdge + 1) {
-        activeChapter = chapter
-        break
-      }
       activeChapter = chapter
+      activeChapterEl = node
+      if (rect.bottom > topEdge + 1) break
     }
-    return createEpubLocator(activeChapter.rootCfi, activeChapter.spineIndex)
+
+    let cfi = activeChapter.rootCfi
+    let quoteText: string | null = null
+    if (activeChapterEl) {
+      for (const child of Array.from(activeChapterEl.children)) {
+        const rect = child.getBoundingClientRect()
+        if (rect.height > 0 && rect.bottom > topEdge + 1) {
+          cfi = buildEpubCfiForElement(activeChapterEl, activeChapter.spineIndex, child)
+          const raw = (child.textContent ?? '').replace(/\s+/gu, ' ').trim()
+          if (raw) quoteText = raw.slice(0, 80)
+          break
+        }
+      }
+    }
+    if (!quoteText) {
+      const fallback = activeChapter.visibleText.replace(/\s+/gu, ' ').trim().slice(0, 80)
+      quoteText = fallback || null
+    }
+    const locator = createEpubLocator(
+      cfi,
+      activeChapter.spineIndex,
+      quoteText ? { exact: quoteText.slice(0, 60) } : undefined,
+    )
+    return { locator, percentage, spineIndex: activeChapter.spineIndex, quote: quoteText }
   }, [payload.chapters])
+
+  const getCurrentLocator = useCallback((): EpubLocator => getVisiblePosition().locator, [getVisiblePosition])
 
   const scrollToSpine = useCallback((spineIndex: number, fragment = ''): boolean => {
     const chapterEl = chapterRefs.current.get(spineIndex)
@@ -158,7 +373,8 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
     if (chapter && onVisibleLocatorChange) {
       const total = Math.max(1, payload.chapters.length)
       const percentage = Math.round((spineIndex / total) * 10_000) / 100
-      onVisibleLocatorChange(createEpubLocator(chapter.rootCfi, spineIndex), percentage)
+      const cfi = target === chapterEl ? chapter.rootCfi : buildEpubCfiForElement(chapterEl, spineIndex, target)
+      onVisibleLocatorChange(createEpubLocator(cfi, spineIndex), percentage)
     }
     return true
   }, [onVisibleLocatorChange, payload.chapters])
@@ -166,8 +382,13 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
   const scrollToLocator = useCallback((locator: EpubLocator): boolean => {
     const chapterEl = chapterRefs.current.get(locator.spineIndex)
     if (!chapterEl) return false
-    const target = resolveCfiElement(chapterEl, locator.cfi) ?? chapterEl
-    target.scrollIntoView?.({ block: 'start' })
+    let target: HTMLElement | null = resolveCfiElement(chapterEl, locator.cfi)
+    if (!target && locator.quote?.exact) {
+      const range = findTextRange(chapterEl, locator.quote.exact)
+      const container = range?.startContainer
+      target = container instanceof HTMLElement ? container : container?.parentElement ?? null
+    }
+    ;(target ?? chapterEl).scrollIntoView?.({ block: 'start' })
     const chapter = payload.chapters.find(item => item.spineIndex === locator.spineIndex)
     if (chapter && onVisibleLocatorChange) {
       const total = Math.max(1, payload.chapters.length)
@@ -177,11 +398,35 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
     return true
   }, [onVisibleLocatorChange, payload.chapters])
 
+  const scrollToSearchHit = useCallback((spineIndex: number, keyword: string, matchOffset?: number): boolean => {
+    const chapterEl = chapterRefs.current.get(spineIndex)
+    if (!chapterEl) return false
+    const range = findTextRange(chapterEl, keyword, { caseInsensitive: true, nearOffset: matchOffset })
+    setSearchHitHighlight({ spineIndex, keyword, matchOffset })
+    if (range) {
+      const el = range.startContainer instanceof HTMLElement
+        ? range.startContainer
+        : range.startContainer.parentElement
+      el?.scrollIntoView?.({ block: 'center' })
+      const cfi = buildEpubCfiForDomPoint(chapterEl, spineIndex, range.startContainer, range.startOffset)
+        ?? payload.chapters.find(item => item.spineIndex === spineIndex)?.rootCfi
+        ?? `epubcfi(/6/${(spineIndex + 1) * 2}!/4)`
+      if (onVisibleLocatorChange) {
+        const total = Math.max(1, payload.chapters.length)
+        onVisibleLocatorChange(createEpubLocator(cfi, spineIndex, { exact: keyword.slice(0, 60) }), Math.round((spineIndex / total) * 10_000) / 100)
+      }
+      return true
+    }
+    return scrollToSpine(spineIndex)
+  }, [onVisibleLocatorChange, payload.chapters, scrollToSpine])
+
   useImperativeHandle(ref, () => ({
     scrollToSpine,
     scrollToLocator,
+    scrollToSearchHit,
     getCurrentLocator,
-  }), [getCurrentLocator, scrollToLocator, scrollToSpine])
+    getVisiblePosition,
+  }), [getCurrentLocator, getVisiblePosition, scrollToLocator, scrollToSearchHit, scrollToSpine])
 
   const handleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
     const anchor = (event.target as Element | null)?.closest?.('a')

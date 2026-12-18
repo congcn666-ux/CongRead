@@ -248,6 +248,30 @@ function validateLocator(value: unknown, contentLength: number, format: BookReco
 }
 
 function toLegacyBook(stored: StoredBook): Book {
+  if (stored.book.format === 'epub') {
+    const locator = stored.progress?.locator
+    if (locator !== undefined && locator !== null && locator.format !== 'epub') throw new StorageError('CORRUPT')
+    return {
+      id: stored.book.id,
+      format: 'epub',
+      title: stored.book.title,
+      author: stored.book.author,
+      description: stored.book.description,
+      originalFileName: stored.originalFileName,
+      originalPath: stored.originalPath ?? '',
+      sourceEncoding: 'utf-8',
+      contentHash: stored.book.contentHash,
+      contentLength: stored.contentLength,
+      importedAt: stored.book.importedAt,
+      lastReadAt: stored.book.lastReadAt,
+      progress: {
+        anchorOffset: 0,
+        percentage: stored.progress?.percentage ?? 0,
+        updatedAt: stored.progress?.updatedAt ?? null,
+        ...(locator ? { locator } : {}),
+      },
+    }
+  }
   if (stored.book.format !== 'txt') throw new StorageError('CORRUPT')
   const sourceEncoding = stored.book.sourceEncoding
   if (!isSourceEncoding(sourceEncoding)) throw new StorageError('CORRUPT')
@@ -276,6 +300,34 @@ function bookStatus(book: Book): BookRecord['status'] {
 }
 
 function legacyCreateInput(book: Book): CreateStoredBookInput {
+  if (book.format === 'epub') {
+    const locator: Locator = book.progress.locator && book.progress.locator.format === 'epub'
+      ? book.progress.locator
+      : { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'epub', cfi: 'epubcfi(/6/2!/4)', spineIndex: 0 }
+    return {
+      book: {
+        id: book.id,
+        format: 'epub',
+        title: book.title,
+        author: book.author ?? null,
+        description: book.description ?? null,
+        contentHash: book.contentHash,
+        sourceEncoding: null,
+        coverAssetId: null,
+        status: bookStatus(book),
+        importedAt: book.importedAt,
+        lastReadAt: book.lastReadAt,
+        deletedAt: null,
+      },
+      importedTitle: book.title,
+      importedAuthor: book.author ?? null,
+      importedDescription: book.description ?? null,
+      originalFileName: book.originalFileName,
+      originalPath: book.originalPath,
+      contentLength: book.contentLength,
+      progress: { locator, percentage: book.progress.percentage, updatedAt: book.progress.updatedAt },
+    }
+  }
   const locator: Locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: book.progress.anchorOffset }
   return {
     book: {
@@ -617,9 +669,12 @@ export class SqliteBookRepository {
       const row = database.prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(book.id)
       if (row === undefined) return true
       const stored = parseBookRow(row)
-      if (stored.book.format !== 'txt' || stored.book.deletedAt !== null || stored.book.author !== null ||
-        stored.book.description !== null || stored.book.coverAssetId !== null || stored.book.status !== bookStatus(book) ||
-        stored.importedTitle !== book.title || stored.importedAuthor !== null || stored.importedDescription !== null ||
+      const expectedFormat = book.format ?? 'txt'
+      if (stored.book.format !== expectedFormat || stored.book.deletedAt !== null ||
+        stored.book.author !== (book.author ?? null) || stored.book.description !== (book.description ?? null) ||
+        stored.book.coverAssetId !== null || stored.book.status !== bookStatus(book) ||
+        stored.importedTitle !== book.title || stored.importedAuthor !== (book.author ?? null) ||
+        stored.importedDescription !== (book.description ?? null) ||
         !matchesPendingImport(toLegacyBook(stored), book)) return false
       database.prepare('DELETE FROM books WHERE id = ?').run(book.id)
       return true
@@ -651,8 +706,15 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
   async restore(book: Book): Promise<void> {
     await this.books.restoreIfMissing(legacyCreateInput(book))
   }
-  async updateProgress(bookId: string, anchorOffset: number): Promise<Book> {
+  async updateProgress(bookId: string, anchorOffset: number, incomingLocator?: Locator, incomingPercentage?: number): Promise<Book> {
     const current = await this.books.get(bookId)
+    if (current.book.format === 'epub') {
+      if (!incomingLocator || !isEpubLocator(incomingLocator)) throw new AppError('INVALID_REQUEST', '阅读位置无效。')
+      const pct = typeof incomingPercentage === 'number' && Number.isFinite(incomingPercentage)
+        ? Math.min(100, Math.max(0, Math.round(incomingPercentage * 100) / 100))
+        : 0
+      return toLegacyBook(await this.books.updateProgress(bookId, incomingLocator, pct))
+    }
     const safeOffset = Math.min(current.contentLength, Math.max(0, Math.round(anchorOffset)))
     const locator: Locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: safeOffset }
     return toLegacyBook(await this.books.updateProgress(bookId, locator, calculatePercentage(safeOffset, current.contentLength)))

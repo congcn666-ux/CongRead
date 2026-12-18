@@ -6,6 +6,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, use
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
+import { createEpubLocator, type EpubLocator, type Locator } from '../../shared/locator'
 import type { BookContent, Result, SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize } from '../../shared/models'
@@ -15,6 +16,8 @@ import { ThemeButton } from '../components/ThemeDialog'
 import { BookmarkButton } from '../features/bookmarks/BookmarkButton'
 import { BookmarkPanel } from '../features/bookmarks/BookmarkPanel'
 import { ChapterPanel } from '../features/chapters/ChapterPanel'
+import { EpubChapterPanel } from '../features/epub/EpubChapterPanel'
+import { EpubReflowView, type EpubReflowHandle } from '../features/epub/EpubReflowView'
 import { initialDisplay, readerDisplay } from '../features/reading-mode/reader-display'
 import { useReadingActivity } from '../features/reading-stats/useReadingActivity'
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
@@ -86,6 +89,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     setError: state.setError,
   })))
   const [content, setContent] = useState<BookContent | null>(null)
+  const contentRef = useRef<BookContent | null>(null)
+  contentRef.current = content
+  const epubViewRef = useRef<EpubReflowHandle>(null)
+  const pendingEpubLocatorRef = useRef<EpubLocator | null>(null)
+  const pendingEpubPercentageRef = useRef(0)
+  const initialEpubLaunchRef = useRef<{ locator?: EpubLocator; searchHit?: { spineIndex: number; keyword: string } } | null>(null)
+  const [activeEpubSpine, setActiveEpubSpine] = useState(0)
   const [encodingRevision, setEncodingRevision] = useState(0)
   const switchingEncoding = useRef(false)
   const [loading, setLoading] = useState(true)
@@ -183,10 +193,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-    const result = await window.congRead.updateProgress({
-      bookId: selectedBookId,
-      anchorOffset: pendingAnchorRef.current,
-    })
+    const currentEpub = contentRef.current?.epub
+    const epubLocator = currentEpub ? pendingEpubLocatorRef.current : null
+    const result = await window.congRead.updateProgress(
+      epubLocator
+        ? { bookId: selectedBookId, anchorOffset: 0, locator: epubLocator, percentage: pendingEpubPercentageRef.current }
+        : { bookId: selectedBookId, anchorOffset: pendingAnchorRef.current },
+    )
     if (activeBookRef.current !== selectedBookId || sessionRevisionRef.current !== session || saveRevisionRef.current !== saveRevision) return
     if (result.ok) updateBook(result.value)
     else setError(result.error.message)
@@ -222,7 +235,43 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       let nextAnnotationTarget: AnnotationPanelTarget | null = null
       let notice: string | null = null
 
-      if (target && target.bookId === bookContent.book.id) {
+      if (bookContent.epub) {
+        const defaultLocator = createEpubLocator(bookContent.epub.chapters[0]?.rootCfi ?? 'epubcfi(/6/2!/4)', 0)
+        const savedLocator = bookContent.book.progress.locator?.format === 'epub'
+          ? bookContent.book.progress.locator
+          : defaultLocator
+        let initialLocator = savedLocator
+        let searchHit: { spineIndex: number; keyword: string } | undefined
+        if (target && target.bookId === bookContent.book.id) {
+          const epubTarget = target.locator.format === 'epub' ? target.locator : null
+          const validSpine = epubTarget !== null && epubTarget.spineIndex < bookContent.epub.chapters.length
+          const orphaned = target.sourceId.startsWith('orphan:')
+          if (target.field === 'body' && validSpine && epubTarget) {
+            initialLocator = epubTarget
+            searchHit = { spineIndex: epubTarget.spineIndex, keyword: target.matchedText }
+          } else if (target.field === 'chapter' && validSpine && epubTarget) {
+            initialLocator = epubTarget
+          } else if (target.field === 'bookmark') {
+            nextPanel = 'bookmarks'
+            if (!orphaned && validSpine && epubTarget) initialLocator = epubTarget
+            else notice = '该书签对应的原文位置已失效，已为你打开书签列表。'
+          } else if (target.field === 'note') {
+            nextPanel = 'annotations'
+            nextAnnotationTarget = { offset: 0, matchedText: target.matchedText, orphaned: orphaned || !validSpine }
+            if (!orphaned && validSpine && epubTarget) initialLocator = epubTarget
+          }
+        }
+        pendingEpubLocatorRef.current = initialLocator
+        pendingEpubPercentageRef.current = bookContent.book.progress.percentage
+        initialEpubLaunchRef.current = { locator: initialLocator, searchHit }
+        setActiveEpubSpine(initialLocator.spineIndex)
+      } else {
+        pendingEpubLocatorRef.current = null
+        pendingEpubPercentageRef.current = 0
+        initialEpubLaunchRef.current = null
+      }
+
+      if (!bookContent.epub && target && target.bookId === bookContent.book.id) {
         const fold = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase())
         const offset = target.locator.format === 'txt' ? target.locator.offset : -1
         const inRange = Number.isSafeInteger(offset) && offset >= 0 && offset <= bookContent.text.length
@@ -262,9 +311,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       loadedBookRef.current = selectedBookId
       contentHashRef.current = bookContent.book.contentHash
       publishChapterPosition()
-      setReadingPercentage(anchor === bookContent.book.progress.anchorOffset
+      setReadingPercentage(bookContent.epub
         ? bookContent.book.progress.percentage
-        : Math.round(anchor / Math.max(1, bookContent.text.length) * 1000) / 10)
+        : anchor === bookContent.book.progress.anchorOffset
+          ? bookContent.book.progress.percentage
+          : Math.round(anchor / Math.max(1, bookContent.text.length) * 1000) / 10)
       setAnnotationTarget(nextAnnotationTarget)
       if (nextPanel) setPanel(nextPanel)
       if (notice) setError(notice)
@@ -341,7 +392,23 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   }, [blocks, selectedBookId, virtualizer])
 
   useEffect(() => {
-    if (!content || blocks.length === 0) return
+    if (!content?.epub || content.book.id !== selectedBookId) return
+    const launch = initialEpubLaunchRef.current
+    if (!launch) return
+    const revision = scrollRevisionRef.current
+    const frame = requestAnimationFrame(() => {
+      if (scrollRevisionRef.current !== revision || activeBookRef.current !== content.book.id) return
+      if (launch.searchHit) {
+        epubViewRef.current?.scrollToSearchHit(launch.searchHit.spineIndex, launch.searchHit.keyword)
+      } else if (launch.locator && (launch.locator.spineIndex > 0 || launch.locator.cfi !== 'epubcfi(/6/2!/4)')) {
+        epubViewRef.current?.scrollToLocator(launch.locator)
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [content, selectedBookId])
+
+  useEffect(() => {
+    if (!content || content.epub || blocks.length === 0) return
     if (content.book.id !== selectedBookId) return
     const anchor = initialAnchorRef.current
     const index = findBlockIndexForOffset(blocks, anchor)
@@ -360,6 +427,14 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     layoutContentRef.current = visibleContent
     const article = scrollElementRef.current?.querySelector('article')
     if (!visibleContent || !article) return
+    if (visibleContent.epub) {
+      if (!initial && pendingEpubLocatorRef.current) {
+        const targetLocator = pendingEpubLocatorRef.current
+        const frame = requestAnimationFrame(() => { epubViewRef.current?.scrollToLocator(targetLocator) })
+        return () => cancelAnimationFrame(frame)
+      }
+      return
+    }
     let frame: number | null = null
     const reflow = () => {
       const revision = scrollRevisionRef.current
@@ -432,6 +507,20 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const handleScroll = () => {
     const scrollElement = scrollElementRef.current
     if (!scrollElement) return
+    if (content?.epub) {
+      const position = epubViewRef.current?.getVisiblePosition()
+      if (position) {
+        pendingEpubLocatorRef.current = position.locator
+        pendingEpubPercentageRef.current = position.percentage
+        setReadingPercentage(position.percentage)
+        setActiveEpubSpine(position.spineIndex)
+        scheduleSave()
+      }
+      scrollRevisionRef.current += 1
+      publishChapterPosition()
+      recordPosition()
+      return
+    }
     // Font/layout changes can clamp scrollTop without calling scrollToFn. Keep the
     // text anchor through measurement and refinement. Input invalidates its revision.
     if (exactAnchorRef.current && (reflowRevisionRef.current === scrollRevisionRef.current ||
@@ -607,6 +696,20 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     return saveProgress()
   }
 
+  const navigateEpubLocator = useCallback((locator: Locator) => {
+    if (!content?.epub || locator.format !== 'epub') return Promise.resolve()
+    const total = Math.max(1, content.epub.chapters.length)
+    const percentage = Math.round((locator.spineIndex / total) * 10_000) / 100
+    pendingEpubLocatorRef.current = locator
+    pendingEpubPercentageRef.current = percentage
+    setReadingPercentage(percentage)
+    setActiveEpubSpine(locator.spineIndex)
+    ++scrollRevisionRef.current
+    epubViewRef.current?.scrollToLocator(locator)
+    publishChapterPosition()
+    return saveProgress()
+  }, [content, publishChapterPosition, saveProgress])
+
   const captureSearchNavigation: CaptureSearchNavigation = () => {
     const position = chapterPositionSource.getSnapshot()
     if (!position || !content || content.book.id !== position.bookId) return null
@@ -614,7 +717,23 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     return (hit, freshHash, keyword, isIntentCurrent) => {
       if (!isIntentCurrent() || searchSessionRef.current !== session || !chapterPositionSource.isCurrent(position)) return 'superseded'
       if (freshHash !== position.contentHash || hit.bookId !== position.bookId || hit.field !== 'body' ||
-        hit.locator.format !== 'txt' || hit.matchLength !== keyword.length) return 'mismatch'
+        hit.matchLength !== keyword.length) return 'mismatch'
+      if (content.epub) {
+        if (hit.locator.format !== 'epub' || hit.locator.spineIndex >= content.epub.chapters.length) return 'mismatch'
+        const chapter = content.epub.chapters[hit.locator.spineIndex]!
+        const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+        if (!fold(chapter.visibleText).includes(fold(keyword))) return 'mismatch'
+        const moved = epubViewRef.current?.scrollToSearchHit(hit.locator.spineIndex, keyword, hit.matchOffset) ?? false
+        if (!moved) return 'mismatch'
+        const total = Math.max(1, content.epub.chapters.length)
+        pendingEpubLocatorRef.current = epubViewRef.current?.getVisiblePosition().locator ?? hit.locator
+        pendingEpubPercentageRef.current = Math.round((hit.locator.spineIndex / total) * 10_000) / 100
+        setReadingPercentage(pendingEpubPercentageRef.current)
+        setActiveEpubSpine(hit.locator.spineIndex)
+        void saveProgress()
+        return 'moved'
+      }
+      if (hit.locator.format !== 'txt') return 'mismatch'
       const offset = hit.locator.offset, end = offset + hit.matchLength
       if (!Number.isSafeInteger(offset) || offset < 0 || end > content.text.length) return 'mismatch'
       const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
@@ -659,6 +778,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     )
   }
 
+  const epubAnnotationLocator = ({ bookId, start, orphaned }: AnnotationRecord): Locator | null => {
+    if (!content.epub || orphaned || bookId !== content.book.id || start.format !== 'epub') return null
+    return start.spineIndex < content.epub.chapters.length ? start : null
+  }
+
   const bookmarkOffset = ({ bookId, start, orphaned }: AnnotationRecord) => {
     if (orphaned || bookId !== content.book.id || start.format !== 'txt' || start.offset > content.text.length) return null
     if (start.quote && !content.text.startsWith(start.quote.exact, start.offset)) return null
@@ -666,7 +790,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   }
 
   const contentStyle = {
-    height: `${virtualizer.getTotalSize()}px`,
+    ...(content.epub ? {} : { height: `${virtualizer.getTotalSize()}px` }),
     '--reader-font-family': typography.fontFamily === null
       ? undefined : `${quoteFontFamily(typography.fontFamily)}, var(--reader-default-font-family)`,
     '--reader-font-size': `${typography.fontSize}px`,
@@ -702,6 +826,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         <button ref={annotationTrigger} className="toolbar-button annotation-trigger" aria-expanded={panel === 'annotations'}
           aria-controls="book-annotations" onClick={() => togglePanel('annotations')}>批注</button>
         <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource}
+          getEpubBookmark={content.epub ? () => epubViewRef.current?.getVisiblePosition() ?? null : undefined}
           onAdded={() => setBookmarkRefresh((version) => version + 1)} />
         </div>
         <h1 title={content.book.title}>{content.book.title}</h1>
@@ -759,21 +884,35 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
       <ShortcutDialog dialogRef={shortcuts} />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>
-      {chaptersOpen && <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
-        contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
-        positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />}
-      {searchOpen && <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash} format="txt"
+      {chaptersOpen && (content.epub
+        ? <EpubChapterPanel items={content.epub.navigation} activeSpineIndex={activeEpubSpine}
+            onClose={closeChapters} onNavigate={(item) => { void navigateEpubLocator(item.locator) }} />
+        : <ChapterPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
+            contentIdentity={{ contentHash: content.book.contentHash, contentLength: content.text.length }}
+            positionSource={chapterPositionSource} onClose={closeChapters} onNavigate={navigateChapter} />)}
+      {searchOpen && <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash} format={content.epub ? 'epub' : 'txt'}
         captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights} onClose={closeSearch} />}
       {bookmarksOpen && <BookmarkPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
-        refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
-        onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
+        refresh={bookmarkRefresh} offsetFor={bookmarkOffset}
+        locatorFor={content.epub ? epubAnnotationLocator : undefined}
+        onNavigate={(offset) => void moveToOffset(offset, content.text.length)}
+        onNavigateLocator={content.epub ? (locator) => void navigateEpubLocator(locator) : undefined}
+        onClose={closeBookmarks} />}
       {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
-        book={content.book} page={marks.current} target={annotationTarget} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
+        book={content.book} page={marks.current} target={annotationTarget} reload={marks.reload}
+        offsetFor={item => markOffset(content, item)}
+        locatorFor={content.epub ? epubAnnotationLocator : undefined}
+        onClose={closeAnnotations}
         onNavigate={offset => {
           closeAnnotations()
           scrollElementRef.current?.focus({ preventScroll: true })
           void moveToOffset(offset, content.text.length)
-        }} />}
+        }}
+        onNavigateLocator={content.epub ? (locator) => {
+          closeAnnotations()
+          scrollElementRef.current?.focus({ preventScroll: true })
+          void navigateEpubLocator(locator)
+        } : undefined} />}
       {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
         onSwitchEncoding={changeEncoding}
         onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
@@ -793,7 +932,31 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
           style={contentStyle}
           aria-label={content.book.title}
         >
-          {virtualItems.map((virtualItem) => {
+          {content.epub ? (
+            <EpubReflowView
+              ref={epubViewRef}
+              payload={content.epub}
+              typography={typography}
+              marks={marks.current?.items}
+              onNavigateInternal={(spineIndex, fragment) => {
+                epubViewRef.current?.scrollToSpine(spineIndex, fragment)
+                const pos = epubViewRef.current?.getVisiblePosition()
+                if (pos) {
+                  pendingEpubLocatorRef.current = pos.locator
+                  pendingEpubPercentageRef.current = pos.percentage
+                  setReadingPercentage(pos.percentage)
+                  setActiveEpubSpine(pos.spineIndex)
+                  void saveProgress()
+                }
+              }}
+              onVisibleLocatorChange={(locator, percentage) => {
+                pendingEpubLocatorRef.current = locator
+                pendingEpubPercentageRef.current = percentage
+                setReadingPercentage(percentage)
+                setActiveEpubSpine(locator.spineIndex)
+              }}
+            />
+          ) : virtualItems.map((virtualItem) => {
             const block = blocks[virtualItem.index]
             // A newline can occupy its own block at the size boundary.
             const endsParagraph = block.text.endsWith('\n') && block.endOffset > 1 && content.text[block.endOffset - 2] !== '\n'
