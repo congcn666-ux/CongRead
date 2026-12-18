@@ -2,20 +2,23 @@
 
 ## 当前任务
 
-分支 `codex/f16-trash` 已完成 [F16-06](docs/tasks/f16-trash.md)，实现 `2dd0f85`。
+分支 `codex/f16-trash` 已完成 [F16-07](docs/tasks/f16-trash.md)，实现 `c5e2702`。
 
 ## 工作现场
 
-`F16-06` 已完成并提交：`SqliteBookRepository` 增加 `getTrashPurgeTarget` 与 `purgeTrashed`；`src/main/services/trash/purge-service.ts` 在验证受控路径后，将内部书籍目录、自定义封面及搜索缓存（受 `cachePublications` 与 `publishedCacheAccess` 锁保护）先移入 `userData/trash-purge/<bookId>.<opId>.purging/` 并写入 `manifest.json`，再在 SQLite 事务中级联删除数据库事实，不触碰用户原始文件。
+`F16-07` 已完成并提交：
+- `TrashPurgeService` 在移入或数据库事务失败时将书籍目录、封面和搜索缓存移回原位，清理空暂存目录；
+- 数据库事务提交后清理 `.purging` 临时目录及封存搜索缓存与 sidecar，清理失败不回滚已提交事实，留待下次启动幂等清理；
+- `recoverPurgeTrash` 已接入 `src/main/app.ts`（SQLite 打开后、`recoverImports` 之前），未提交遗留移回原位、已提交遗留彻底清理，未知目录和文件全部跳过保留。
 
 ## 验证与阻塞
 
-- 通过：`npm run verify`（类型检查、2285 项 Vitest、文档测试、80 项桌面回归测试、8 组搜索基准）。
+- 通过：`npm run verify`（类型检查、2289 项 Vitest、文档测试、80 项桌面回归测试、8 组搜索基准）。
 - 阻塞：无。
 
 ## 下一步
 
-立即推进 `F16-07`（事务失败时移回目录；成功后清理临时目录并处理启动时遗留项），随后依次推进 `F16-05`（彻底删除二次确认与 IPC 接入）、`F16-08`（清空回收站可观察任务）与 `F16-09`（各阶段故障注入完整验证）。
+立即推进 `F16-05`（彻底删除前展示二次确认，明确不删除用户原始文件），接入 `library.purgeBook` 共享 IPC（强制 `confirmed: true`）、主进程取消在途任务并调用 `TrashPurgeService`、回收站页面彻底删除入口与 `<dialog>` 二次确认，补充组件、IPC 与桌面端到端测试；随后推进 `F16-08` 与 `F16-09`。
 
 ## 持续约束
 
