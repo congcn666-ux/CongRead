@@ -13,7 +13,7 @@ F17-01 补齐 `author` 与 `bookmark` 进入搜索来源、全量/增量/编码�
 - [x] `F17-02` 实现按类型、书籍和格式筛选，默认排除 `deletedAt` 非空书籍。（实现：`6537097`）新增可选 `filters.bookIds` 契约与游标指纹绑定，统一过滤逻辑并修复显式 `includeDeleted: true` 读取软删除书籍已提交章节来源；契约单测、集成筛选测试及 `npm run verify`（2309 项 Vitest、文档、83 项 E2E、8 组搜索基准）全部通过。
 - [x] `F17-03` 实现分页、按书籍/类型分组和稳定排序，限制片段与总返回大小。（实现：`a2821b9`）新增有界 `SearchGroups`（按书命中数降序+`bookId` 升序、按固定类型序）与 `MAX_SEARCH_PAGE_BYTES` 单页体积截断续页，并放开 `search.query`/`search.queryCancellable` 全库 IPC 校验；170 个 Vitest 文件、文档测试、83 项 E2E 与 8 组搜索基准全部通过。
 - [x] `F17-04` 返回未完成索引书籍数量和索引状态，不把“未索引”误报为无结果。（实现：`000bafb`）透传失败任务标记并纳入代次，区分空书库、全未索引（`unavailable` / `total: null`）、部分可用（含 0 命中仍报 `partial`）、失败任务叠加过期缓存及缓存根目录不可用场景；新增 `library-search-coverage.test.ts`，全量 Vitest、文档测试、83 项 E2E（含 `encoding.spec.ts` 2 轮复测）与 8 组搜索基准全部通过。
-- [ ] `F17-05` 实现全局入口、查询/筛选 UI、加载、空态、失败态与索引提示。
+- [x] `F17-05` 实现全局入口、查询/筛选 UI、加载、空态、失败态与索引提示。（实现：`3cd495b`）在书架顶部接入「全库搜索」入口与 `Ctrl/Cmd+Shift+F` 快捷键并恢复焦点，新增 `LibrarySearchPage`（按类型/书籍/格式筛选、按书/按类型/顺序视图、纯文本高亮、加载更多与游标过期提示、区分未完成索引与无结果）；新增 `tests/component/library-search.test.tsx`，`npm run verify`（2320 项 Vitest、文档测试、83 项 E2E、8 组搜索基准）全部通过。
 - [ ] `F17-06` 根据结果类型跳转书籍、Reader Locator 或批注详情，处理已删除/失效结果。
 - [ ] `F17-07` 测试快速查询取消、增量更新可见性、回收站过滤与 1,000 本目标规模。
 
