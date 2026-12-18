@@ -51,7 +51,10 @@ export interface LibraryOrganizationRepositoryContract {
 }
 
 export interface RepositoryContext {
-  readonly saveBackup?: (profile: string, target: string, version: string, check: () => void) => Promise<void>
+  readonly prepareRestore?: (source: string, options: Omit<import('./backup/snapshot-collector').BackupStagingOptions, 'connection'>) =>
+    ReturnType<typeof import('./backup/restore-session').prepareRestoreSession>
+  readonly saveBackup?: (profile: string, target: string, version: string, check: () => void,
+    options?: Pick<import('./backup/snapshot-collector').BackupStagingOptions, 'signal' | 'onProgress'> & { beforePublish: () => void }) => Promise<void>
   readonly books?: {
     metadata(bookId: string): BookMetadataSnapshot
     setMetadata(bookId: string, metadata: BookMetadata | null): BookMetadataSnapshot

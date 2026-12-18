@@ -1,4 +1,5 @@
 import { saveBackup } from '../services/backup/save'
+import { prepareRestoreSession } from '../services/backup/restore-session'
 import { recoverPublications } from '../services/backup/restore-files'
 import type { BookMetadata, BookMetadataSnapshot, BookRecord } from '../../shared/domain'
 import type { DatabaseSync } from 'node:sqlite'
@@ -799,8 +800,11 @@ export function createSqliteRepositoryContext(
   const encoding = new SqliteEncodingRepository(connection, chapters)
   return Object.freeze({ books, tags, readerSettings, chapters, annotations, encoding, libraryOrganization, library,
     recoverRestores: (profile: string) => recoverPublications(profile, connection.database),
-    saveBackup: (profile: string, target: string, version: string, check: () => void) =>
-      saveBackup({ connection, userDataPath: profile, appVersion: version }, target, check),
+    prepareRestore: (source: string, options: Parameters<NonNullable<RepositoryContext['prepareRestore']>>[1]) =>
+      prepareRestoreSession(source, { ...options, connection }),
+    saveBackup: (profile: string, target: string, version: string, check: () => void,
+      options?: Parameters<NonNullable<RepositoryContext['saveBackup']>>[4]) =>
+      saveBackup({ ...options, connection, userDataPath: profile, appVersion: version }, target, check),
     readingSessions: new SqliteReadingSessions(connection),
     covers: new SqliteCovers(connection, now),
     importJobs: new SqliteImportJobs(connection, now),

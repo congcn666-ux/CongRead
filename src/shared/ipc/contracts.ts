@@ -248,12 +248,22 @@ export interface BackupCreateRequest {
 
 export type BackupCreateResponse = IpcResult<{ backupId: string }>
 
-export interface BackupRestoreRequest {
-  source: 'file-dialog'
-  strategy: 'merge'
+export type BackupRestoreRequest =
+  | { source: 'file-dialog'; strategy: 'merge' }
+  | { action: 'page'; sessionId: string; offset: number }
+  | { action: 'discard'; sessionId: string }
+  | { action: 'confirm'; sessionId: string; choices: { index: number; prefer: 'local' | 'incoming' }[] }
+
+export interface RestorePreview {
+  sessionId: string
+  offset: number
+  counts: { new: number; duplicate: number; conflict: number }
+  items: { kind: 'new' | 'duplicate' | 'conflict'; title: string; differences: {
+    field: string; local: string; incoming: string
+  }[] }[]
 }
 
-export type BackupRestoreResponse = IpcResult<{ restoredBookCount: number }>
+export type BackupRestoreResponse = IpcResult<RestorePreview | { restoredBookCount: number } | { discarded: true }>
 
 export interface UpdatesCheckRequest {
   initiatedBy: 'user' | 'startup'

@@ -4,7 +4,7 @@ import { BACKUP_FILE_EXTENSION } from '../../../shared/backup'
 import { writeExport } from '../export/write'
 import { collectBackupToTempArchive, type BackupStagingOptions } from './snapshot-collector'
 
-export async function saveBackup(options: BackupStagingOptions, target: string, check: () => void) {
+export async function saveBackup(options: BackupStagingOptions & { beforePublish?: () => void }, target: string, check: () => void) {
   if (!path.isAbsolute(target) || path.extname(target).toLowerCase() !== BACKUP_FILE_EXTENSION ||
       /[:\0]/.test(target.slice(path.parse(target).root.length))) throw new Error('Invalid backup destination')
 
@@ -12,6 +12,7 @@ export async function saveBackup(options: BackupStagingOptions, target: string, 
     options.signal?.throwIfAborted()
     check()
   }
+  let ready = false
   await writeExport(options.userDataPath, target, async handle => {
     const staged = await collectBackupToTempArchive(options)
     try {
@@ -21,5 +22,9 @@ export async function saveBackup(options: BackupStagingOptions, target: string, 
     } finally {
       await staged.cleanup()
     }
-  }, guard)
+    ready = true
+  }, () => {
+    guard()
+    if (ready) options.beforePublish?.()
+  })
 }

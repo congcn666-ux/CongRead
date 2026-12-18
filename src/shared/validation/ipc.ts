@@ -736,7 +736,15 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.backup.create:
       return hasExactKeys(value, ['destination']) && value.destination === 'file-dialog'
     case V1_IPC_CHANNELS.backup.restore:
-      return hasExactKeys(value, ['source', 'strategy']) && value.source === 'file-dialog' && value.strategy === 'merge'
+      if (value.action === undefined) return hasExactKeys(value, ['source', 'strategy']) &&
+        value.source === 'file-dialog' && value.strategy === 'merge'
+      if (!isCanonicalUuidV4(value.sessionId)) return false
+      if (value.action === 'discard') return hasExactKeys(value, ['action', 'sessionId'])
+      if (value.action === 'page') return hasExactKeys(value, ['action', 'sessionId', 'offset']) && restoreIndex(value.offset)
+      return value.action === 'confirm' && hasExactKeys(value, ['action', 'sessionId', 'choices']) &&
+        Array.isArray(value.choices) && value.choices.length <= 20000 && value.choices.every(choice =>
+          isRecord(choice) && hasExactKeys(choice, ['index', 'prefer']) && restoreIndex(choice.index) &&
+          (choice.prefer === 'incoming' || choice.prefer === 'local'))
     case V1_IPC_CHANNELS.updates.check:
       return hasExactKeys(value, ['initiatedBy']) && (value.initiatedBy === 'user' || value.initiatedBy === 'startup')
     case V1_IPC_CHANNELS.tasks.cancel:
@@ -764,6 +772,31 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.chapters.locate:
       return isChapterLocateRequest(value)
   }
+}
+
+function restoreIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 20000
+}
+
+function validRestoreResponse(value: unknown, request: unknown) {
+  if (!isRecord(value)) return false
+  const action = isRecord(request) ? request.action : undefined
+  if (action === 'discard') return hasExactKeys(value, ['discarded']) && value.discarded === true
+  if (action === 'confirm' || !request) return hasExactKeys(value, ['restoredBookCount']) && restoreIndex(value.restoredBookCount)
+  const counts = value.counts
+  if (!hasExactKeys(value, ['sessionId','offset','counts','items']) || !isCanonicalUuidV4(value.sessionId) ||
+      !restoreIndex(value.offset) || !isRecord(counts) || !hasExactKeys(counts, ['new','duplicate','conflict']) ||
+      !restoreIndex(counts.new) || !restoreIndex(counts.duplicate) || !restoreIndex(counts.conflict)) return false
+  if (action === 'page' && isRecord(request) && (value.sessionId !== request.sessionId || value.offset !== request.offset)) return false
+  const total = counts.new + counts.duplicate + counts.conflict
+  return total <= 20000 && Array.isArray(value.items) && value.items.length === Math.min(10, total - value.offset) &&
+    value.items.every(item => isRecord(item) && hasExactKeys(item, ['kind','title','differences']) &&
+      (item.kind === 'new' || item.kind === 'duplicate' || item.kind === 'conflict') &&
+      typeof item.title === 'string' && item.title.length <= 2000 && Array.isArray(item.differences) &&
+      item.differences.length <= 5 && (item.kind === 'conflict') === (item.differences.length > 0) &&
+      item.differences.every(diff => isRecord(diff) && hasExactKeys(diff, ['field','local','incoming']) &&
+        typeof diff.field === 'string' && diff.field.length <= 10 && typeof diff.local === 'string' &&
+        typeof diff.incoming === 'string' && diff.local.length <= 200000 && diff.incoming.length <= 200000))
 }
 
 export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, request?: unknown): boolean {
@@ -849,9 +882,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['backupId']) &&
         isNonEmptyBoundedString(candidate.backupId, MAX_IDENTIFIER_LENGTH))
     case V1_IPC_CHANNELS.backup.restore:
-      return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['restoredBookCount']) &&
-        typeof candidate.restoredBookCount === 'number' && Number.isSafeInteger(candidate.restoredBookCount) &&
-        candidate.restoredBookCount >= 0)
+      return isResult(value, candidate => validRestoreResponse(candidate, request))
     case V1_IPC_CHANNELS.updates.check:
       return isResult(value, (candidate) => isRecord(candidate) &&
         hasExactKeys(candidate, ['status', 'version', 'summary', 'downloadBytes']) &&

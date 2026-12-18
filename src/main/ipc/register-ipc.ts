@@ -15,6 +15,7 @@ import { V1_IPC_CHANNELS } from '../../shared/ipc'
 import { annotationHandlers } from './annotation-handlers'
 import { exportBookHandler } from './export-book'
 import { backupCreateHandler } from './backup-create'
+import { restoreHandlers } from './backup-restore'
 import { writeExport } from '../services/export/write'
 import { bookmarkDeleteHandler } from './delete-bookmark'
 import { annotationsListHandler } from './list-annotations'
@@ -71,6 +72,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
+  const restores = restoreHandlers(userDataPath, repositories?.prepareRestore, () => disposed, coordinator, onSearchSourceCommitted)
   const trashPurge = trashPurgeHandlers(userDataPath, repositories, () => disposed,
     (bookId, action) => encodingSwitch.runBookDeletion(bookId, action), postImportQueue, onTrashed, coordinator)
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
@@ -85,7 +87,8 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   })
 
   register(IPC_CHANNELS.chooseAndImportBook, batch.choose)
-  register(V1_IPC_CHANNELS.backup.create, backupCreateHandler(userDataPath, repositories?.saveBackup, () => disposed))
+  register(V1_IPC_CHANNELS.backup.create, backupCreateHandler(userDataPath, repositories?.saveBackup, () => disposed, coordinator))
+  register(V1_IPC_CHANNELS.backup.restore, restores.restore)
   register(IPC_CHANNELS.batchReport, batch.report)
   register(IPC_CHANNELS.cancelBatch, batch.cancel)
 
@@ -189,8 +192,9 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     for (const channel of registeredChannels.reverse()) ipcMain.removeHandler(channel)
     const pending = encodingSwitch.close()
     const purgeShutdown = trashPurge.dispose()
-    if (pending || imports || purgeShutdown) {
-      return Promise.all([pending, imports, purgeShutdown]).then(() => repositories?.close())
+    const restoreShutdown = restores.dispose()
+    if (pending || imports || purgeShutdown || restoreShutdown) {
+      return Promise.all([pending, imports, purgeShutdown, restoreShutdown]).then(() => repositories?.close())
     }
     repositories?.close()
   }

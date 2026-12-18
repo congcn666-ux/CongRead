@@ -5,8 +5,11 @@ import { V1_IPC_CHANNELS, type BackupCreateResponse } from '../../shared/ipc'
 import { validateV1IpcRequest } from '../../shared/validation'
 import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
+import { cancelled, runBackupTask, stagingProgress } from './backup-task'
+import type { TaskCoordinator } from '../services/tasks/coordinator'
 
-export function backupCreateHandler(profile: string, save: RepositoryContext['saveBackup'], disposed: () => boolean) {
+export function backupCreateHandler(profile: string, save: RepositoryContext['saveBackup'], disposed: () => boolean,
+  coordinator?: TaskCoordinator) {
   let busy = false
   return async (event: IpcMainInvokeEvent, input: unknown): Promise<BackupCreateResponse> => {
     const denied = { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此备份请求。' } } as const
@@ -33,10 +36,15 @@ export function backupCreateHandler(profile: string, save: RepositoryContext['sa
       check()
       if (result.canceled) return { ok: false, error: { code: 'CANCELLED', message: '已取消备份。' } }
       const backupId = randomUUID()
-      await save(profile, result.filePath, app.getVersion(), check)
+      if (coordinator) await runBackupTask(coordinator, 'backup', task => save(profile, result.filePath, app.getVersion(), check, {
+        signal: task.signal, onProgress: stagingProgress(task, '正在生成备份'),
+        beforePublish: () => { if (!task.enterCommit()) throw cancelled },
+      }))
+      else await save(profile, result.filePath, app.getVersion(), check)
       return { ok: true, value: { backupId } }
     } catch (error) {
       if (error === denied) return denied
+      if (error === cancelled) return cancelled
       return { ok: false, error: { code: 'STORAGE_FAILED', message: '备份失败，请检查保存位置、可用空间及书籍文件后重试。' } }
     } finally { busy = false }
   }
