@@ -66,9 +66,16 @@ async function waitForBook(page: Page, title: string) {
   return book
 }
 
-async function openSearch(page: Page, book: Book) {
+async function openSearch(page: Page, book: Book, paged = false) {
   await openButton(page, book.title).click()
   await expect(reader(page).getByRole('article', { name: book.title })).toBeVisible()
+  if (paged) {
+    await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+    const mode = page.getByRole('radio', { name: '左右分页' })
+    await mode.press('Enter')
+    await expect(mode).toBeEnabled()
+    await mode.press('Escape')
+  }
   await page.getByRole('button', { name: '搜索', exact: true }).press('Enter')
   const panel = page.getByRole('region', { name: '书内搜索' })
   const input = panel.getByLabel('搜索正文', { exact: true })
@@ -191,6 +198,31 @@ async function confirmPosition(page: Page, panel: Locator, book: Book, paragraph
       match.left >= viewport.left && match.right <= viewport.right }
   }, { paragraph, keyword })).toEqual({ text: keyword, inViewport: true })
 }
+
+test('分页自动重排不取消正在复核的搜索跳转', async ({}, info) => {
+  const app = await launch(info, sameBook)
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    const book = await waitForBook(page, sameBook.title)
+    const gate = await installGate(app, { bookId: book.id, keyword: latest, occurrence: 2 })
+    try {
+      const { panel, status, submit } = await openSearch(page, book, true)
+      await submit(latest)
+      await expect(status).toContainText('共 2 处匹配')
+      const height = () => reader(page).evaluate(el => el.style.getPropertyValue('--paged-viewport-height'))
+      const before = await height()
+      await resultButton(panel, 2).click()
+      await expect.poll(() => gate.evaluate(({ queries }) => queries[1]?.returning)).toBe(false)
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(910, 580))
+      await expect.poll(height).not.toBe(before)
+      await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
+      await gate.evaluate(({ release }) => release())
+      await expect(status).toContainText('当前第 2 处')
+      await expect.poll(() => reader(page).evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    } finally { await gate.evaluate(({ dispose }) => dispose()) }
+  } finally { await app.close() }
+})
 
 test('真实连续搜索丢弃迟到结果，只发送最新词并定位到第二项', async ({}, info) => {
   test.setTimeout(60_000)

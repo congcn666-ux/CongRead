@@ -483,7 +483,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       (pending.generation !== undefined && pending.generation !== pagination.snapshot.generation))) return
     layoutAnchor.current = null
     const { locator } = pending
-    const revision = ++scrollRevisionRef.current
+    // A resize preserves the reading intent. Invalidating its revision here
+    // would discard an in-flight search or chapter jump to the same book.
+    const revision = pending.generation === undefined ? ++scrollRevisionRef.current : pending.revision
     const alignPage = () => {
       const scroll = scrollElementRef.current
       if (!isPaged || !scroll || revision !== scrollRevisionRef.current) return

@@ -144,9 +144,22 @@ for (const format of ['txt', 'epub'] as const) {
     }, { target, select })
     const check = (step: string) => expect.poll(() => visible(), { message: step }).toBe(true)
     const away = async () => {
+      // Annotation indexing can change the task panel height and trigger a reflow.
+      await expect(page.getByRole('region', { name: '后台任务' }).getByText(/项进行中/)).toHaveCount(0)
+      await expect.poll(() => reader().evaluate(async el => {
+        const height = el.clientHeight
+        for (let i = 0; i < 8; i++) {
+          await new Promise(requestAnimationFrame)
+          if (height !== el.clientHeight || height !== parseFloat(el.style.getPropertyValue('--paged-viewport-height'))) return false
+        }
+        return true
+      })).toBe(true)
       await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
-      await reader().press('PageDown')
-      await reader().press('PageDown')
+      for (let i = 0; i < 2; i++) {
+        const before = await reader().evaluate(el => el.scrollTop)
+        await reader().press('PageDown')
+        await expect.poll(() => reader().evaluate(el => el.scrollTop)).toBeGreaterThan(before)
+      }
       await expect.poll(() => visible()).toBe(false)
     }
     const mode = async (name: string) => {
@@ -159,6 +172,22 @@ for (const format of ['txt', 'epub'] as const) {
     }
     try {
       await button('选择 TXT 文件').press('Enter')
+      // Import can publish the book before the chapter and search snapshots are ready.
+      await expect.poll(() => page.evaluate(async () => {
+        const books = await window.congRead.listBooks()
+        return books.ok && books.value.length
+      })).toBe(1)
+      const bookId = await page.evaluate(async () => {
+        const books = await window.congRead.listBooks()
+        if (!books.ok) throw new Error(books.error.message)
+        return books.value[0].id
+      })
+      if (format === 'txt') await expect.poll(() => page.evaluate(id =>
+        window.congRead.chapters.status({ schemaVersion: 1, bookId: id }), bookId))
+        .toMatchObject({ ok: true, value: { facts: { state: 'ready' } } })
+      await expect.poll(() => page.evaluate(id =>
+        window.congRead.search.status({ schemaVersion: 1, bookId: id }), bookId), { timeout: 20_000 })
+        .toMatchObject({ ok: true, value: { state: 'ready' } })
       await open()
       await mode('左右分页')
       await button('目录').press('Enter')
@@ -180,7 +209,12 @@ for (const format of ['txt', 'epub'] as const) {
       const search = page.getByRole('region', { name: '书内搜索' })
       await search.getByLabel('搜索正文').fill(target)
       await search.getByRole('button', { name: '查找', exact: true }).press('Enter')
-      await search.getByRole('button', { name: /第1处匹配/ }).press('Enter')
+      const hit = search.getByRole('button', { name: /第1处匹配/ })
+      await hit.press('Enter')
+      const status = search.getByRole('status', { name: '搜索状态' })
+      await expect(status).toContainText(/当前第 1 处|搜索结果已更新/)
+      if ((await status.innerText()).includes('搜索结果已更新')) await hit.press('Enter')
+      await expect(status).toContainText('当前第 1 处')
       await check('搜索')
       await away()
       await button('批注').press('Enter')
