@@ -583,6 +583,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     publishChapterPosition()
   }
 
+  const wheelGesture = useRef({ direction: 0, lastTime: -Infinity })
+  useEffect(() => {
+    wheelGesture.current = { direction: 0, lastTime: -Infinity }
+  }, [isPaged, selectedBookId])
+
   const handleReaderKey = (event: KeyboardEvent) => {
     const scroll = scrollElementRef.current
     if (!scroll) return
@@ -611,7 +616,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (event.target !== scroll && event.target !== document.body) return
     event.preventDefault()
     manualInput(event)
-    moveReadingView(command.id, { mode: 'scroll', element: scroll, lineHeight: typography.fontSize * typography.lineHeight })
+    moveReadingView(command.id, isPaged
+      ? { mode: 'paged', next: () => turnPage(1), previous: () => turnPage(-1) }
+      : { mode: 'scroll', element: scroll, lineHeight: typography.fontSize * typography.lineHeight })
   }
 
   const keyHandler = useRef(handleReaderKey)
@@ -977,7 +984,31 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           '--paged-viewport-height': `${pagination.viewportHeightPx || 600}px`,
         } as CSSProperties) : undefined}
         aria-label="阅读正文"
-        onWheel={manualInput}
+        onWheel={(event) => {
+          if (!isPaged) return manualInput(event)
+          if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+            !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
+            (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable],dialog'))) return
+          // One turn per touchpad burst. Reversing direction starts a new gesture immediately.
+          const direction = event.deltaY > 0 ? 1 : -1
+          const previous = wheelGesture.current
+          wheelGesture.current = { direction, lastTime: event.timeStamp }
+          if (direction === previous.direction && event.timeStamp - previous.lastTime < 160) return
+          manualInput(event)
+          turnPage(direction)
+        }}
+        onClick={(event) => {
+          if (!isPaged || event.defaultPrevented || event.button !== 0 || event.detail > 1 ||
+            event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+            (event.target instanceof Element && event.target.closest('a,button,input,textarea,select,[contenteditable],[role="button"],dialog'))) return
+          const selection = window.getSelection()
+          if (selection && !selection.isCollapsed) return
+          const { left, width } = event.currentTarget.getBoundingClientRect()
+          if (!width) return
+          const x = (event.clientX - left) / width
+          if (x < 1 / 3) turnPage(-1)
+          else if (x > 2 / 3) turnPage(1)
+        }}
         onPointerDown={(event) => { if (event.pointerType !== 'touch') manualInput(event) }}
         onTouchStart={manualInput}
         onTouchMove={recordInteraction}
