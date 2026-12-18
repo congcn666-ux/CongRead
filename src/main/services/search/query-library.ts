@@ -18,6 +18,7 @@ export interface LibraryQueryEntry {
   readonly dev: string
   readonly ino: string
   readonly book: SearchBookFacts
+  readonly taskFailed?: boolean
 }
 
 export interface LibraryBaseCoverage {
@@ -47,7 +48,7 @@ export function libraryQueryFingerprint(query: SearchQuery): string {
 export function libraryGeneration(entries: readonly LibraryQueryEntry[], baseCoverage: LibraryBaseCoverage): string {
   const ordered = [...entries].sort((a, b) => compareBinary(a.book.id, b.book.id))
   return hash([
-    ordered.map(entry => [entry.book.id, entry.dev, entry.ino, entry.book.contentHash, entry.book.chapterRevision ?? null]),
+    ordered.map(entry => [entry.book.id, entry.dev, entry.ino, entry.book.contentHash, entry.book.chapterRevision ?? null, Boolean(entry.taskFailed)]),
     baseCoverage.pendingBooks, baseCoverage.failedBooks, baseCoverage.unsupportedBooks,
   ])
 }
@@ -164,8 +165,11 @@ export function queryCachedLibrary(
       connection = new ReadOnlySearchConnection(entry.filename)
       const repository = new SearchRepository(connection, { readOnly: true })
       const status = repository.getStatus(entry.book)
-      if (status.state !== 'ready') {
-        pendingBooks += 1
+      const bodyOnlyReady = status.state === 'stale' && status.staleReason === 'facts-changed' &&
+        query.filters.fields.every((field) => field === 'body')
+      if (status.state !== 'ready' && !bodyOnlyReady) {
+        if (entry.taskFailed) failedBooks += 1
+        else pendingBooks += 1
         continue
       }
       const bookState: LibraryScanState = {

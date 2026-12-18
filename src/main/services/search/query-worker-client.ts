@@ -81,6 +81,7 @@ export async function runLibrarySearchQueryWorker(
       dev: entry.dev,
       ino: entry.ino,
       book: { ...entry.book, tagIds: [...entry.book.tagIds] },
+      ...(entry.taskFailed ? { taskFailed: true } : {}),
     })),
     baseCoverage,
     generation,

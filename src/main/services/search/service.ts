@@ -150,6 +150,7 @@ export class SearchService {
 
     try {
       let owner: SearchCacheFiles | null = null
+      let cacheUnavailable = false
       for (const id of ids) {
         this.check(signal)
         let snap: SearchFactSnapshot
@@ -164,8 +165,20 @@ export class SearchService {
           unsupportedBooks += 1
           continue
         }
+        if (cacheUnavailable) {
+          failedBooks += 1
+          continue
+        }
         if (!owner) {
-          owner = await SearchCacheFiles.open(this.userData)
+          try {
+            owner = await SearchCacheFiles.open(this.userData)
+          } catch (error) {
+            this.check(signal)
+            if (error instanceof AppError && error.code === 'CANCELLED') throw error
+            cacheUnavailable = true
+            failedBooks += 1
+            continue
+          }
           this.check(signal)
         }
         const release = owner.tryReadPublished(id)
@@ -194,6 +207,7 @@ export class SearchService {
           failedBooks += 1
           continue
         }
+        const task = this.tasks?.getTask({ bookId: snap.book.id, contentHash: snap.book.contentHash }, 'index')
         leases.push(release)
         snapshots.set(snap.book.id, snap)
         entries.push({
@@ -201,6 +215,7 @@ export class SearchService {
           dev: String(file.identity.dev),
           ino: String(file.identity.ino),
           book: snap.book,
+          ...(task?.state === 'failed' ? { taskFailed: true } : {}),
         })
       }
 
