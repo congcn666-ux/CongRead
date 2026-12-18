@@ -2,21 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f20-pagination` 已完成 [F20-01](docs/tasks/f20-pagination.md)，实现 `ee86055`。
+分支 `codex/f20-pagination` 接续 [F20-03](docs/tasks/f20-pagination.md)，前项实现 `d369f20`。
 
 ## 工作现场
 
-切出 `codex/f20-pagination` 分支，推进 F20-01：将 `readingMode: 'scroll' | 'paged'` 加入 `ReaderSettings`、SQLite/JSON 持久化、IPC 校验、旧版迁移、`app-store` 及排版面板，并明确 TXT/EPUB 支持重排滚动/分页而 PDF 固定页面不参与重排。
+已完成 F20-02 动态分页核心引擎（`src/renderer/features/pagination/`）：基于容器视口尺寸与排版行盒计算页断点与裁剪高度、支持可取消的分片计算、并在 `ReaderPage` 接入 `paged` 视口与页码状态条，不将易失页码写入领域数据。
 
 ## 验证与阻塞
 
-F20-01 专项测试及完整 `npm run verify` 全部通过（194 文件 2485 项 Vitest、文档测试、88 项 Electron E2E 及搜索基准）。
+F20-02 完整 npm run verify 通过，含类型检查、2492 项 Vitest、文档、88 项 Electron E2E 和搜索基准。
 
 
 
 ## 下一步
 
-推进 F20-02（实现基于容器与排版的动态分页，不把临时页码写入领域数据），待运行专项及 npm run verify。
+F20-03 实现上下页与边界状态，保持 Locator 接口。专项测试及 npm run verify 待运行。
 
 ## 持续约束
 
