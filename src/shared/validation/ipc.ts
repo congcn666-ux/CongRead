@@ -484,6 +484,14 @@ export { isCanonicalUuidV4 as isSearchBookId }
 export function parseBookSearchRequest(value: unknown): SearchQuery {
   const query = parseSearchQuery(value)
   if (query.scope.kind !== 'book' || !isCanonicalUuidV4(query.scope.bookId)) throw new TypeError('Invalid search request')
+  if (query.filters.bookIds && !query.filters.bookIds.every(isCanonicalUuidV4)) throw new TypeError('Invalid search request')
+  return query
+}
+
+export function parseSearchIpcRequest(value: unknown): SearchQuery {
+  const query = parseSearchQuery(value)
+  if (query.scope.kind === 'book' && !isCanonicalUuidV4(query.scope.bookId)) throw new TypeError('Invalid search request')
+  if (query.filters.bookIds && !query.filters.bookIds.every(isCanonicalUuidV4)) throw new TypeError('Invalid search request')
   return query
 }
 
@@ -499,7 +507,7 @@ export function parseCancellableSearchRequest(value: unknown): SearchCancellable
     !isSearchCancelRequest({ schemaVersion: value.schemaVersion, clientId: value.clientId, requestId: value.requestId })) {
     throw new TypeError('Invalid cancellable search request')
   }
-  const { sort: _sort, ...query } = parseBookSearchRequest(value.query)
+  const { sort: _sort, ...query } = parseSearchIpcRequest(value.query)
   return Object.freeze({ schemaVersion: 1, clientId: value.clientId as string, requestId: value.requestId as number,
     query: Object.freeze(query) })
 }
@@ -515,13 +523,28 @@ function boundedSearchResponse(value: unknown): boolean {
 
 function searchPageMatches(value: unknown, request: unknown): boolean {
   if (!isSearchPage(value)) return false
-  const query = parseBookSearchRequest(request)
+  const query = parseSearchIpcRequest(request)
   const coverage = value.coverage
-  if (coverage.indexedBooks + coverage.pendingBooks + coverage.failedBooks + coverage.unsupportedBooks > 1 || value.state === 'partial') return false
   const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-  return searchNavigationMatches(value, query) && value.items.length <= query.pageSize && value.items.every((item) =>
-    query.scope.kind === 'book' && item.bookId === query.scope.bookId && query.filters.fields.includes(item.field) &&
-    query.filters.formats.includes(item.locator.format) && item.matchLength === query.keyword.length &&
+  if (query.scope.kind === 'book') {
+    const scopeBookId = query.scope.bookId
+    if (coverage.indexedBooks + coverage.pendingBooks + coverage.failedBooks + coverage.unsupportedBooks > 1 ||
+      value.state === 'partial' || value.groups !== undefined) return false
+    return searchNavigationMatches(value, query) && value.items.length <= query.pageSize && value.items.every((item) =>
+      item.bookId === scopeBookId && query.filters.fields.includes(item.field) &&
+      query.filters.formats.includes(item.locator.format) && item.matchLength === query.keyword.length &&
+      fold(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) === fold(query.keyword))
+  }
+  if (value.navigation !== undefined || value.items.length > query.pageSize) return false
+  const allowedBookIds = query.filters.bookIds && query.filters.bookIds.length > 0 ? query.filters.bookIds : null
+  if (value.groups && (
+    value.groups.byBook.some((group) => !isCanonicalUuidV4(group.bookId) || (allowedBookIds !== null && !allowedBookIds.includes(group.bookId))) ||
+    value.groups.byField.some((group) => !query.filters.fields.includes(group.field))
+  )) return false
+  return value.items.every((item) =>
+    isCanonicalUuidV4(item.bookId) && (allowedBookIds === null || allowedBookIds.includes(item.bookId)) &&
+    query.filters.fields.includes(item.field) && query.filters.formats.includes(item.locator.format) &&
+    item.matchLength === query.keyword.length &&
     fold(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) === fold(query.keyword))
 }
 
@@ -719,7 +742,7 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.tasks.cancel:
       return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
     case V1_IPC_CHANNELS.search.query:
-      try { parseBookSearchRequest(value); return true } catch { return false }
+      try { parseSearchIpcRequest(value); return true } catch { return false }
     case V1_IPC_CHANNELS.search.status:
       return hasExactKeys(value, ['schemaVersion', 'bookId'], ['retry']) && value.schemaVersion === 1 &&
         isCanonicalUuidV4(value.bookId) && (!('retry' in value) || Object.getOwnPropertyDescriptor(value, 'retry')?.value === true)

@@ -8,6 +8,7 @@ export const MAX_SEARCH_PAGE_SIZE = 100
 export const MAX_SEARCH_SNIPPET_LENGTH = 320
 export const MAX_SEARCH_CURSOR_LENGTH = 512
 export const MAX_SEARCH_FILTER_VALUES = 100
+export const MAX_SEARCH_BOOK_GROUPS = 1_000
 export const SEARCH_FIELDS = ['title', 'author', 'description', 'tag', 'chapter', 'body', 'bookmark', 'note'] as const
 export type SearchField = (typeof SEARCH_FIELDS)[number]
 export type SearchScope = { readonly kind: 'book'; readonly bookId: string } | { readonly kind: 'library' }
@@ -76,6 +77,19 @@ export interface SearchCoverage {
   readonly failedBooks: number
   readonly unsupportedBooks: number
 }
+export interface SearchBookGroup {
+  readonly bookId: string
+  readonly count: number
+}
+export interface SearchFieldGroup {
+  readonly field: SearchField
+  readonly count: number
+}
+export interface SearchGroups {
+  readonly byBook: readonly SearchBookGroup[]
+  readonly byField: readonly SearchFieldGroup[]
+  readonly truncatedBooks: boolean
+}
 export interface SearchPage {
   readonly schemaVersion: typeof SEARCH_SCHEMA_VERSION
   readonly state: 'ready' | 'partial' | 'unavailable'
@@ -86,6 +100,7 @@ export interface SearchPage {
   /** Snapshot identity; cursors must bind this generation AND normalized query/filter/sort fingerprint. */
   readonly indexGeneration: string | null
   readonly coverage: SearchCoverage
+  readonly groups?: SearchGroups
   readonly navigation?: {
     /** Zero-based ordinal within this exact query and facts snapshot. */
     readonly startIndex: number

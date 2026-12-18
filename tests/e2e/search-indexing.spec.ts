@@ -85,13 +85,18 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
     expect(messages.status.status.state).toBe('ready')
     const ipc = await page.evaluate(async (id) => ({
       page: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'book', bookId: id }, keyword: '第一章', pageSize: 1 }),
-      invalid: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'library' }, keyword: '第一章' }),
+      library: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'library' }, keyword: '第一章', pageSize: 5 }),
+      invalid: await window.congRead.search.query({ schemaVersion: 1, scope: { kind: 'library' }, keyword: '第一章', navigation: true } as never),
     }), bookId)
     expect(ipc.page.ok).toBe(true)
     if (!ipc.page.ok) throw new Error('Search IPC failed')
     expect(ipc.page.value.items).toHaveLength(1)
     expect(ipc.page.value.items[0]!.bookId).toBe(bookId)
     expect(ipc.page.value.items[0]!.snippet.text).toContain('第一章')
+    expect(ipc.library.ok).toBe(true)
+    if (!ipc.library.ok) throw new Error('Library search IPC failed')
+    expect(ipc.library.value.items.some(item => item.bookId === bookId)).toBe(true)
+    expect(ipc.library.value.groups?.byBook).toEqual([{ bookId, count: ipc.library.value.total }])
     expect(ipc.invalid).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } })
     // Exercise incremental mode in the real Electron/ASAR worker without mutating published cache or facts.
     const cache = await SearchCacheFiles.open(userData), previous = (await cache.inspectPublished(bookId))!

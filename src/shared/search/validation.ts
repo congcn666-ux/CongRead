@@ -2,8 +2,8 @@
 
 import { isBookFormat, isBookStatus, isTaskErrorCode, isTaskId } from '../domain'
 import { isEpubLocator, isPdfLocator, isTxtLocator, type Locator } from '../locator'
-import { MAX_SEARCH_CURSOR_LENGTH, MAX_SEARCH_FILTER_VALUES, MAX_SEARCH_PAGE_SIZE, MAX_SEARCH_QUERY_LENGTH,
-  MAX_SEARCH_SNIPPET_LENGTH, SEARCH_FIELDS, SEARCH_INDEX_VERSION, type SearchFilters, type SearchHit,
+import { MAX_SEARCH_BOOK_GROUPS, MAX_SEARCH_CURSOR_LENGTH, MAX_SEARCH_FILTER_VALUES, MAX_SEARCH_PAGE_SIZE, MAX_SEARCH_QUERY_LENGTH,
+  MAX_SEARCH_SNIPPET_LENGTH, SEARCH_FIELDS, SEARCH_INDEX_VERSION, type SearchFilters, type SearchGroups, type SearchHit,
   type SearchIndexStatus, type SearchPage, type SearchQuery } from './contracts'
 
 type RecordValue = Record<string, unknown>
@@ -129,8 +129,35 @@ export function isSearchHit(value: unknown): value is SearchHit {
     isSearchText(value.snippet.text.slice(0, start)) && isSearchText(value.snippet.text.slice(start, end))
 }
 
+function isSearchGroups(value: unknown, total: number): value is SearchGroups {
+  if (!record(value) || !keys(value, ['byBook', 'byField', 'truncatedBooks']) ||
+    !Array.isArray(value.byBook) || value.byBook.length > MAX_SEARCH_BOOK_GROUPS ||
+    !Array.isArray(value.byField) || value.byField.length > SEARCH_FIELDS.length ||
+    typeof value.truncatedBooks !== 'boolean') return false
+  const seenBooks = new Set<string>()
+  let bookSum = 0
+  for (const group of value.byBook) {
+    if (!record(group) || !keys(group, ['bookId', 'count']) || !isSearchIdentifier(group.bookId) ||
+      seenBooks.has(group.bookId) || !units(group.count) || group.count < 1) return false
+    seenBooks.add(group.bookId)
+    bookSum += group.count
+    if (!Number.isSafeInteger(bookSum)) return false
+  }
+  if (value.truncatedBooks ? (value.byBook.length !== MAX_SEARCH_BOOK_GROUPS || bookSum > total) : bookSum !== total) return false
+  const seenFields = new Set<string>()
+  let fieldSum = 0
+  for (const group of value.byField) {
+    if (!record(group) || !keys(group, ['field', 'count']) || !isSearchField(group.field) ||
+      seenFields.has(group.field) || !units(group.count) || group.count < 1) return false
+    seenFields.add(group.field)
+    fieldSum += group.count
+    if (!Number.isSafeInteger(fieldSum)) return false
+  }
+  return fieldSum === total
+}
+
 export function isSearchPage(value: unknown): value is SearchPage {
-  if (!record(value) || !keys(value, ['schemaVersion', 'state', 'items', 'total', 'nextCursor', 'indexGeneration', 'coverage'], ['navigation']) ||
+  if (!record(value) || !keys(value, ['schemaVersion', 'state', 'items', 'total', 'nextCursor', 'indexGeneration', 'coverage'], ['navigation', 'groups']) ||
     value.schemaVersion !== 1 || !Array.isArray(value.items) || value.items.length > MAX_SEARCH_PAGE_SIZE || !value.items.every(isSearchHit) ||
     new Set(value.items.map((item) => item.id)).size !== value.items.length ||
     !(value.total === null || (units(value.total) && value.total >= value.items.length)) || !cursor(value.nextCursor) ||
@@ -145,6 +172,9 @@ export function isSearchPage(value: unknown): value is SearchPage {
       !keys(nav, ['startIndex', 'previousCursor', 'lastCursor', 'snapshotId', 'contentHash']) ||
       !units(nav.startIndex) || !cursor(nav.previousCursor) || !cursor(nav.lastCursor) ||
       !isSearchHash(nav.snapshotId) || !isSearchHash(nav.contentHash)) return false
+  }
+  if (Object.hasOwn(value, 'groups')) {
+    if (value.state === 'unavailable' || value.total === null || !isSearchGroups(value.groups, value.total)) return false
   }
   if (value.state === 'unavailable') return coverage.indexedBooks === 0 && unavailable > 0 && value.total === null && value.items.length === 0 && value.nextCursor === null && value.indexGeneration === null
   if (value.total === null || value.indexGeneration === null || (value.nextCursor !== null && (value.items.length === 0 || value.total === value.items.length))) return false

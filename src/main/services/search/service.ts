@@ -217,6 +217,7 @@ export class SearchService {
         return checkedSearchPage({
           schemaVersion: 1, state: 'ready', items: [], total: 0, nextCursor: null, indexGeneration: generation,
           coverage: { indexedBooks: 0, pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 },
+          groups: { byBook: [], byField: [], truncatedBooks: false },
         })
       }
 
@@ -229,7 +230,10 @@ export class SearchService {
           !query.filters.fields.includes(item.field) ||
           foldSearchEnglish(item.snippet.text.slice(item.snippet.highlight.start, item.snippet.highlight.end)) !== foldSearchEnglish(query.keyword) ||
           (item.locator.format === 'txt' && item.locator.offset > snap.contentLength)
-      })) {
+      }) || (page.groups && (
+        page.groups.byBook.some(group => !snapshots.has(group.bookId)) ||
+        page.groups.byField.some(group => !query.filters.fields.includes(group.field))
+      ))) {
         throw new AppError('STORAGE_FAILED', '搜索结果暂不可用。')
       }
       return page

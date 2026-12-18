@@ -98,7 +98,20 @@ export function createSearchHit(document: SearchDocument, relative: number, leng
 }
 export function checkedSearchPage(page: SearchPage): SearchPage {
   if (!isSearchPage(page)) throw new StorageError('CORRUPT')
-  return Object.freeze({ ...page, items: Object.freeze([...page.items]), coverage: Object.freeze({ ...page.coverage }) })
+  return Object.freeze({
+    ...page,
+    items: Object.freeze([...page.items]),
+    coverage: Object.freeze({ ...page.coverage }),
+    ...(page.groups
+      ? {
+          groups: Object.freeze({
+            byBook: Object.freeze(page.groups.byBook.map(group => Object.freeze({ ...group }))),
+            byField: Object.freeze(page.groups.byField.map(group => Object.freeze({ ...group }))),
+            truncatedBooks: page.groups.truncatedBooks,
+          }),
+        }
+      : {}),
+  })
 }
 
 /** Synchronous, bounded SQLite engine; the production service runs this in a query worker. */

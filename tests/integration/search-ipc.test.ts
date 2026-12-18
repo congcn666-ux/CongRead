@@ -74,7 +74,10 @@ describe('搜索 Main / Preload 安全边界', () => {
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.search.query, { ok: true, value: page })).toBe(false)
   })
   it.each([
-    { ...request, scope: { kind: 'library' } }, { ...request, scope: { kind: 'book', bookId: '../secret' } },
+    { ...request, scope: { kind: 'library' }, navigation: true },
+    { ...request, scope: { kind: 'library', bookId } },
+    { ...request, scope: { kind: 'library' }, filters: { bookIds: ['not-a-uuid'] } },
+    { ...request, scope: { kind: 'book', bookId: '../secret' } },
     { ...request, schemaVersion: 2 }, { ...request, pageSize: 101 }, { ...request, cursor: '../secret' },
     { ...request, keyword: 'x'.repeat(129) }, { ...request, keyword: '\0' }, { ...request, path: 'C:/private' },
     { ...request, filters: { includeDeleted: 'yes' } },
@@ -189,6 +192,8 @@ describe('搜索 Main / Preload 安全边界', () => {
     }
     service.query.mockResolvedValueOnce(page)
     await expect(api.search.query({ ...request, filters: { fields: ['title'] } })).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+    service.query.mockResolvedValueOnce({ ...page, groups: { byBook: [{ bookId, count: 2 }], byField: [{ field: 'body', count: 2 }], truncatedBooks: false } })
+    await expect(api.search.query(request)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
     service.getStatus.mockResolvedValueOnce({ ...status, bookId: otherId })
     await expect(api.search.status({ schemaVersion: 1, bookId })).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
     transport.invoke.mockResolvedValueOnce({ ok: true, value: { ...status, bookId: otherId } })
@@ -209,6 +214,35 @@ describe('搜索 Main / Preload 安全边界', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
     expect(JSON.stringify(result)).not.toMatch(/private|secret/)
   })
+  it('支持全书库 scope 经 IPC 返回多书分组与部分索引状态，同时拒绝越界分组', async () => {
+    const { service } = setup()
+    const libraryRequest = { schemaVersion: 1 as const, scope: { kind: 'library' as const }, keyword: '中A', pageSize: 2,
+      filters: { fields: ['body' as const, 'title' as const], bookIds: [bookId, otherId] } }
+    const libraryPage: SearchPage = {
+      schemaVersion: 1, state: 'partial', total: 2, nextCursor: null, indexGeneration: 'lib-gen',
+      coverage: { indexedBooks: 2, pendingBooks: 1, failedBooks: 0, unsupportedBooks: 0 },
+      items: [
+        page.items[0]!,
+        { ...page.items[0]!, id: 'hit-2', bookId: otherId, field: 'title' },
+      ],
+      groups: {
+        byBook: [{ bookId, count: 1 }, { bookId: otherId, count: 1 }],
+        byField: [{ field: 'title', count: 1 }, { field: 'body', count: 1 }],
+        truncatedBooks: false,
+      },
+    }
+    service.query.mockResolvedValueOnce(libraryPage)
+    await expect(api.search.query(libraryRequest)).resolves.toEqual({ ok: true, value: libraryPage })
+
+    // 越界 bookId 或未请求 field 的分组会被两层拒绝
+    const badGroupBook = { ...libraryPage, groups: { ...libraryPage.groups!, byBook: [{ bookId: '33333333-3333-4333-8333-333333333333', count: 2 }] } }
+    service.query.mockResolvedValueOnce(badGroupBook)
+    await expect(api.search.query(libraryRequest)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+    const badGroupField = { ...libraryPage, groups: { ...libraryPage.groups!, byField: [{ field: 'note' as const, count: 2 }] } }
+    service.query.mockResolvedValueOnce(badGroupField)
+    await expect(api.search.query(libraryRequest)).resolves.toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } })
+  })
+
   it('中途注册失败回收已装 handler，显式卸载幂等并允许重新注册', () => {
     const service = { query: vi.fn(), getStatus: vi.fn() }
     transport.failChannel = V1_IPC_CHANNELS.search.status

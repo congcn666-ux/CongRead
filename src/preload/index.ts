@@ -74,7 +74,7 @@ import { copyTaskSnapshot, isTaskId, type TaskSnapshot } from '../shared/domain'
 import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
-  parseBookSearchRequest,
+  parseSearchIpcRequest,
   parseCancellableSearchRequest,
   type V1IpcChannel,
   validateV1IpcRequest,
@@ -107,7 +107,7 @@ async function invokeV1<TResponse>(channel: V1IpcChannel, request: unknown): Pro
   }
   try {
     if (channel === V1_IPC_CHANNELS.search.query) {
-      const { sort: _sort, ...normalized } = parseBookSearchRequest(request)
+      const { sort: _sort, ...normalized } = parseSearchIpcRequest(request)
       request = normalized
     } else if (channel === V1_IPC_CHANNELS.search.status) {
       const { bookId, retry } = request as SearchStatusRequest

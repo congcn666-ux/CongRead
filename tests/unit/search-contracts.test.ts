@@ -157,7 +157,17 @@ describe('结果片段与分页边界', () => {
       { state: 'unavailable', total: 0 }, { state: 'ready', total: null }, { rawContent: 'whole book' },
       { items: Array.from({ length: 101 }, (_, index) => ({ ...hit(), id: `hit-${index}` })) },
       { coverage: { ...page().coverage, indexedBooks: NaN } }, { coverage: { ...page().coverage, failedBooks: -1 } },
+      { groups: { byBook: [{ bookId: 'book-1', count: 1 }], byField: [{ field: 'body', count: 2 }], truncatedBooks: false } },
+      { groups: { byBook: [{ bookId: 'book-1', count: 2 }], byField: [{ field: 'body', count: 1 }], truncatedBooks: false } },
+      { groups: { byBook: [{ bookId: 'book-1', count: 1 }, { bookId: 'book-1', count: 1 }], byField: [{ field: 'body', count: 2 }], truncatedBooks: false } },
+      { groups: { byBook: [{ bookId: 'book-1', count: 2 }], byField: [{ field: 'body', count: 2 }], truncatedBooks: true } },
+      { state: 'unavailable', total: null, indexGeneration: null, items: [], nextCursor: null,
+        coverage: { indexedBooks: 0, pendingBooks: 1, failedBooks: 0, unsupportedBooks: 0 },
+        groups: { byBook: [], byField: [], truncatedBooks: false } },
     ]) expect(isSearchPage({ ...page(), ...patch }), JSON.stringify(patch)).toBe(false)
+    expect(isSearchPage({ ...page(), groups: { byBook: [{ bookId: 'book-1', count: 2 }], byField: [{ field: 'body', count: 2 }], truncatedBooks: false } })).toBe(true)
+    expect(isSearchPage({ ...page(), items: [], total: 0, nextCursor: null,
+      groups: { byBook: [], byField: [], truncatedBooks: false } })).toBe(true)
   })
 })
 

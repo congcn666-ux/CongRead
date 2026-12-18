@@ -1,7 +1,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { V1_IPC_CHANNELS, type IpcResult, type SearchStatusRequest, type SearchCancelRequest } from '../../shared/ipc'
 import { isSearchIndexStatus } from '../../shared/search'
-import { parseBookSearchRequest, parseCancellableSearchRequest, validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
+import { parseSearchIpcRequest, parseCancellableSearchRequest, validateV1IpcRequest, validateV1IpcResponse } from '../../shared/validation'
 import { AppError } from '../services/errors'
 import type { SearchService } from '../services/search/service'
 import { assertTrustedSender } from './trusted-sender'
@@ -31,7 +31,7 @@ export function registerSearchIpc(service: Pick<SearchService, 'query' | 'getSta
     try {
       if (!validateV1IpcRequest(channel, input)) return failure('INVALID_REQUEST')
       if (channel === V1_IPC_CHANNELS.search.query) {
-        const { sort: _sort, ...normalized } = parseBookSearchRequest(input)
+        const { sort: _sort, ...normalized } = parseSearchIpcRequest(input)
         request = normalized
       } else if (channel === V1_IPC_CHANNELS.search.queryCancellable) {
         request = parseCancellableSearchRequest(input)

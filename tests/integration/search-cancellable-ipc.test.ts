@@ -104,7 +104,8 @@ describe('F02-01 可取消搜索传输', () => {
     { ...request(), extra: true }, { ...request(), query: { ...query, keyword: ' \n\t ' } },
     { ...request(), query: { ...query, keyword: 'x'.repeat(129) } },
     { ...request(), query: { ...query, keyword: '\ud800' } },
-    { ...request(), query: { ...query, scope: { kind: 'library' } } },
+    { ...request(), query: { ...query, scope: { kind: 'library' }, navigation: true } },
+    { ...request(), query: { ...query, scope: { kind: 'library' }, filters: { bookIds: ['bad-id'] } } },
     { ...request(), query: { ...query, requestId: 1 } },
   ])('Main和Preload分别拒绝非法包装 %#', async (invalid) => {
     const f = setup()
