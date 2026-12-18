@@ -145,6 +145,25 @@ test('全书库搜索统一命中 7 类内容、筛选分组、按类型跳转�
     await staleHit.click()
     await expect(page.getByRole('alert')).toContainText('该书籍已被移入回收站或删除')
     await expect(page.getByRole('heading', { name: '未找到匹配结果' })).toBeVisible({ timeout: 10_000 })
+
+    // 5. 快速连续输入切换关键词：仅呈现最终关键词结果，且回收站恢复后默认全库搜索立即可见
+    await page.getByRole('group', { name: '按内容类型筛选' }).getByRole('button', { name: '全部类型' }).click()
+    const searchInput = page.getByRole('searchbox', { name: '全书库搜索关键词' })
+    await searchInput.fill('避风木屋')
+    await searchInput.fill('星河居士')
+    await expect(page.getByRole('button', { name: /星河居士/ })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText('避风木屋')).toHaveCount(0)
+
+    const trashPage = await page.evaluate(() => window.congRead.library.trashPage({ cursor: null, pageSize: 20 }))
+    if (!trashPage.ok) throw new Error('无法读取回收站')
+    const trashed = trashPage.value.items.find(item => item.id === book1.id)!
+    const restored = await page.evaluate(req => window.congRead.library.restoreBook(req), {
+      bookId: trashed.id, deletedAt: trashed.deletedAt,
+    })
+    expect(restored.ok).toBe(true)
+
+    await searchInput.fill('船队穿越星河灯塔')
+    await expect(page.getByRole('button', { name: /船队穿越星河灯塔/ }).first()).toBeVisible({ timeout: 10_000 })
   } finally {
     await app.close()
   }

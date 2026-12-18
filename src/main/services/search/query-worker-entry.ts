@@ -11,21 +11,27 @@ import { ReadOnlySearchConnection } from './read-only-connection'
 import { SearchRepository } from './repository'
 import type { QueryWorkerMessage, QueryWorkerPayload } from './query-worker-protocol'
 
-function inspectCapability(input: Pick<LibraryQueryEntry, 'filename' | 'dev' | 'ino' | 'book'>): void {
-  if (typeof input.filename !== 'string' || !path.isAbsolute(input.filename) || input.filename !== path.resolve(input.filename) ||
-    !IMPORT_DIRECTORY_ID.test(input.book.id) || path.basename(input.filename) !== `${input.book.id}.sqlite` ||
-    path.basename(path.dirname(input.filename)) !== 'search-cache') throw new Error('Invalid cache capability')
-  const root = path.parse(input.filename).root
+function verifyCacheDirectory(directory: string): string {
+  if (typeof directory !== 'string' || !path.isAbsolute(directory) || directory !== path.resolve(directory) ||
+    path.basename(directory) !== 'search-cache') throw new Error('Invalid cache capability')
+  const root = path.parse(directory).root
   let current = root
-  for (const part of input.filename.slice(root.length).split(path.sep)) {
+  for (const part of directory.slice(root.length).split(path.sep)) {
+    if (!part) continue
     current = path.join(current, part)
     if (lstatSync(current).isSymbolicLink()) throw new Error('Invalid cache capability')
   }
-  const canonical = realpathSync(input.filename)
+  const canonical = realpathSync(directory)
   if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
-    (process.platform === 'win32' ? input.filename.toLowerCase() : input.filename)) throw new Error('Invalid cache capability')
+    (process.platform === 'win32' ? directory.toLowerCase() : directory)) throw new Error('Invalid cache capability')
+  return directory
+}
+function inspectFileInVerifiedDirectory(input: Pick<LibraryQueryEntry, 'filename' | 'dev' | 'ino' | 'book'>, verifiedDirectory: string): void {
+  if (typeof input.filename !== 'string' || !IMPORT_DIRECTORY_ID.test(input.book.id) ||
+    path.dirname(input.filename) !== verifiedDirectory ||
+    path.basename(input.filename) !== `${input.book.id}.sqlite`) throw new Error('Invalid cache capability')
   const file = lstatSync(input.filename, { bigint: true })
-  if (!file.isFile() || file.nlink !== 1n || String(file.dev) !== input.dev || String(file.ino) !== input.ino ||
+  if (file.isSymbolicLink() || !file.isFile() || file.nlink !== 1n || String(file.dev) !== input.dev || String(file.ino) !== input.ino ||
     file.size < 100n || file.size > BigInt(MAX_SEARCH_CACHE_BYTES)) throw new Error('Invalid cache capability')
   for (const suffix of ['-journal', '-wal', '-shm']) {
     try { lstatSync(input.filename + suffix) } catch (error) {
@@ -35,15 +41,26 @@ function inspectCapability(input: Pick<LibraryQueryEntry, 'filename' | 'dev' | '
     throw new Error('Invalid cache sidecar')
   }
 }
+function inspectCapability(input: Pick<LibraryQueryEntry, 'filename' | 'dev' | 'ino' | 'book'>): void {
+  if (typeof input.filename !== 'string' || !path.isAbsolute(input.filename) || input.filename !== path.resolve(input.filename)) {
+    throw new Error('Invalid cache capability')
+  }
+  const verifiedDirectory = verifyCacheDirectory(path.dirname(input.filename))
+  inspectFileInVerifiedDirectory(input, verifiedDirectory)
+}
 function run(input: QueryWorkerPayload): QueryWorkerMessage {
   if (!input || input.schemaVersion !== 1) invalidQuery()
   if (input.mode === 'library') {
     let query
     try { query = parseSearchQuery(input.query) } catch { return invalidQuery() }
     if (query.scope.kind !== 'library' || !Array.isArray(input.entries)) invalidQuery()
+    const verifiedDirectory = input.entries.length > 0 ? verifyCacheDirectory(path.dirname(input.entries[0]!.filename)) : null
+    const inspectEntry = verifiedDirectory
+      ? (entry: LibraryQueryEntry) => inspectFileInVerifiedDirectory(entry, verifiedDirectory)
+      : inspectCapability
     return {
       type: 'library-result',
-      page: queryCachedLibrary(input.entries, query, input.baseCoverage, input.generation, inspectCapability),
+      page: queryCachedLibrary(input.entries, query, input.baseCoverage, input.generation, inspectEntry),
     }
   }
   validateSearchBookFacts(input.book)

@@ -150,8 +150,14 @@ export class SearchService {
 
     try {
       let owner: SearchCacheFiles | null = null
+      let cacheNames: ReadonlySet<string> | null = null
       let cacheUnavailable = false
+      let processed = 0
       for (const id of ids) {
+        if (processed > 0 && processed % 64 === 0) {
+          await new Promise<void>(resolve => setImmediate(resolve))
+        }
+        processed += 1
         this.check(signal)
         let snap: SearchFactSnapshot
         try {
@@ -172,6 +178,7 @@ export class SearchService {
         if (!owner) {
           try {
             owner = await SearchCacheFiles.open(this.userData)
+            cacheNames = await owner.listDirectoryNames()
           } catch (error) {
             this.check(signal)
             if (error instanceof AppError && error.code === 'CANCELLED') throw error
@@ -188,7 +195,7 @@ export class SearchService {
         }
         let file: CacheFile | null = null
         try {
-          file = await owner.inspectPublished(id)
+          file = await owner.inspectPublishedInRoot(id, cacheNames!)
         } catch {
           release()
           failedBooks += 1
@@ -217,6 +224,16 @@ export class SearchService {
           book: snap.book,
           ...(task?.state === 'failed' ? { taskFailed: true } : {}),
         })
+      }
+      if (owner && entries.length > 0) {
+        try {
+          await owner.assertRoot()
+        } catch (error) {
+          this.check(signal)
+          if (error instanceof AppError && error.code === 'CANCELLED') throw error
+          failedBooks += entries.length
+          entries.length = 0
+        }
       }
 
       const baseCoverage: LibraryBaseCoverage = { pendingBooks, failedBooks, unsupportedBooks }

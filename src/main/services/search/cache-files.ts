@@ -106,6 +106,40 @@ export class SearchCacheFiles {
     return Object.freeze({ filename, identity: current })
   }
 
+  /** Batch read-only listing for library-wide queries; caller must verify assertRoot() before and after. */
+  async listDirectoryNames(): Promise<ReadonlySet<string>> {
+    await this.assertRoot()
+    return new Set(await readdir(this.directory))
+  }
+
+  /** Inspect one published cache inside an already-verified root without repeating ancestor path walks. */
+  async inspectPublishedInRoot(bookId: string, names: ReadonlySet<string>): Promise<CacheFile | null> {
+    validateBookId(bookId)
+    const base = `${bookId}.sqlite`
+    if (names.has(`${base}-journal`) || names.has(`${base}-wal`) || names.has(`${base}-shm`)) reject()
+    if (!names.has(base)) return null
+    const filename = path.join(this.directory, base)
+    let before: BigIntStats
+    try { before = await lstat(filename, { bigint: true }) } catch (error) { if (missing(error)) return null; throw error }
+    if (before.isSymbolicLink() || !before.isFile() || before.nlink !== 1n ||
+      before.size < 100n || before.size > BigInt(MAX_SEARCH_CACHE_BYTES)) reject()
+    const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const handle = await open(filename, flags)
+    try {
+      if (!unchanged(before, await handle.stat({ bigint: true }))) reject()
+      const bytes = Buffer.alloc(100)
+      let offset = 0
+      while (offset < bytes.length) {
+        const result = await handle.read(bytes, offset, bytes.length - offset, offset)
+        if (!result.bytesRead) reject()
+        offset += result.bytesRead
+      }
+      if (bytes.subarray(0, 16).toString('binary') !== 'SQLite format 3\0' || bytes.readUInt32BE(68) !== SEARCH_CACHE_APPLICATION_ID ||
+        !unchanged(before, await handle.stat({ bigint: true }))) reject()
+      return Object.freeze({ filename, identity: before })
+    } finally { await handle.close() }
+  }
+
   /** Repair-only capability: a damaged header is not opened as SQLite or silently discarded. */
   async inspectRepairTarget(bookId: string): Promise<CacheFile | null> {
     validateBookId(bookId)
