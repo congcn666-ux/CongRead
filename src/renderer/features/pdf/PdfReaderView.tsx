@@ -22,6 +22,12 @@ import {
   type PdfViewportLike,
 } from './renderer'
 import {
+  extractPdfPageText,
+  readPdfTextSelection,
+  type PdfPageTextExtraction,
+  type PdfTextSelectionSnapshot,
+} from './text-layer'
+import {
   clampPdfPageIndex,
   computeContinuousPageLayout,
   findVisibleContinuousPages,
@@ -51,6 +57,7 @@ export interface PdfReaderViewHandle {
   getEffectiveScale(): number
   getDisplayMode(): PdfDisplayMode
   getZoomMode(): PdfZoomMode
+  getSelectedText(): PdfTextSelectionSnapshot | null
   getController(): PdfPageRenderController | null
 }
 
@@ -60,6 +67,7 @@ export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike>
   readonly initialDisplayMode?: PdfDisplayMode
   readonly initialZoomMode?: PdfZoomMode
   readonly initialScale?: number
+  readonly isScanned?: boolean
   readonly overscan?: number
   readonly devicePixelRatio?: number
   readonly maxCachedPages?: number
@@ -69,22 +77,29 @@ export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike>
   readonly onPageChange?: (pageIndex: number, pageCount: number) => void
   readonly onZoomChange?: (scale: number, zoomMode: PdfZoomMode) => void
   readonly onDisplayModeChange?: (displayMode: PdfDisplayMode) => void
+  readonly onTextLayerStateChange?: (state: { readonly pageIndex: number; readonly hasText: boolean; readonly isScanned: boolean }) => void
 }
 
 interface PageSurfaceProps<V extends PdfViewportLike> {
   readonly pageIndex: number
+  readonly scale: number
   readonly controller: PdfPageRenderController<V>
   readonly state: PdfPageRenderState
   readonly width: number
   readonly height: number
   readonly top?: number
   readonly left?: number
+  readonly onTextExtracted?: (pageIndex: number, hasText: boolean) => void
 }
 
 function PdfPageSurface<V extends PdfViewportLike>({
-  pageIndex, controller, state, width, height, top, left,
+  pageIndex, scale, controller, state, width, height, top, left, onTextExtracted,
 }: PageSurfaceProps<V>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [textExtraction, setTextExtraction] = useState<PdfPageTextExtraction | null>(null)
+  const extractedCallbackRef = useRef(onTextExtracted)
+  extractedCallbackRef.current = onTextExtracted
+
   const attachRef = useCallback((node: HTMLCanvasElement | null) => {
     const previous = canvasRef.current
     if (previous && previous !== node) {
@@ -93,6 +108,21 @@ function PdfPageSurface<V extends PdfViewportLike>({
     canvasRef.current = node
     if (node) controller.attachCanvas(pageIndex, node)
   }, [controller, pageIndex])
+
+  useEffect(() => {
+    let stale = false
+    void controller.loadPage(pageIndex)
+      .then(page => extractPdfPageText(page, pageIndex, scale))
+      .then(extracted => {
+        if (stale) return
+        setTextExtraction(extracted)
+        extractedCallbackRef.current?.(pageIndex, extracted.hasText)
+      })
+      .catch(() => {
+        if (!stale) setTextExtraction(null)
+      })
+    return () => { stale = true }
+  }, [controller, pageIndex, scale])
 
   const renderedWidth = state.cssWidth ?? width
   const renderedHeight = state.cssHeight ?? height
@@ -112,9 +142,37 @@ function PdfPageSurface<V extends PdfViewportLike>({
       aria-label={`第 ${pageIndex + 1} 页`}
       data-page-index={pageIndex}
       data-render-status={state.status}
+      data-has-text={textExtraction ? String(textExtraction.hasText) : 'unknown'}
       style={frameStyle}
     >
       <canvas ref={attachRef} className="pdf-page-canvas" aria-hidden="true" />
+      <div
+        className="pdf-text-layer"
+        data-pdf-text-page={pageIndex}
+        aria-label={`第 ${pageIndex + 1} 页文字层`}
+      >
+        {textExtraction?.runs.map(run => (
+          <span
+            key={run.index}
+            className="pdf-text-run"
+            data-pdf-run-index={run.index}
+            data-norm-x={run.normX}
+            data-norm-y={run.normY}
+            data-norm-w={run.normWidth}
+            data-norm-h={run.normHeight}
+            style={{
+              left: `${run.left}px`,
+              top: `${run.top}px`,
+              width: `${run.width}px`,
+              height: `${run.height}px`,
+              fontSize: `${run.fontSize}px`,
+              transform: run.angleDeg ? `rotate(${run.angleDeg}deg)` : undefined,
+            }}
+          >
+            {run.text}
+          </span>
+        ))}
+      </div>
       {state.status === 'rendering' && (
         <div className="pdf-page-status" role="status">
           正在渲染第 {pageIndex + 1} 页…
@@ -148,6 +206,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   initialDisplayMode = 'continuous',
   initialZoomMode = 'fit-width',
   initialScale = 1,
+  isScanned,
   overscan = DEFAULT_PDF_OVERSCAN,
   devicePixelRatio,
   maxCachedPages,
@@ -157,6 +216,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   onPageChange,
   onZoomChange,
   onDisplayModeChange,
+  onTextLayerStateChange,
 }, ref) {
   const pageCount = document && Number.isSafeInteger(document.numPages) && document.numPages > 0 ? document.numPages : 0
   const effectiveDpr = devicePixelRatio ?? (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
@@ -180,6 +240,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   })
   const [measuredVersion, setMeasuredVersion] = useState(0)
   const measuredSizesRef = useRef<Map<number, PdfPageSize>>(new Map())
+  const [pageTextPresence, setPageTextPresence] = useState<ReadonlyMap<number, boolean>>(() => new Map())
 
   const [, setRenderRevision] = useState(0)
   const [controller, setController] = useState<PdfPageRenderController | null>(null)
@@ -204,13 +265,23 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   const configRef = useRef({ effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes })
   configRef.current = { effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes }
-  const callbacksRef = useRef({ onPageChange, onZoomChange, onDisplayModeChange })
-  callbacksRef.current = { onPageChange, onZoomChange, onDisplayModeChange }
+  const callbacksRef = useRef({ onPageChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange })
+  callbacksRef.current = { onPageChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
+
+  const handlePageTextExtracted = useCallback((pageIndex: number, hasText: boolean) => {
+    setPageTextPresence(prev => {
+      if (prev.get(pageIndex) === hasText) return prev
+      const next = new Map(prev)
+      next.set(pageIndex, hasText)
+      return next
+    })
+  }, [])
 
   // Reset per-document state & probe initial page base size for accurate fit-width sizing.
   useEffect(() => {
     measuredSizesRef.current = new Map()
     setMeasuredVersion(v => v + 1)
+    setPageTextPresence(new Map())
     setDefaultPageSize({ width: PDF_DEFAULT_PAGE_WIDTH, height: PDF_DEFAULT_PAGE_HEIGHT })
     const startPage = clampPdfPageIndex(initialPageIndex, pageCount)
     setCurrentPageIndex(startPage)
@@ -252,7 +323,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     })
     setController(next)
 
-    void document.getPage(startPage + 1).then(initialPage => {
+    void next.loadPage(startPage).then(initialPage => {
       if (cancelled) return
       const vp = initialPage.getViewport({ scale: 1 })
       if (vp.width > 0 && vp.height > 0) {
@@ -383,6 +454,20 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     setDisplayModeState(mode)
   }, [currentPageIndex])
 
+  const currentHasText = pageTextPresence.get(currentPageIndex)
+  const inferredScanned = isScanned ?? (
+    pageCount > 0 && pageTextPresence.size >= pageCount && [...pageTextPresence.values()].every(v => !v)
+  )
+
+  useEffect(() => {
+    if (pageCount <= 0 || currentHasText === undefined) return
+    callbacksRef.current.onTextLayerStateChange?.({
+      pageIndex: currentPageIndex,
+      hasText: currentHasText,
+      isScanned: inferredScanned,
+    })
+  }, [pageCount, currentPageIndex, currentHasText, inferredScanned])
+
   useImperativeHandle(ref, () => ({
     goToPage,
     nextPage,
@@ -394,6 +479,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     getEffectiveScale: () => effectiveScale,
     getDisplayMode: () => displayMode,
     getZoomMode: () => zoomMode,
+    getSelectedText: () => readPdfTextSelection(window.getSelection(), scrollerRef.current),
     getController: () => controller,
   }), [goToPage, nextPage, previousPage, setZoomMode, setCustomScale, setDisplayMode, currentPageIndex, effectiveScale, displayMode, zoomMode, controller])
 
@@ -585,6 +671,14 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
         </div>
       )}
 
+      {pageCount > 0 && (inferredScanned || currentHasText === false) && (
+        <div className="pdf-scanned-banner" role="status" data-testid="pdf-scanned-notice">
+          {inferredScanned
+            ? '扫描型 PDF：不包含可选择或可搜索的文字层（不提供 OCR）。'
+            : '当前页不包含可选择或可搜索的文字层（不提供 OCR）。'}
+        </div>
+      )}
+
       <div
         ref={scrollerRef}
         className="pdf-scroller"
@@ -592,7 +686,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
         aria-label="PDF 页面视图"
         onScroll={handleScroll}
       >
-        {pageCount <= 0 || !controller ? (
+        {pageCount <= 0 || !controller || !document ? (
           <div className="pdf-viewport-empty" role="status">暂无可显示的 PDF 页面。</div>
         ) : displayMode === 'single' ? (
           <div className="pdf-viewport pdf-viewport-single" style={{ padding: `${PDF_PAGE_GAP}px` }}>
@@ -602,10 +696,12 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
                 <PdfPageSurface
                   key={pageIndex}
                   pageIndex={pageIndex}
+                  scale={effectiveScale}
                   controller={controller}
                   state={controller.getPageState(pageIndex)}
                   width={Math.round(base.width * effectiveScale)}
                   height={Math.round(base.height * effectiveScale)}
+                  onTextExtracted={handlePageTextExtracted}
                 />
               )
             })}
@@ -633,12 +729,14 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
                     <PdfPageSurface
                       key={pageIndex}
                       pageIndex={pageIndex}
+                      scale={effectiveScale}
                       controller={controller}
                       state={controller.getPageState(pageIndex)}
                       width={pageWidth}
                       height={continuousLayout.heights[pageIndex]!}
                       top={continuousLayout.tops[pageIndex]!}
                       left={left}
+                      onTextExtracted={handlePageTextExtracted}
                     />
                   )
                 })}

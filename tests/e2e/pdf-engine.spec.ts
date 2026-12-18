@@ -543,3 +543,142 @@ test('PDF 适合宽度、自定义缩放与连续/单页跳页在真实引擎中
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
   } finally { await app.close() }
 })
+
+test('PDF 文字层支持真实选区复制与逐页索引，扫描型样本标记无文字层且不提供 OCR', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const result = await page.evaluate(async ({ textSource, scanSource, embeddedSource, rotatedSource, outlineSource }) => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+
+      const runIndex = async (source: string) => {
+        const session = engine.openPdf(new TextEncoder().encode(source))
+        try {
+          const doc = await session.ready
+          return await engine.indexPdfDocumentText(doc)
+        } finally {
+          await session.close()
+        }
+      }
+
+      const textIndex = await runIndex(textSource)
+      const scanIndex = await runIndex(scanSource)
+      const embeddedIndex = await runIndex(embeddedSource)
+      const outlineIndex = await runIndex(outlineSource)
+
+      // 真实旋转页文字层坐标投影验证
+      const rotatedSession = engine.openPdf(new TextEncoder().encode(rotatedSource))
+      let rotatedRun: Record<string, unknown> | null = null
+      try {
+        const doc = await rotatedSession.ready
+        const first = await doc.getPage(1)
+        const extracted = await engine.extractPdfPageText(first, 0, 1)
+        const run = extracted.runs[0] ?? null
+        rotatedRun = run ? {
+          text: run.text,
+          angleDeg: run.angleDeg,
+          normX: run.normX,
+          normY: run.normY,
+        } : null
+      } finally {
+        await rotatedSession.close()
+      }
+
+      // 真实 Chromium DOM 文字层挂载与选区读取/复制验证
+      const textSession = engine.openPdf(new TextEncoder().encode(textSource))
+      let selectionOutcome: Record<string, unknown>
+      try {
+        const doc = await textSession.ready
+        const first = await doc.getPage(1)
+        const extracted = await engine.extractPdfPageText(first, 0, 2)
+        const host = document.createElement('div')
+        host.style.cssText = 'position:relative;width:360px;height:200px;'
+        const layer = document.createElement('div')
+        layer.setAttribute('data-pdf-text-page', '0')
+        layer.style.cssText = 'position:absolute;inset:0;'
+        for (const run of extracted.runs) {
+          const span = document.createElement('span')
+          span.setAttribute('data-pdf-run-index', String(run.index))
+          span.setAttribute('data-norm-x', String(run.normX))
+          span.setAttribute('data-norm-y', String(run.normY))
+          span.setAttribute('data-norm-w', String(run.normWidth))
+          span.setAttribute('data-norm-h', String(run.normHeight))
+          span.style.cssText = `position:absolute;left:${run.left}px;top:${run.top}px;font-size:${run.fontSize}px;`
+          span.textContent = run.text
+          layer.appendChild(span)
+        }
+        host.appendChild(layer)
+        document.body.appendChild(host)
+        try {
+          const firstSpan = layer.querySelector('span')!
+          const range = document.createRange()
+          range.selectNodeContents(firstSpan)
+          const selection = window.getSelection()!
+          selection.removeAllRanges()
+          selection.addRange(range)
+          const snapshot = engine.readPdfTextSelection(selection, host)
+          let copied = ''
+          const onCopy = (event: ClipboardEvent) => {
+            copied = window.getSelection()?.toString() ?? ''
+            event.preventDefault()
+          }
+          document.addEventListener('copy', onCopy)
+          try {
+            document.execCommand('copy')
+          } finally {
+            document.removeEventListener('copy', onCopy)
+          }
+          selection.removeAllRanges()
+          selectionOutcome = { snapshot, copied }
+        } finally {
+          host.remove()
+        }
+      } finally {
+        await textSession.close()
+      }
+
+      return { textIndex, scanIndex, embeddedIndex, outlineIndex, rotatedRun, selectionOutcome }
+    }, {
+      textSource: pdfFixture('text'),
+      scanSource: pdfFixture('scan'),
+      embeddedSource: pdfFixture('embedded'),
+      rotatedSource: pdfFixture('rotated'),
+      outlineSource: pdfFixture('outline'),
+    })
+
+    expect(result.textIndex).toMatchObject({
+      pageCount: 1,
+      textPageCount: 1,
+      isScanned: false,
+      ocrSupported: false,
+      pages: [{ pageIndex: 0, text: 'CongRead PDF', hasText: true, locator: { schemaVersion: 1, format: 'pdf', pageIndex: 0 } }],
+    })
+    expect(result.scanIndex).toEqual({
+      pageCount: 1,
+      textPageCount: 0,
+      totalCharacters: 0,
+      isScanned: true,
+      ocrSupported: false,
+      pages: [{ pageIndex: 0, text: '', hasText: false, locator: { schemaVersion: 1, format: 'pdf', pageIndex: 0 } }],
+    })
+    expect(result.embeddedIndex).toMatchObject({
+      isScanned: false,
+      ocrSupported: false,
+      pages: [{ pageIndex: 0, text: 'C', hasText: true }],
+    })
+    expect(result.outlineIndex.pages.map(p => [p.pageIndex, p.text])).toEqual([
+      [0, 'Page 1'],
+      [1, 'Page 2'],
+      [2, 'Page 3'],
+    ])
+    expect(result.rotatedRun).toMatchObject({ text: 'Page 1', angleDeg: 90 })
+    expect((result.rotatedRun as { normX: number }).normX).toBeGreaterThanOrEqual(0)
+    expect((result.rotatedRun as { normX: number }).normX).toBeLessThanOrEqual(1)
+    expect(result.selectionOutcome).toMatchObject({
+      copied: 'CongRead PDF',
+      snapshot: { pageIndex: 0, text: 'CongRead PDF', startRunIndex: 0, endRunIndex: 0 },
+    })
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
+  } finally { await app.close() }
+})

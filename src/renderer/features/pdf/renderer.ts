@@ -13,11 +13,25 @@ export const MAX_PDF_SCALE = 5
 export const MAX_PDF_CANVAS_PIXELS = 16_000_000
 export const DEFAULT_PDF_CONCURRENCY = 2
 
+export interface PdfTextItemLike {
+  readonly str: string
+  readonly transform?: readonly number[]
+  readonly width?: number
+  readonly height?: number
+  readonly hasEOL?: boolean
+  readonly dir?: string
+}
+
+export interface PdfTextContentLike {
+  readonly items: ReadonlyArray<PdfTextItemLike | { readonly type: string }>
+}
+
 export interface PdfViewportLike {
   readonly width: number
   readonly height: number
   readonly scale: number
   readonly rotation: number
+  readonly transform?: readonly number[]
 }
 
 export interface PdfRenderTaskLike {
@@ -34,6 +48,7 @@ export interface PdfPageLike<V extends PdfViewportLike = PdfViewportLike> {
     viewport: V
     transform?: number[]
   }): PdfRenderTaskLike
+  getTextContent?(): Promise<PdfTextContentLike>
   cleanup?(resetStats?: boolean): boolean
 }
 
@@ -248,6 +263,11 @@ export class PdfPageRenderController<V extends PdfViewportLike = PdfViewportLike
 
   getCacheStats(): PdfPageCacheStats {
     return this.#cache.getStats()
+  }
+
+  loadPage(pageIndex: number): Promise<PdfPageLike<V>> {
+    if (this.#disposed) return Promise.reject(new PdfError('CANCELLED'))
+    return this.#loadPage(pageIndex)
   }
 
   getStats(): PdfRenderStats {

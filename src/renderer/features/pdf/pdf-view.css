@@ -136,6 +136,38 @@
 
 .pdf-page-canvas {
   display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  user-select: text;
+  pointer-events: auto;
+  line-height: 1;
+}
+
+.pdf-text-run {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  transform-origin: 0 0;
+  cursor: text;
+}
+
+.pdf-text-run::selection {
+  background: color-mix(in srgb, var(--color-selection-surface) 70%, transparent);
+  color: transparent;
+}
+
+.pdf-scanned-banner {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--color-muted);
+  background: var(--color-paper);
+  border-bottom: 1px solid var(--color-divider);
 }
 
 .pdf-page-status {
