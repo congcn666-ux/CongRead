@@ -7,13 +7,31 @@ import { requestSearchIndexStatus } from '../../services/search-index-status'
 
 const labels = { highlight: '高亮', underline: '下划线', note: '笔记' }
 
+export interface AnnotationPanelTarget {
+  readonly offset: number
+  readonly matchedText: string
+  readonly orphaned: boolean
+}
+
 interface Props {
   page?: { items: AnnotationRecord[]; error?: string }
   book?: { id: string; contentHash: string }
+  target?: AnnotationPanelTarget | null
   reload: () => void
   onClose: () => void
   offsetFor: (item: AnnotationRecord) => number | null
   onNavigate: (offset: number) => void
+}
+
+function foldAscii(text: string): string {
+  return text.replace(/[A-Z]/g, letter => letter.toLowerCase())
+}
+
+function markMatchesTarget(item: AnnotationRecord, matchedText: string): boolean {
+  const needle = foldAscii(matchedText)
+  if (!needle) return false
+  return (item.quote !== null && foldAscii(item.quote).includes(needle)) ||
+    (item.note !== null && foldAscii(item.note).includes(needle))
 }
 
 const INDEX_REFRESH_DELAY_MS = 150
@@ -142,26 +160,49 @@ function MarkDialog({ item, removing, onClose, reload }: {
   </dialog>
 }
 
-export function AnnotationPanel({ page, book, reload, onClose, offsetFor, onNavigate }: Props) {
+export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor, onNavigate }: Props) {
   const close = useRef<HTMLButtonElement>(null)
+  const highlightedRef = useRef<HTMLLIElement | null>(null)
   const [action, setAction] = useState<{ item: AnnotationRecord; removing: boolean }>()
   const [limit, setLimit] = useState(30)
   useEffect(() => { close.current?.focus({ preventScroll: true }) }, [])
+
+  const marks = page ? page.items.filter(item => item.kind !== 'bookmark') : []
+  const matchedIndex = target && page && !page.error
+    ? (() => {
+        const exact = marks.findIndex(item =>
+          Boolean(item.orphaned) === target.orphaned &&
+          (target.orphaned || (item.start.format === 'txt' && item.start.offset === target.offset)) &&
+          markMatchesTarget(item, target.matchedText),
+        )
+        if (exact !== -1) return exact
+        return marks.findIndex(item => markMatchesTarget(item, target.matchedText))
+      })()
+    : -1
+  const matchedId = matchedIndex >= 0 ? marks[matchedIndex]!.id : null
+  const targetMissing = Boolean(target && page && !page.error && matchedId === null)
+  const visibleLimit = matchedIndex >= 0 ? Math.max(limit, matchedIndex + 1) : limit
+
+  useEffect(() => {
+    if (matchedId) highlightedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [matchedId])
+
   return <aside id="book-annotations" role="region" aria-label="批注列表" className="book-search-panel annotation-panel">
     <div className="book-search-heading">
       <h2>批注</h2>
       <button className="toolbar-button" ref={close} aria-label="关闭批注" onClick={onClose}>×</button>
     </div>
     {book && <AnnotationIndexStatus key={`${book.id}:${book.contentHash}`} bookId={book.id} contentHash={book.contentHash} page={page} />}
+    {targetMissing && <p className="book-search-status" role="status">该批注可能已被删除或修改，已为你显示当前批注列表。</p>}
     {!page ? <p role="status">正在读取批注…</p> : page.error ?
       <div role="alert">{page.error} <button className="secondary-button" onClick={reload}>重试</button></div> :
-      !page.items.length && <p className="book-search-status">还没有批注。</p>}
+      !marks.length && <p className="book-search-status">还没有批注。</p>}
     {page && <ul className="book-search-snippets">
-      {page.items.slice(0, limit).map(item => {
-        if (item.kind === 'bookmark') return null
+      {marks.slice(0, visibleLimit).map(item => {
         const offset = offsetFor(item)
-        return <li key={item.id}>
-          <strong>{labels[item.kind]}</strong> {item.chapterTitle}
+        const highlighted = item.id === matchedId
+        return <li key={item.id} ref={highlighted ? highlightedRef : undefined} data-highlighted={highlighted || undefined}>
+          <strong>{labels[item.kind as AnnotationMarkKind]}</strong> {item.chapterTitle}
           <blockquote>{item.quote}</blockquote>
           {item.note && <p>{item.note}</p>}
           {offset === null && <p className="book-search-status">原文位置可能已变化。摘录已保留，仍可编辑批注。</p>}
@@ -173,7 +214,7 @@ export function AnnotationPanel({ page, book, reload, onClose, offsetFor, onNavi
           </div>
         </li>
       })}
-      {limit < page.items.length && <li><button className="secondary-button" onClick={() => setLimit(limit + 30)}>显示更多</button></li>}
+      {visibleLimit < marks.length && <li><button className="secondary-button" onClick={() => setLimit(visibleLimit + 30)}>显示更多</button></li>}
     </ul>}
     {book && <ExportBook key={book.id} bookId={book.id} />}
     {action && <MarkDialog {...action} reload={reload} onClose={() => setAction(undefined)} />}

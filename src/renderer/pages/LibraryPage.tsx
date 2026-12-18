@@ -5,7 +5,8 @@ import { BatchStatus } from './BatchStatus'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReadingStatsPage } from './ReadingStatsPage'
 import { TrashPage } from './TrashPage'
-import { LibrarySearchPage } from './LibrarySearchPage'
+import { LibrarySearchPage, type SearchHitSelectionResult } from './LibrarySearchPage'
+import type { SearchHit } from '../../shared/search'
 import type { RestoreBookRequest } from '../../shared/ipc'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
 import { ShelfFilters } from '../features/library/ShelfFilters'
@@ -27,7 +28,7 @@ function formatRecentTime(book: Book): string {
 }
 
 export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
-  const { books, batch, loading, error, importBook, openBook, deleteBook, setError } = useAppStore()
+  const { books, batch, loading, error, importBook, openBook, openBookWithTarget, deleteBook, setError } = useAppStore()
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
@@ -112,9 +113,34 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     setUndo(null)
   }
 
+  const handleSelectSearchHit = async (hit: SearchHit): Promise<SearchHitSelectionResult> => {
+    const result = await window.congRead.readBook(hit.bookId).catch(() => null)
+    if (!result) {
+      return { ok: false, message: '无法打开该书籍，请稍后重试。' }
+    }
+    if (!result.ok) {
+      if (result.error.code === 'BOOK_NOT_FOUND') {
+        await refreshShelf().catch(() => undefined)
+        return { ok: false, message: '该书籍已被移入回收站或删除，搜索结果已失效。', refresh: true }
+      }
+      return { ok: false, message: result.error.message }
+    }
+    const { text, highlight } = hit.snippet
+    openBookWithTarget(result.value, {
+      bookId: hit.bookId,
+      field: hit.field,
+      sourceId: hit.sourceId,
+      locator: hit.locator,
+      matchLength: hit.matchLength,
+      matchedText: text.slice(highlight.start, highlight.end),
+      snippetText: text,
+    })
+    return { ok: true }
+  }
+
   if (showSearch) return <LibrarySearchPage
     books={books}
-    onSelectHit={hit => { void openBook(hit.bookId) }}
+    onSelectHit={handleSelectSearchHit}
     onBack={() => {
       setShowSearch(false)
       requestAnimationFrame(() => searchButton.current?.focus())

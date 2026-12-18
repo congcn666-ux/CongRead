@@ -1,10 +1,22 @@
 import { create } from 'zustand'
-import type { Book, ReaderSettings, Result, ThemeMode } from '../../shared/models'
+import type { Book, BookContent, ReaderSettings, Result, ThemeMode } from '../../shared/models'
 import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
+import type { Locator } from '../../shared/locator'
+import type { SearchField } from '../../shared/search'
 import type { ReaderTypography } from '../../shared/reader-typography'
 
 import type { BatchProgress } from '../../shared/ipc-contract'
 import type { RestoreBookRequest } from '../../shared/ipc'
+
+export interface ReaderLaunchTarget {
+  readonly bookId: string
+  readonly field: SearchField
+  readonly sourceId: string
+  readonly locator: Locator
+  readonly matchLength: number
+  readonly matchedText: string
+  readonly snippetText: string
+}
 
 interface Batch {
   id: string
@@ -20,6 +32,8 @@ interface AppState extends ReaderSettings {
   page: Page
   books: Book[]
   selectedBookId: string | null
+  preloadedContent: BookContent | null
+  launchTarget: ReaderLaunchTarget | null
   savingTheme: boolean
   loading: boolean
   error: string | null
@@ -29,6 +43,8 @@ interface AppState extends ReaderSettings {
   cancelBatch(): Promise<void>
   dismissBatch(): void
   openBook(bookId: string): void
+  openBookWithTarget(content: BookContent, target: ReaderLaunchTarget): void
+  consumePreloadedBook(bookId: string): { content: BookContent | null; target: ReaderLaunchTarget | null }
   returnToLibrary(): Promise<void>
   deleteBook(bookId: string): Promise<RestoreBookRequest | undefined>
   setFontSize(fontSize: number): Promise<void>
@@ -70,6 +86,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   page: 'library',
   books: [],
   selectedBookId: null,
+  preloadedContent: null,
+  launchTarget: null,
   ...DEFAULT_READER_SETTINGS,
   themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
   savingTheme: false,
@@ -136,7 +154,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openBook(bookId) {
-    set({ page: 'reader', selectedBookId: bookId, error: null })
+    set({ page: 'reader', selectedBookId: bookId, preloadedContent: null, launchTarget: null, error: null })
+  },
+
+  openBookWithTarget(content, target) {
+    set({
+      page: 'reader',
+      selectedBookId: content.book.id,
+      preloadedContent: content,
+      launchTarget: target,
+      error: null,
+    })
+  },
+
+  consumePreloadedBook(bookId) {
+    const { preloadedContent, launchTarget } = get()
+    const content = preloadedContent?.book.id === bookId ? preloadedContent : null
+    const target = launchTarget?.bookId === bookId ? launchTarget : null
+    if (preloadedContent !== null || launchTarget !== null) {
+      set({ preloadedContent: null, launchTarget: null })
+    }
+    return { content, target }
   },
 
   async returnToLibrary() {
@@ -144,6 +182,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       page: 'library',
       selectedBookId: null,
+      preloadedContent: null,
+      launchTarget: null,
       books: result.ok ? sortBooksByRecent(result.value) : get().books,
       error: result.ok ? null : result.error.message,
     })

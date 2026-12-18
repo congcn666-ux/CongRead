@@ -13,10 +13,14 @@ import {
 import { searchQueryDispatcher, type SearchDispatchHandle } from '../services/search-query-dispatcher'
 import '../styles/library-search.css'
 
+export type SearchHitSelectionResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly message: string; readonly refresh?: boolean }
+
 export interface LibrarySearchPageProps {
   readonly books: readonly Book[]
   readonly onBack: () => void
-  readonly onSelectHit?: (hit: SearchHit) => void | Promise<void>
+  readonly onSelectHit?: (hit: SearchHit) => void | SearchHitSelectionResult | Promise<SearchHitSelectionResult | void>
 }
 
 type GroupMode = 'book' | 'field' | 'flat'
@@ -76,6 +80,8 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
   const [page, setPage] = useState<SearchPage | null>(null)
   const [items, setItems] = useState<readonly SearchHit[]>([])
   const [error, setError] = useState<{ message: string; expired?: boolean } | null>(null)
+  const [navigationError, setNavigationError] = useState<string | null>(null)
+  const [navigatingHitId, setNavigatingHitId] = useState<string | null>(null)
   const [submittedKeyword, setSubmittedKeyword] = useState('')
 
   const inputRef = useRef<HTMLInputElement>(null)
@@ -249,7 +255,28 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
+    setNavigationError(null)
     void executeSearch(keyword, null)
+  }
+
+  const handleSelectHit = async (hit: SearchHit) => {
+    if (!onSelectHit || navigatingHitId !== null) return
+    setNavigatingHitId(hit.id)
+    setNavigationError(null)
+    try {
+      const outcome = await onSelectHit(hit)
+      if (!mountedRef.current) return
+      if (outcome && !outcome.ok) {
+        setNavigationError(outcome.message)
+        if (outcome.refresh) {
+          void executeSearch(submittedKeyword || keyword, null)
+        }
+      }
+    } catch {
+      if (mountedRef.current) setNavigationError('无法打开该搜索结果，请刷新后重试。')
+    } finally {
+      if (mountedRef.current) setNavigatingHitId(null)
+    }
   }
 
   return (
@@ -270,13 +297,17 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
             placeholder="输入关键词，搜索书名、作者、标签、章节、正文、书签或笔记…"
             maxLength={MAX_SEARCH_QUERY_LENGTH}
             value={keyword}
-            onChange={event => setKeyword(event.target.value)}
+            onChange={event => {
+              setNavigationError(null)
+              setKeyword(event.target.value)
+            }}
           />
           {keyword && (
             <button
               className="secondary-button"
               type="button"
               onClick={() => {
+                setNavigationError(null)
                 setKeyword('')
                 inputRef.current?.focus()
               }}
@@ -370,6 +401,19 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
             </div>
           </div>
         </section>
+
+        {navigationError && (
+          <div className="library-search-banner library-search-banner-error" role="alert">
+            <span>{navigationError}</span>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setNavigationError(null)}
+            >
+              知道了
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="library-search-banner library-search-banner-error" role="alert">
@@ -474,7 +518,8 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
                           <button
                             type="button"
                             className="library-search-hit"
-                            onClick={() => void onSelectHit?.(hit)}
+                            disabled={navigatingHitId !== null}
+                            onClick={() => void handleSelectHit(hit)}
                           >
                             <span className="library-search-hit-meta">
                               <span className="library-search-badge">{FIELD_LABELS[hit.field]}</span>
@@ -499,7 +544,8 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
                           <button
                             type="button"
                             className="library-search-hit"
-                            onClick={() => void onSelectHit?.(hit)}
+                            disabled={navigatingHitId !== null}
+                            onClick={() => void handleSelectHit(hit)}
                           >
                             <span className="library-search-hit-meta">
                               <span>{booksById.get(hit.bookId)?.title ?? '未知书籍'}</span>
@@ -520,7 +566,8 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
                           <button
                             type="button"
                             className="library-search-hit"
-                            onClick={() => void onSelectHit?.(hit)}
+                            disabled={navigatingHitId !== null}
+                            onClick={() => void handleSelectHit(hit)}
                           >
                             <span className="library-search-hit-meta">
                               <span className="library-search-badge">{FIELD_LABELS[hit.field]}</span>

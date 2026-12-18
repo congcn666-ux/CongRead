@@ -561,6 +561,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
 .annotation-trigger { padding: 8px 5px; }
 .annotation-trigger[aria-expanded=true] { background: var(--color-active); }
 .annotation-panel li { padding: 12px 4px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.6; }
+.annotation-panel li[data-highlighted=true] { padding: 12px 8px; border-radius: 8px; background: var(--color-hover); box-shadow: inset 3px 0 0 var(--color-accent); }
 .annotation-panel li strong { color: var(--color-accent); }
 .annotation-panel li :is(p, blockquote) { white-space: pre-wrap; margin: 8px 0; }
 .annotation-panel li blockquote { padding-left: 10px; border-left: 2px solid var(--color-border); color: var(--color-muted); }

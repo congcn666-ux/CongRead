@@ -1,6 +1,6 @@
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { SelectionToolbar } from '../features/annotations/SelectionToolbar'
-import { AnnotationPanel } from '../features/annotations/AnnotationPanel'
+import { AnnotationPanel, type AnnotationPanelTarget } from '../features/annotations/AnnotationPanel'
 import { markOffset, useReaderMarks } from '../features/annotations/useReaderMarks'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/shallow'
@@ -26,7 +26,7 @@ import { resolveTypographyDraft, type TypographyDraft } from '../features/typogr
 import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import { setCloseFlush } from '../services/close-coordinator'
-import { useAppStore } from '../stores/app-store'
+import { useAppStore, type ReaderLaunchTarget } from '../stores/app-store'
 
 const SAVE_DELAY_MS = 1_500
 
@@ -103,6 +103,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     }
   }, [immersive])
   const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'annotations' | 'typography' | null>(null)
+  const [annotationTarget, setAnnotationTarget] = useState<AnnotationPanelTarget | null>(null)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
   const [typographyDraft, setTypographyDraft] = useState<TypographyDraft>({})
@@ -118,6 +119,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   const typographyTriggerRef = useRef<HTMLButtonElement>(null)
   const shortcuts = useRef<HTMLDialogElement>(null)
   const scrollElementRef = useRef<HTMLDivElement>(null)
+  const initialAnchorRef = useRef(0)
   const pendingAnchorRef = useRef(0)
   const scrollRevisionRef = useRef(0)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -208,24 +210,82 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     pendingLineRef.current = null
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
-    if (!switchingEncoding.current) setPanel(null)
+    setAnnotationTarget(null)
+    const isEncodingSwitch = switchingEncoding.current
+    if (!isEncodingSwitch) setPanel(null)
     switchingEncoding.current = false
     setLoading(true)
-    void window.congRead.readBook(selectedBookId).then((result) => {
-      if (!active) return
-      if (!result.ok) {
-        setError(result.error.message)
-        setLoading(false)
-        return
+
+    const applyLoaded = (bookContent: BookContent, target: ReaderLaunchTarget | null) => {
+      let anchor = bookContent.book.progress.anchorOffset
+      let nextPanel: 'bookmarks' | 'annotations' | null = null
+      let nextAnnotationTarget: AnnotationPanelTarget | null = null
+      let notice: string | null = null
+
+      if (target && target.bookId === bookContent.book.id) {
+        const fold = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase())
+        const offset = target.locator.format === 'txt' ? target.locator.offset : -1
+        const inRange = Number.isSafeInteger(offset) && offset >= 0 && offset <= bookContent.text.length
+        const orphaned = target.sourceId.startsWith('orphan:')
+
+        if (target.field === 'body') {
+          const end = offset + target.matchLength
+          if (inRange && end <= bookContent.text.length &&
+            fold(bookContent.text.slice(offset, end)) === fold(target.matchedText)) {
+            anchor = offset
+          } else {
+            notice = '该搜索结果对应的正文位置已失效，已为你打开书籍。'
+          }
+        } else if (target.field === 'chapter') {
+          if (inRange) anchor = offset
+          else notice = '该搜索结果对应的章节位置已失效，已为你打开书籍。'
+        } else if (target.field === 'bookmark') {
+          nextPanel = 'bookmarks'
+          if (orphaned || !inRange) {
+            notice = '该书签对应的原文位置已失效，已为你打开书签列表。'
+          } else {
+            anchor = offset
+          }
+        } else if (target.field === 'note') {
+          nextPanel = 'annotations'
+          nextAnnotationTarget = {
+            offset: inRange ? offset : 0,
+            matchedText: target.matchedText,
+            orphaned: orphaned || !inRange,
+          }
+          if (!orphaned && inRange) anchor = offset
+        }
       }
-      pendingAnchorRef.current = result.value.book.progress.anchorOffset
+
+      initialAnchorRef.current = anchor
+      pendingAnchorRef.current = anchor
       loadedBookRef.current = selectedBookId
-      contentHashRef.current = result.value.book.contentHash
+      contentHashRef.current = bookContent.book.contentHash
       publishChapterPosition()
-      setReadingPercentage(result.value.book.progress.percentage)
-      setContent(result.value)
+      setReadingPercentage(anchor === bookContent.book.progress.anchorOffset
+        ? bookContent.book.progress.percentage
+        : Math.round(anchor / Math.max(1, bookContent.text.length) * 1000) / 10)
+      setAnnotationTarget(nextAnnotationTarget)
+      if (nextPanel) setPanel(nextPanel)
+      if (notice) setError(notice)
+      setContent(bookContent)
       setLoading(false)
-    })
+    }
+
+    const preloaded = isEncodingSwitch ? { content: null, target: null } : useAppStore.getState().consumePreloadedBook(selectedBookId)
+    if (preloaded.content) {
+      applyLoaded(preloaded.content, preloaded.target)
+    } else {
+      void window.congRead.readBook(selectedBookId).then((result) => {
+        if (!active) return
+        if (!result.ok) {
+          setError(result.error.message)
+          setLoading(false)
+          return
+        }
+        applyLoaded(result.value, preloaded.target)
+      })
+    }
     return () => {
       active = false
       ++sessionRevisionRef.current
@@ -283,11 +343,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
   useEffect(() => {
     if (!content || blocks.length === 0) return
     if (content.book.id !== selectedBookId) return
-    const index = findBlockIndexForOffset(blocks, content.book.progress.anchorOffset)
+    const anchor = initialAnchorRef.current
+    const index = findBlockIndexForOffset(blocks, anchor)
     const revision = scrollRevisionRef.current
     const frame = requestAnimationFrame(() => {
       if (scrollRevisionRef.current !== revision || activeBookRef.current !== content.book.id) return
-      const anchor = content.book.progress.anchorOffset
       if (anchor !== blocks[index].startOffset) positionAt(anchor, revision)
       else virtualizer.scrollToIndex(index, { align: 'start' })
     })
@@ -474,7 +534,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
     closePanel(searchTriggerRef.current)
   }
   const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
-  const closeAnnotations = () => closePanel(annotationTrigger.current)
+  const closeAnnotations = () => {
+    setAnnotationTarget(null)
+    closePanel(annotationTrigger.current)
+  }
   const closeTypography = () => closePanel(typographyTriggerRef.current)
 
   const changeEncoding = async (encoding: SourceEncoding, signal: AbortSignal, revision?: string): Promise<Result<EncodingSwitchResult>> => {
@@ -705,7 +768,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme }: { onOpenThem
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset} onClose={closeBookmarks}
         onNavigate={(offset) => void moveToOffset(offset, content.text.length)} />}
       {panel === 'annotations' && <AnnotationPanel key={'marks:' + content.book.id + content.book.contentHash}
-        book={content.book} page={marks.current} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
+        book={content.book} page={marks.current} target={annotationTarget} reload={marks.reload} offsetFor={item => markOffset(content, item)} onClose={closeAnnotations}
         onNavigate={offset => {
           closeAnnotations()
           scrollElementRef.current?.focus({ preventScroll: true })
