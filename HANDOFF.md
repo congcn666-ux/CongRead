@@ -4,23 +4,25 @@
 
 分支 `codex/f22-auto-update`，且 `main` 已快进到同一提交。F22-01 至 F22-11 已完成，[总进度](docs/tasks/progress.md) 的全版本收尾五项已按验证勾选。前项实现 `e98e9b6`。[F22 清单](docs/tasks/f22-auto-update.md) 的第三条完成标准因发布验证受外部阻塞而未勾选，故 F22 模块和 1.0.0 发布保持未完成。
 
-未签名测试版已作为 GitHub 预发布 `v0.2.0-preview` 公开。这不改变 F22 未完成状态，也不把版本改成 1.0.0。
+未签名测试版已作为 GitHub 预发布 `v0.2.0-preview` 公开。README 已按当前功能范围更新，提交 `63c7381`。用户要求的分支合并检查和公开文件检查已完成。
 
 ## 工作现场
 
-`tests/unit/offline-boundary.test.ts`（`e98e9b6`）校验只有自动更新服务调用网络，渲染页内容安全策略的连接来源仅允许本地连接。全版本收尾另依据升级演练 `248dd39`、EPUB/PDF 格式回归和发布清单中的 22 项回归矩阵。
+README 现写明 TXT、EPUB、PDF、安装包名称、使用限制和自动更新尚未开通，并去掉「MVP 决策」「后续版本设计」。`package.json` 描述已同步。`tests/docs.test.mjs` 校验这些公开说明。
 
-README 安装说明提交为 `a8c1fc6`。未配置发布通道的 `npm run make -- --platform=win32 --arch=x64` 已生成未签名安装包。SignTool 确认安装包和 `CongRead.exe` 均无签名。预发布附有安装包与便携 ZIP。F15 至 F21 分支以及公开仓库卫生提交均已包含在 `main` 中。
+分支核对：`origin/main` 与 `codex/f22-auto-update` 在本次提交前均为 `9e200d0`。`codex/f05` 至 `codex/f21`、`codex/public-repository-hygiene`、本地 `master` 和 `congcn666-ux/trumpetfish` 相对当时的 `main` 超前 0 个提交。GitHub 默认分支是 `main`。
+
+公开文件核对：跟踪 647 个文件，无被忽略却仍跟踪的文件。GitHub 根目录未见构建产物、证书或用户书库。预发布附件只有安装包和便携 ZIP。仓库尚无许可证。`HANDOFF.md`、`AGENTS.md`、`docs/prompt.md` 和 `docs/tasks` 是开发文档，不含密钥或用户路径。
 
 ## 验证与阻塞
 
-README 改动后的完整 npm run verify 通过，含类型、224 文件 2655 项 Vitest、文档、104 项桌面回归和搜索基准。搜索最大 154.5 ms，未放宽 300 ms 门槛。`npm run test:gitignore` 通过。`origin/main` 已快进到 `8b9e1d8`，与当时的功能分支一致，未使用强制推送。
+README 改动后的完整 `npm run verify` 通过，含类型、224 文件 2655 项 Vitest、文档、104 项桌面回归和搜索基准。搜索最大 151 ms，未放宽 300 ms 门槛。`npm run test:gitignore` 通过。
 
-外部阻塞：当前版本 0.2.0，无 Authenticode 证书和生产 HTTPS 更新源。正式签名、生产源、签名安装包的真实升级与回滚、版本号改为 1.0.0 均未执行，因此 F22 模块和 1.0.0 发布不勾选。具备条件后按 [发布清单](docs/release-checklist.md) 验收。
+外部阻塞不变：当前版本 0.2.0，无 Authenticode 证书和生产 HTTPS 更新源。正式签名、生产源、签名安装包的真实升级与回滚、版本号改为 1.0.0 均未执行，因此 F22 模块和 1.0.0 发布不勾选。
 
 ## 下一步
 
-清单内可自动验证的工作已完成。`main` 已包含 F15 至 F22 的全部提交。正式 1.0.0 仍等待发布机上的签名证书、生产 HTTPS 源，以及签名安装包的真实升级与回滚。这些条件不具备时不改代码勾选 F22。
+将本交接提交后推送到 `origin`，再快进 `main`，并补上 GitHub 仓库简介。不使用强制推送。F22 第三条完成标准继续保持未勾选。许可证需用户选定后再添加。
 
 ## 持续约束
 
