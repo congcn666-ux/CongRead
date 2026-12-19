@@ -19,7 +19,7 @@ function notes() {
 }
 
 describe('更新下载确认', () => {
-  it('只有可用更新才会进入待确认，确认后不下载，取消后结束', () => {
+  it('只有可用更新才会进入待确认，没有安装包时确认不会下载', async () => {
     const network = vi.fn()
     vi.stubGlobal('fetch', network)
     const { prompt, seen } = notes()
@@ -30,28 +30,59 @@ describe('更新下载确认', () => {
       revision: 1, consented: false, release,
       status: { phase: 'awaiting-download', receivedBytes: 0, totalBytes: 42, error: null },
     })
-    const confirmed = prompt.decide('confirm')
+    const confirmed = await prompt.decide('confirm')
     expect(confirmed.status.phase).toBe('awaiting-download')
     expect(confirmed.consented).toBe(true)
     expect(confirmed.revision).toBe(2)
-    expect(prompt.decide('confirm').revision).toBe(2)
+    await expect(prompt.decide('confirm')).resolves.toMatchObject({ revision: 2 })
     expect(prompt.offer({ state: 'current', currentVersion: '1.2.0', release: null, error: null })).toEqual(confirmed)
-    const cancelled = prompt.decide('cancel')
+    const cancelled = await prompt.decide('cancel')
     expect(cancelled).toMatchObject({
       consented: false, release: null,
       status: { phase: 'cancelled', receivedBytes: 0, totalBytes: 42, error: 'CANCELLED' },
     })
-    expect(() => prompt.decide('confirm')).toThrow(AppError)
+    await expect(prompt.decide('confirm')).rejects.toThrow(AppError)
     expect(network).not.toHaveBeenCalled()
   })
 
-  it('再次发现更新需要重新确认', () => {
+  it('再次发现更新需要重新确认', async () => {
     const { prompt } = notes()
     prompt.offer(available)
-    prompt.decide('confirm')
+    await prompt.decide('confirm')
     const again = prompt.offer(available)
     expect(again.consented).toBe(false)
     expect(again.status.phase).toBe('awaiting-download')
+  })
+
+  it('确认后才下载，失败不进入待安装，取消会中止传输', async () => {
+    const plan = {
+      version: '1.2.0', bytes: 42, sha256: 'a'.repeat(64), signerSha256: 'B'.repeat(64), feed: null,
+      installer: Uint8Array.of(7),
+    }
+    const rejected = vi.fn(async () => ({ ok: false as const, error: 'PACKAGE_REJECTED' as const }))
+    const failing = createUpdatePrompt(rejected)
+    failing.offer(available, plan)
+    expect(rejected).not.toHaveBeenCalled()
+    await expect(failing.decide('confirm')).resolves.toMatchObject({
+      consented: false, release: null,
+      status: { phase: 'failed', receivedBytes: 0, totalBytes: 42, error: 'PACKAGE_REJECTED' },
+    })
+    expect(rejected).toHaveBeenCalledOnce()
+
+    let finish: (value: { ok: false; error: 'CANCELLED' }) => void = () => undefined
+    const hanging = vi.fn((_plan: unknown, signal: AbortSignal) => new Promise<{ ok: false; error: 'CANCELLED' }>(resolve => {
+      finish = resolve
+      signal.addEventListener('abort', () => resolve({ ok: false, error: 'CANCELLED' }))
+    }))
+    const prompt = createUpdatePrompt(hanging)
+    prompt.offer(available, plan)
+    const pending = prompt.decide('confirm')
+    await Promise.resolve()
+    const cancelled = await prompt.decide('cancel')
+    finish({ ok: false, error: 'CANCELLED' })
+    await pending
+    expect(cancelled.status.phase).toBe('cancelled')
+    expect(hanging).toHaveBeenCalledOnce()
   })
 
   it('检查到可用更新时只推送提示', async () => {

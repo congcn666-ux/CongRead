@@ -6,6 +6,7 @@ import {
   DEFAULT_UPDATE_SETTINGS,
   isUpdateCheckResult,
   isUpdateDownloadStatus,
+  isUpdatePromptSnapshot,
   isUpdateSettings,
   MAX_UPDATE_BYTES,
   MAX_UPDATE_SUMMARY_LENGTH,
@@ -61,6 +62,16 @@ describe('更新契约', () => {
     expect(isUpdateDownloadStatus({ phase: 'failed', receivedBytes: 7, totalBytes: null, error: 'OFFLINE' })).toBe(false)
     expect(isUpdateDownloadStatus({ phase: 'cancelled', receivedBytes: 0, totalBytes: null, error: 'CANCELLED' })).toBe(true)
     expect(isUpdateDownloadStatus({ phase: 'downloading', receivedBytes: 50, totalBytes: 42, error: null })).toBe(false)
+    const base = { revision: 1, consented: true, release, status: { phase: 'downloading' as const, receivedBytes: 0, totalBytes: 42, error: null } }
+    expect(isUpdatePromptSnapshot(base)).toBe(true)
+    expect(isUpdatePromptSnapshot({
+      ...base, status: { phase: 'awaiting-install', receivedBytes: 42, totalBytes: 42, error: null },
+    })).toBe(true)
+    expect(isUpdatePromptSnapshot({
+      revision: 2, consented: false, release: null,
+      status: { phase: 'failed', receivedBytes: 0, totalBytes: 42, error: 'PACKAGE_REJECTED' },
+    })).toBe(true)
+    expect(isUpdatePromptSnapshot({ ...base, consented: false })).toBe(false)
   })
 
   it('检查响应走同一契约', () => {

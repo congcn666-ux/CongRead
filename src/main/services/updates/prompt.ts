@@ -3,9 +3,11 @@ import {
   isUpdateRelease,
   type UpdateCheckResult,
   type UpdateDownloadStatus,
+  type UpdateErrorCode,
   type UpdatePromptSnapshot,
   type UpdateRelease,
 } from '../../../shared/updates'
+import type { UpdateDownloadOutcome, UpdatePackagePlan } from './download'
 
 export type UpdatePromptAction = 'confirm' | 'cancel'
 
@@ -17,11 +19,14 @@ function copyRelease(release: UpdateRelease): UpdateRelease {
   return Object.freeze({ version: release.version, summary: release.summary, bytes: release.bytes })
 }
 
-export function createUpdatePrompt() {
+export function createUpdatePrompt(download?: (plan: UpdatePackagePlan, signal: AbortSignal) => Promise<UpdateDownloadOutcome>) {
   let revision = 0
   let consented = false
   let release: UpdateRelease | null = null
+  let plan: UpdatePackagePlan | null = null
   let status: UpdateDownloadStatus = IDLE
+  let operation = 0
+  let controller: AbortController | null = null
   const listeners = new Set<(snapshot: UpdatePromptSnapshot) => void>()
 
   function snapshot(): UpdatePromptSnapshot {
@@ -55,28 +60,79 @@ export function createUpdatePrompt() {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    offer(check: UpdateCheckResult): UpdatePromptSnapshot {
+    offer(check: UpdateCheckResult, nextPlan: UpdatePackagePlan | null = null): UpdatePromptSnapshot {
+      if (status.phase === 'downloading' || status.phase === 'awaiting-install') return snapshot()
       if (check.state !== 'available' || !isUpdateRelease(check.release)) return snapshot()
+      const accepted = nextPlan && nextPlan.version === check.release.version && nextPlan.bytes === check.release.bytes
+        ? nextPlan : null
+      plan = accepted
       return publish({
         consented: false,
         release: copyRelease(check.release),
         status: { phase: 'awaiting-download', receivedBytes: 0, totalBytes: check.release.bytes, error: null },
       })
     },
-    decide(action: UpdatePromptAction): UpdatePromptSnapshot {
+    async decide(action: UpdatePromptAction): Promise<UpdatePromptSnapshot> {
+      if (action === 'cancel' && status.phase === 'downloading') {
+        operation += 1
+        controller?.abort()
+        controller = null
+        plan = null
+        const totalBytes = status.totalBytes
+        return publish({
+          consented: false,
+          release: null,
+          status: { phase: 'cancelled', receivedBytes: 0, totalBytes, error: 'CANCELLED' },
+        })
+      }
       if (status.phase !== 'awaiting-download' || !release) {
         throw new AppError('INVALID_REQUEST', '当前没有等待确认的更新。')
       }
       if (action === 'confirm') {
-        if (consented) return snapshot()
+        if (!plan || !download) {
+          if (consented) return snapshot()
+          return publish({
+            consented: true,
+            release,
+            status: { phase: 'awaiting-download', receivedBytes: 0, totalBytes: release.bytes, error: null },
+          })
+        }
+        const token = ++operation
+        const currentPlan = plan
+        const currentRelease = release
+        controller = new AbortController()
+        const active = controller
+        publish({
+          consented: true,
+          release: currentRelease,
+          status: { phase: 'downloading', receivedBytes: 0, totalBytes: currentRelease.bytes, error: null },
+        })
+        const outcome = await download(currentPlan, active.signal).catch((): UpdateDownloadOutcome => ({
+          ok: false, error: active.signal.aborted ? 'CANCELLED' : 'OFFLINE',
+        }))
+        if (token !== operation) return snapshot()
+        if (!outcome.ok) {
+          const error: UpdateErrorCode = outcome.error
+          if (error === 'CANCELLED') {
+            return publish({
+              consented: false, release: null,
+              status: { phase: 'cancelled', receivedBytes: 0, totalBytes: currentRelease.bytes, error: 'CANCELLED' },
+            })
+          }
+          return publish({
+            consented: false, release: null,
+            status: { phase: 'failed', receivedBytes: 0, totalBytes: currentRelease.bytes, error },
+          })
+        }
         return publish({
           consented: true,
-          release,
-          status: { phase: 'awaiting-download', receivedBytes: 0, totalBytes: release.bytes, error: null },
+          release: currentRelease,
+          status: { phase: 'awaiting-install', receivedBytes: currentRelease.bytes, totalBytes: currentRelease.bytes, error: null },
         })
       }
       if (action !== 'cancel') throw new AppError('INVALID_REQUEST', '更新确认请求无效。')
       const totalBytes = release.bytes
+      plan = null
       return publish({
         consented: false,
         release: null,

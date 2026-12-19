@@ -8,6 +8,7 @@ import {
   type UpdateCheckResult, type UpdateErrorCode, type UpdateSettings,
 } from '../../../shared/updates'
 import { validateV1IpcRequest } from '../../../shared/validation'
+import { downloadVerifiedPackage, type UpdatePackagePlan } from './download'
 import { createUpdatePrompt } from './prompt'
 import { resolveAppUpdateSource, type UpdateFixture, type UpdateSource } from './source'
 
@@ -36,26 +37,35 @@ function failed(currentVersion: string, error: UpdateErrorCode): UpdateCheckResu
   return result(currentVersion, 'failed', error)
 }
 
-function interpretManifest(body: string, currentVersion: string, signerSha256: string | null): UpdateCheckResult {
+function interpretManifest(body: string, currentVersion: string, signerSha256: string | null): {
+  result: UpdateCheckResult
+  identity: { sha256: string; signerSha256: string } | null
+} {
+  const rejected = { result: failed(currentVersion, 'MANIFEST_REJECTED'), identity: null }
   let parsed: unknown
-  try { parsed = JSON.parse(body) } catch { return failed(currentVersion, 'MANIFEST_REJECTED') }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return failed(currentVersion, 'MANIFEST_REJECTED')
+  try { parsed = JSON.parse(body) } catch { return rejected }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rejected
   const value = parsed as Record<string, unknown>
   const keys = Object.keys(value)
   if (keys.length !== 5 || !['version', 'summary', 'bytes', 'sha256', 'signerSha256'].every(key => Object.hasOwn(value, key))) {
-    return failed(currentVersion, 'MANIFEST_REJECTED')
+    return rejected
   }
   if (typeof value.sha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value.sha256) ||
       typeof value.signerSha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value.signerSha256)) {
-    return failed(currentVersion, 'MANIFEST_REJECTED')
+    return rejected
   }
-  if (signerSha256 && value.signerSha256.toUpperCase() !== signerSha256) return failed(currentVersion, 'SIGNATURE_REJECTED')
+  if (signerSha256 && value.signerSha256.toUpperCase() !== signerSha256) {
+    return { result: failed(currentVersion, 'SIGNATURE_REJECTED'), identity: null }
+  }
   const release = { version: value.version, summary: value.summary, bytes: value.bytes }
-  if (!isUpdateRelease(release) || !isStableVersion(release.version)) return failed(currentVersion, 'MANIFEST_REJECTED')
+  if (!isUpdateRelease(release) || !isStableVersion(release.version)) return rejected
   if (compareAppVersions(isAppVersion(currentVersion) ? currentVersion : '0.0.0', release.version) >= 0) {
-    return result(currentVersion, 'current')
+    return { result: result(currentVersion, 'current'), identity: null }
   }
-  return result(currentVersion, 'available', null, release)
+  return {
+    result: result(currentVersion, 'available', null, release),
+    identity: { sha256: value.sha256.toLowerCase(), signerSha256: value.signerSha256.toUpperCase() },
+  }
 }
 
 async function defaultFetch(feed: string, signal: AbortSignal): Promise<ManifestResponse> {
@@ -73,20 +83,40 @@ async function defaultFetch(feed: string, signal: AbortSignal): Promise<Manifest
   return { status: response.status, body }
 }
 
-export async function checkForAppUpdate(input: UpdateCheckInput): Promise<UpdateCheckResult> {
+async function inspectUpdate(input: UpdateCheckInput): Promise<{ result: UpdateCheckResult; plan: UpdatePackagePlan | null }> {
   const { initiatedBy, currentVersion, settings } = input
+  const plain = (result: UpdateCheckResult) => ({ result, plan: null })
   try {
-    if (!isUpdateSettings(settings)) return failed(currentVersion, 'MANIFEST_REJECTED')
-    if (initiatedBy === 'startup' && !settings.checkOnStartup) return result(currentVersion, 'disabled')
+    if (!isUpdateSettings(settings)) return plain(failed(currentVersion, 'MANIFEST_REJECTED'))
+    if (initiatedBy === 'startup' && !settings.checkOnStartup) return plain(result(currentVersion, 'disabled'))
     const source = await input.resolveSource()
-    if (source.kind === 'disabled') return result(currentVersion, 'disabled')
-    if (source.kind === 'mock') return interpretManifest(source.data.manifest, currentVersion, null)
-    const fetched = await (input.fetchManifest ?? defaultFetch)(source.feed, AbortSignal.timeout(CHECK_TIMEOUT_MS))
-    return interpretManifest(fetched.body, currentVersion, source.signerSha256)
+    if (source.kind === 'disabled') return plain(result(currentVersion, 'disabled'))
+    const body = source.kind === 'mock'
+      ? source.data.manifest
+      : (await (input.fetchManifest ?? defaultFetch)(source.feed, AbortSignal.timeout(CHECK_TIMEOUT_MS))).body
+    const pinned = source.kind === 'stable' ? source.signerSha256 : null
+    const interpreted = interpretManifest(body, currentVersion, pinned)
+    if (!interpreted.identity || !interpreted.result.release) return plain(interpreted.result)
+    const installer = source.kind === 'mock' && source.data.installer ? new Uint8Array(source.data.installer) : undefined
+    return {
+      result: interpreted.result,
+      plan: {
+        version: interpreted.result.release.version,
+        bytes: interpreted.result.release.bytes,
+        sha256: interpreted.identity.sha256,
+        signerSha256: interpreted.identity.signerSha256,
+        feed: source.kind === 'stable' ? source.feed : null,
+        installer,
+      },
+    }
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
-    return failed(currentVersion, code === 'MANIFEST_REJECTED' ? 'MANIFEST_REJECTED' : 'OFFLINE')
+    return plain(failed(currentVersion, code === 'MANIFEST_REJECTED' ? 'MANIFEST_REJECTED' : 'OFFLINE'))
   }
+}
+
+export async function checkForAppUpdate(input: UpdateCheckInput): Promise<UpdateCheckResult> {
+  return (await inspectUpdate(input)).result
 }
 
 /** Yield so the first screen can finish its load callback before a check starts. */
@@ -106,7 +136,7 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
   const channel = V1_IPC_CHANNELS.updates.check
   const promptChannel = V1_IPC_CHANNELS.updates.prompt
   const decideChannel = V1_IPC_CHANNELS.updates.decide
-  const prompt = createUpdatePrompt()
+  const prompt = createUpdatePrompt((plan, signal) => downloadVerifiedPackage(plan, { signal }))
   const stopPrompt = prompt.subscribe(snapshot => {
     if (!isUpdatePromptSnapshot(snapshot)) return
     for (const window of windows()) {
@@ -115,14 +145,14 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
     }
   })
   const check = async (request: UpdatesCheckRequest) => {
-    const outcome = await checkForAppUpdate({
+    const outcome = await inspectUpdate({
       initiatedBy: request.initiatedBy,
       currentVersion: app.getVersion(),
       settings: await readSettings(),
       resolveSource: () => resolveAppUpdateSource(app, fixture),
     })
-    prompt.offer(outcome)
-    return outcome
+    prompt.offer(outcome.result, outcome.plan)
+    return outcome.result
   }
   ipc.handle(channel, (event: IpcMainInvokeEvent, input: unknown) => {
     assertTrustedSender(event)

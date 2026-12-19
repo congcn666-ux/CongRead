@@ -68,4 +68,15 @@ describe('更新提示对话框', () => {
     expect(dialog).toHaveProperty('open', false)
     expect(network).not.toHaveBeenCalled()
   })
+
+  it('校验通过后说明尚未安装', async () => {
+    render(<UpdatePromptDialog />)
+    await waitFor(() => expect(prompt).toHaveBeenCalled())
+    listener?.({
+      revision: 4, consented: true, release,
+      status: { phase: 'awaiting-install', receivedBytes: 42, totalBytes: 42, error: null },
+    })
+    expect(await screen.findByText('安装包已通过来源、完整性和签名校验，尚未安装。')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '下载更新' })).toBeNull()
+  })
 })

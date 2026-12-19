@@ -36,13 +36,15 @@ export function UpdatePromptDialog() {
     return unsubscribe
   }, [])
 
-  const release: UpdateRelease | null = snapshot?.status.phase === 'awaiting-download' ? snapshot.release : null
+  const phase = snapshot?.status.phase
+  const release: UpdateRelease | null = snapshot?.release ?? null
+  const visible = phase === 'awaiting-download' || phase === 'downloading' || phase === 'awaiting-install' || phase === 'failed'
   useEffect(() => {
     const element = dialog.current
     if (!element) return
-    if (release && !element.open) element.showModal()
-    if (!release && element.open) element.close()
-  }, [release])
+    if (visible && !element.open) element.showModal()
+    if (!visible && element.open) element.close()
+  }, [visible])
 
   async function choose(action: 'confirm' | 'cancel') {
     setBusy(true)
@@ -61,17 +63,27 @@ export function UpdatePromptDialog() {
   return (
     <dialog ref={dialog} className="theme-dialog update-prompt" aria-labelledby="update-prompt-title"
       aria-describedby="update-prompt-note" onKeyDown={event => event.stopPropagation()}
-      onCancel={event => { event.preventDefault(); if (!busy) void choose('cancel') }}>
-      {release && <>
-        <h2 id="update-prompt-title">发现版本 {release.version}</h2>
-        <p id="update-prompt-note">{release.summary}</p>
-        <p>下载大小 {formatUpdateBytes(release.bytes)}</p>
-        {snapshot?.consented && <p>已确认下载。安装包尚未开始传输，可以取消。</p>}
+      onCancel={event => {
+        event.preventDefault()
+        if (phase === 'awaiting-download' || phase === 'downloading') void choose('cancel')
+        else dialog.current?.close()
+      }}>
+      {visible && <>
+        <h2 id="update-prompt-title">{release ? `发现版本 ${release.version}` : '更新没有完成'}</h2>
+        <p id="update-prompt-note">{release?.summary ?? '安装包未通过校验，临时文件已删除，当前阅读不受影响。'}</p>
+        {release && <p>下载大小 {formatUpdateBytes(release.bytes)}</p>}
+        {phase === 'downloading' && <p>正在下载并校验安装包，可以取消。</p>}
+        {phase === 'awaiting-download' && snapshot?.consented && <p>已确认下载。安装包尚未开始传输，可以取消。</p>}
+        {phase === 'awaiting-install' && <p>安装包已通过来源、完整性和签名校验，尚未安装。</p>}
+        {phase === 'failed' && release && <p>安装包未通过校验，临时文件已删除，当前阅读不受影响。</p>}
         {error && <p role="alert">{error}</p>}
         <div className="theme-dialog-actions">
-          <button className="secondary-button" disabled={busy} onClick={() => void choose('cancel')}>取消</button>
-          {!snapshot?.consented &&
+          {(phase === 'awaiting-download' || phase === 'downloading') &&
+            <button className="secondary-button" onClick={() => void choose('cancel')}>取消</button>}
+          {phase === 'awaiting-download' && !snapshot?.consented &&
             <button className="primary-button" disabled={busy} onClick={() => void choose('confirm')}>下载更新</button>}
+          {(phase === 'awaiting-install' || phase === 'failed') &&
+            <button className="secondary-button" onClick={() => dialog.current?.close()}>关闭</button>}
         </div>
       </>}
     </dialog>
