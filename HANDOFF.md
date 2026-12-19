@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f21-pdf` 已完成 [F21-11](docs/tasks/f21-pdf.md)，实现 `a4f4de4`。下一项 [F22-01](docs/tasks/f22-auto-update.md)。
+分支 `codex/f22-auto-update`，准备 [F22-02](docs/tasks/f22-auto-update.md)，前项实现 `ca85afb`。
 
 ## 工作现场
 
-F21 样本矩阵见 [测试说明](tests/fixtures/pdf/README.md)。千页真实阅读器覆盖连续滚动、缩放、跨页搜索、切换单页、重开续读和退出释放。内存断言限于页面缓存和估算位图字节。
+F22-01 已配置 Forge 和 Squirrel 签名、稳定通道和构建期公开策略 CONGREAD_STABLE_RELEASE，见 [发布方案](docs/windows-release.md)。scripts/build.mjs 注入空策略。主进程可复用 verifyWindowsSignature。
 
 ## 验证与阻塞
 
-PDF 专项 11 项通过。F21-11 完整 npm run verify 通过，含类型、209 文件 2565 项 Vitest、文档、104 项桌面回归和搜索基准。F21 三项完成标准已核对。F22 未验证。
+F22-01 完整 npm run verify 通过，含类型、210 文件 2592 项 Vitest、文档、104 项桌面回归和搜索基准。npm run test:gitignore 和发布专项 27 项通过。Node 24.19.0 普通 Windows x64 打包通过，产物 NotSigned。使用本机签名 Node 验证匹配与错配指纹。当前版本 0.2.0，未提供生产源及签名配置，正式签名、生产源和发布验收未执行。系统 Node 24.16.0 不适用于打包。
 
 ## 下一步
 
-核对 F21 远端后从完成提交新建或接续 `codex/f22-auto-update`。按 V1 技术方案 15、18 固化 Windows x64 签名、HTTPS 稳定源、通道及密钥管理方案。开发和测试使用模拟源，禁止连接生产更新源。
+按 F22-02 为主进程建立更新源选择逻辑，开发、测试及未签名构建禁用真实更新。测试仅允许注入模拟源，禁止连接生产源。补测试并运行 npm run verify。
 
 ## 持续约束
 
