@@ -18,6 +18,7 @@ await build({
     },
   },
   define: {
+    CONGREAD_STABLE_RELEASE: 'null',
     MAIN_WINDOW_VITE_DEV_SERVER_URL: 'undefined',
     MAIN_WINDOW_VITE_NAME: JSON.stringify('main_window'),
   },

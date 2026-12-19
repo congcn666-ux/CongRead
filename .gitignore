@@ -20,6 +20,11 @@ blob-report/
 *.key
 *.p12
 *.pfx
+*.p8
+*.pvk
+*.snk
+*.pkcs12
+/release-secrets/
 *.jks
 id_rsa
 id_ed25519

@@ -9,6 +9,8 @@ const privatePaths = [
   'custom/search/id.sqlite.encoding', 'custom/search/id.sqlite.previous',
   'custom/books/id/.source-123.tmp', 'custom/books/id/.encoding-123/metadata.json',
   '.env', '.env.production', '.npmrc', 'certs/sign.pfx', 'certs/private.key',
+  'certs/sign.p12', 'certs/private.pem', 'certs/private.p8', 'certs/private.pvk',
+  'certs/private.snk', 'certs/private.pkcs12', 'release-secrets/signing.json',
   'user-data/Preferences', 'books/book/source.bin', 'library.json', 'settings.json',
   'profile/congread.sqlite', 'profile/congread.sqlite-wal', 'profile/congread.sqlite-shm',
   'exports/annotations.json', 'backups/library.zip', 'old.bundle', 'novel.epub',

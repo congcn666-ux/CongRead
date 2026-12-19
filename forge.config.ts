@@ -2,15 +2,49 @@ import type { ForgeConfig } from '@electron-forge/shared-types'
 import { MakerSquirrel } from '@electron-forge/maker-squirrel'
 import { MakerZIP } from '@electron-forge/maker-zip'
 import { VitePlugin } from '@electron-forge/plugin-vite'
+import { assertReleaseTarget, windowsRelease } from './scripts/windows-release'
+import { version } from './package.json'
+import { basename, join } from 'node:path'
+import { verifyWindowsSignature } from './src/main/services/updates/authenticode'
+
+const release = windowsRelease(process.env, version)
+const setupExe = `CongRead-${version}-win32-x64-Setup.exe`
+
+async function checkSignature(file: string) {
+  if (!release || !await verifyWindowsSignature(file, release.policy.signerSha256)) {
+    throw new Error('发布文件未通过签名、时间戳和发布者检查')
+  }
+}
 
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     executableName: 'CongRead',
+    windowsSign: release?.windowsSign,
   },
+  hooks: release ? {
+    prePackage: async (_, platform, arch) => assertReleaseTarget(platform, arch),
+    postPackage: async (_, result) => {
+      assertReleaseTarget(result.platform, result.arch)
+      if (!result.outputPaths.length) throw new Error('缺少应用目录')
+      for (const dir of result.outputPaths) await checkSignature(join(dir, 'CongRead.exe'))
+    },
+    postMake: async (_, results) => {
+      for (const result of results) assertReleaseTarget(result.platform, result.arch)
+      const installers = results.flatMap(result => result.artifacts).filter(file => basename(file) === setupExe)
+      if (installers.length !== 1) throw new Error('缺少唯一的稳定版安装包')
+      await checkSignature(installers[0])
+    },
+  } : {},
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({ name: 'CongRead' }),
+    new MakerSquirrel({
+      name: 'CongRead', authors: 'CongRead',
+      ...(release && {
+        signWithParams: release.installerSignParams,
+        setupExe,
+      }),
+    }),
     new MakerZIP({}, ['win32']),
   ],
   plugins: [
