@@ -8,10 +8,7 @@ export interface StableRelease {
 
 export const stablePath = '/congread/stable/win32/x64/'
 
-export function isStableVersion(version: string): boolean {
-  return /^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) &&
-    version.split('.').every(part => Number(part) <= 65535)
-}
+export { isStableVersion } from '../../../shared/updates/version'
 
 export function isUpdateOrigin(value: string | undefined): value is string {
   if (!value || !/^https:\/\/[a-z0-9.-]+$/.test(value)) return false

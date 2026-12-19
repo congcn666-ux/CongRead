@@ -352,7 +352,10 @@ describe('V1 IPC 运行时校验', () => {
     })).toBe(false)
     expect(validateV1IpcResponse(V1_IPC_CHANNELS.updates.check, {
       ok: true,
-      value: { status: 'available', version: '1.0.0', summary: tooLong, downloadBytes: 1 },
+      value: {
+        state: 'available', currentVersion: '0.2.0', error: null,
+        release: { version: '1.0.0', summary: tooLong, bytes: 1 },
+      },
     })).toBe(false)
     expect(validateV1IpcRequest(V1_IPC_CHANNELS.reader.updateProgress, {
       bookId: 'book-1', locator: { ...locator, quote: { exact: tooLong } },

@@ -7,6 +7,7 @@ import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locat
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
+import { isUpdateCheckResult } from '../updates'
 import type {
   AnnotationCreateRequest,
   AnnotationMarkKind,
@@ -980,12 +981,7 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.backup.restore:
       return isResult(value, candidate => validRestoreResponse(candidate, request))
     case V1_IPC_CHANNELS.updates.check:
-      return isResult(value, (candidate) => isRecord(candidate) &&
-        hasExactKeys(candidate, ['status', 'version', 'summary', 'downloadBytes']) &&
-        (candidate.status === 'up-to-date' || candidate.status === 'available') &&
-        isNullableBoundedString(candidate.version, 64) && isNullableBoundedString(candidate.summary) &&
-        (candidate.downloadBytes === null || (typeof candidate.downloadBytes === 'number' &&
-          Number.isSafeInteger(candidate.downloadBytes) && candidate.downloadBytes >= 0)))
+      return isResult(value, isUpdateCheckResult)
     case V1_IPC_CHANNELS.tasks.cancel:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['accepted']) &&
         candidate.accepted === true)
