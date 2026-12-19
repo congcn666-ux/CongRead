@@ -38,7 +38,7 @@ export function UpdatePromptDialog() {
 
   const phase = snapshot?.status.phase
   const release: UpdateRelease | null = snapshot?.release ?? null
-  const visible = phase === 'awaiting-download' || phase === 'downloading' || phase === 'awaiting-install' || phase === 'failed'
+  const visible = phase === 'awaiting-download' || phase === 'downloading' || phase === 'awaiting-install' || phase === 'installing' || phase === 'failed'
   useEffect(() => {
     const element = dialog.current
     if (!element) return
@@ -46,7 +46,7 @@ export function UpdatePromptDialog() {
     if (!visible && element.open) element.close()
   }, [visible])
 
-  async function choose(action: 'confirm' | 'cancel') {
+  async function choose(action: 'confirm' | 'cancel' | 'install') {
     setBusy(true)
     setError('')
     try {
@@ -75,6 +75,7 @@ export function UpdatePromptDialog() {
         {phase === 'downloading' && <p>正在下载并校验安装包，可以取消。</p>}
         {phase === 'awaiting-download' && snapshot?.consented && <p>已确认下载。安装包尚未开始传输，可以取消。</p>}
         {phase === 'awaiting-install' && <p>安装包已通过来源、完整性和签名校验，尚未安装。</p>}
+        {phase === 'installing' && <p>已保存可读书库快照，当前版本尚未替换。</p>}
         {phase === 'failed' && release && <p>安装包未通过校验，临时文件已删除，当前阅读不受影响。</p>}
         {error && <p role="alert">{error}</p>}
         <div className="theme-dialog-actions">
@@ -82,7 +83,9 @@ export function UpdatePromptDialog() {
             <button className="secondary-button" onClick={() => void choose('cancel')}>取消</button>}
           {phase === 'awaiting-download' && !snapshot?.consented &&
             <button className="primary-button" disabled={busy} onClick={() => void choose('confirm')}>下载更新</button>}
-          {(phase === 'awaiting-install' || phase === 'failed') &&
+          {phase === 'awaiting-install' &&
+            <button className="primary-button" disabled={busy} onClick={() => void choose('install')}>安装更新</button>}
+          {(phase === 'awaiting-install' || phase === 'installing' || phase === 'failed') &&
             <button className="secondary-button" onClick={() => dialog.current?.close()}>关闭</button>}
         </div>
       </>}

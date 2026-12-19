@@ -9,7 +9,7 @@ import {
 } from '../../../shared/updates'
 import type { UpdateDownloadOutcome, UpdatePackagePlan } from './download'
 
-export type UpdatePromptAction = 'confirm' | 'cancel'
+export type UpdatePromptAction = 'confirm' | 'cancel' | 'install'
 
 const IDLE: UpdateDownloadStatus = Object.freeze({
   phase: 'idle', receivedBytes: 0, totalBytes: null, error: null,
@@ -19,13 +19,18 @@ function copyRelease(release: UpdateRelease): UpdateRelease {
   return Object.freeze({ version: release.version, summary: release.summary, bytes: release.bytes })
 }
 
-export function createUpdatePrompt(download?: (plan: UpdatePackagePlan, signal: AbortSignal) => Promise<UpdateDownloadOutcome>) {
+export function createUpdatePrompt(
+  download?: (plan: UpdatePackagePlan, signal: AbortSignal) => Promise<UpdateDownloadOutcome>,
+  prepareInstall?: (signal: AbortSignal) => Promise<string>,
+) {
   let revision = 0
   let consented = false
   let release: UpdateRelease | null = null
   let plan: UpdatePackagePlan | null = null
   let status: UpdateDownloadStatus = IDLE
   let operation = 0
+  let settling = false
+  let snapshotPath: string | null = null
   let controller: AbortController | null = null
   const listeners = new Set<(snapshot: UpdatePromptSnapshot) => void>()
 
@@ -56,12 +61,13 @@ export function createUpdatePrompt(download?: (plan: UpdatePackagePlan, signal: 
 
   return Object.freeze({
     snapshot,
+    installSnapshot: () => snapshotPath,
     subscribe(listener: (snapshot: UpdatePromptSnapshot) => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
     offer(check: UpdateCheckResult, nextPlan: UpdatePackagePlan | null = null): UpdatePromptSnapshot {
-      if (status.phase === 'downloading' || status.phase === 'awaiting-install') return snapshot()
+      if (status.phase === 'downloading' || status.phase === 'awaiting-install' || status.phase === 'installing') return snapshot()
       if (check.state !== 'available' || !isUpdateRelease(check.release)) return snapshot()
       const accepted = nextPlan && nextPlan.version === check.release.version && nextPlan.bytes === check.release.bytes
         ? nextPlan : null
@@ -73,6 +79,28 @@ export function createUpdatePrompt(download?: (plan: UpdatePackagePlan, signal: 
       })
     },
     async decide(action: UpdatePromptAction): Promise<UpdatePromptSnapshot> {
+      if (action === 'install') {
+        if (settling) throw new AppError('INVALID_REQUEST', '正在保存书库快照，当前版本尚未替换。')
+        if (status.phase !== 'awaiting-install' || !consented || !release || !plan || !prepareInstall) {
+          throw new AppError('INVALID_REQUEST', '当前没有已校验、可以安装的更新。')
+        }
+        settling = true
+        const active = new AbortController()
+        try {
+          const saved = await prepareInstall(active.signal)
+          if (!saved || status.phase !== 'awaiting-install' || !release) {
+            throw new AppError('STORAGE_FAILED', '更新前的书库快照无法读取，已保留当前版本。')
+          }
+          snapshotPath = saved
+          return publish({
+            consented: true,
+            release,
+            status: { phase: 'installing', receivedBytes: release.bytes, totalBytes: release.bytes, error: null },
+          })
+        } finally {
+          settling = false
+        }
+      }
       if (action === 'cancel' && status.phase === 'downloading') {
         operation += 1
         controller?.abort()

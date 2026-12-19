@@ -842,7 +842,7 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
     case V1_IPC_CHANNELS.updates.prompt:
       return hasExactKeys(value, [])
     case V1_IPC_CHANNELS.updates.decide:
-      return hasExactKeys(value, ['action']) && (value.action === 'confirm' || value.action === 'cancel')
+      return hasExactKeys(value, ['action']) && (value.action === 'confirm' || value.action === 'cancel' || value.action === 'install')
     case V1_IPC_CHANNELS.tasks.cancel:
       return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
     case V1_IPC_CHANNELS.search.query:

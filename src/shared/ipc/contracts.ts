@@ -273,7 +273,7 @@ export interface UpdatesCheckRequest {
 export type UpdatesCheckResponse = IpcResult<UpdateCheckResult>
 
 export interface UpdatesDecideRequest {
-  action: 'confirm' | 'cancel'
+  action: 'confirm' | 'cancel' | 'install'
 }
 
 export type UpdatesPromptResponse = IpcResult<UpdatePromptSnapshot>

@@ -123,4 +123,31 @@ describe('更新下载确认', () => {
     installed.dispose()
     skipped.dispose()
   })
+
+  it('待安装后再次确认才保存快照，失败不进入安装且不替换当前版本', async () => {
+    const plan = {
+      version: '1.2.0', bytes: 42, sha256: 'a'.repeat(64), signerSha256: 'B'.repeat(64), feed: null,
+      installer: Uint8Array.of(7),
+    }
+    const download = vi.fn(async () => ({ ok: true as const, file: 'kept-installer' }))
+    const prepare = vi.fn(async (): Promise<string> => { throw new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。') })
+    const prompt = createUpdatePrompt(download, prepare)
+    prompt.offer(available, plan)
+    await expect(prompt.decide('install')).rejects.toThrow('当前没有已校验、可以安装的更新。')
+    expect(prepare).not.toHaveBeenCalled()
+    await prompt.decide('confirm')
+    expect(prompt.snapshot().status.phase).toBe('awaiting-install')
+    await expect(prompt.decide('install')).rejects.toThrow('当前书库无法创建更新快照，已保留当前版本。')
+    expect(prompt.snapshot().status.phase).toBe('awaiting-install')
+    expect(prompt.installSnapshot()).toBeNull()
+    prepare.mockResolvedValue('update-snapshots/readable.sqlite')
+    await expect(prompt.decide('install')).resolves.toMatchObject({
+      consented: true, release,
+      status: { phase: 'installing', receivedBytes: 42, totalBytes: 42, error: null },
+    })
+    expect(prompt.installSnapshot()).toBe('update-snapshots/readable.sqlite')
+    expect(prompt.offer(available, plan).status.phase).toBe('installing')
+    await expect(prompt.decide('install')).rejects.toThrow(AppError)
+    expect(download).toHaveBeenCalledOnce()
+  })
 })

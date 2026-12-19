@@ -22,9 +22,12 @@ const cancelled: UpdatePromptSnapshot = {
 describe('更新提示对话框', () => {
   let listener: ((snapshot: UpdatePromptSnapshot) => void) | null = null
   const prompt = vi.fn(async () => ({ ok: true as const, value: idle }))
-  const decide = vi.fn(async (request: { action: 'confirm' | 'cancel' }) => ({
+  const decide = vi.fn(async (request: { action: 'confirm' | 'cancel' | 'install' }) => ({
     ok: true as const,
-    value: request.action === 'confirm' ? consented : cancelled,
+    value: request.action === 'confirm' ? consented : request.action === 'install' ? {
+      revision: 5, consented: true, release,
+      status: { phase: 'installing' as const, receivedBytes: 42, totalBytes: 42, error: null },
+    } : cancelled,
   }))
   const network = vi.fn()
 
@@ -78,5 +81,9 @@ describe('更新提示对话框', () => {
     })
     expect(await screen.findByText('安装包已通过来源、完整性和签名校验，尚未安装。')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '下载更新' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '安装更新' }))
+    expect(await screen.findByText('已保存可读书库快照，当前版本尚未替换。')).toBeTruthy()
+    expect(decide).toHaveBeenCalledWith({ action: 'install' })
+    expect(screen.queryByRole('button', { name: '安装更新' })).toBeNull()
   })
 })

@@ -28,6 +28,7 @@ import { ChapterMaintenance } from './services/chapters/maintenance'
 import { ChapterNavigation } from './services/chapters/navigation'
 import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
 import { backgroundTestWindowOptions, backgroundTestWebPreferences, installBackgroundTestWindow } from './testing/background-window'
+import { AppError } from './services/errors'
 import { installUpdateChecks, scheduleStartupUpdateCheck } from './services/updates/check'
 import { DEFAULT_UPDATE_SETTINGS } from '../shared/updates'
 import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
@@ -256,7 +257,10 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS, undefined, () => BrowserWindow.getAllWindows())
+  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS, undefined, () => BrowserWindow.getAllWindows(),
+    storage.backend === 'sqlite'
+      ? signal => storage.prepareUpdateSnapshot(signal)
+      : () => Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。')))
   const closeReader = closeSearch
   closeSearch = () => { updates.dispose(); closeReader() }
   installTaskShutdownLifecycle(app, {

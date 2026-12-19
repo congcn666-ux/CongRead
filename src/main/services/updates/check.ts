@@ -132,11 +132,12 @@ export interface UpdatePromptWindow {
 export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, app: Pick<App, 'isPackaged' | 'getVersion'>,
   readSettings: () => UpdateSettings | Promise<UpdateSettings> = () => DEFAULT_UPDATE_SETTINGS,
   fixture?: UpdateFixture,
-  windows: () => readonly UpdatePromptWindow[] = () => []) {
+  windows: () => readonly UpdatePromptWindow[] = () => [],
+  prepareInstall?: (signal: AbortSignal) => Promise<string>) {
   const channel = V1_IPC_CHANNELS.updates.check
   const promptChannel = V1_IPC_CHANNELS.updates.prompt
   const decideChannel = V1_IPC_CHANNELS.updates.decide
-  const prompt = createUpdatePrompt((plan, signal) => downloadVerifiedPackage(plan, { signal }))
+  const prompt = createUpdatePrompt((plan, signal) => downloadVerifiedPackage(plan, { signal }), prepareInstall)
   const stopPrompt = prompt.subscribe(snapshot => {
     if (!isUpdatePromptSnapshot(snapshot)) return
     for (const window of windows()) {

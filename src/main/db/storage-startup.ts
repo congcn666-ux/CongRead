@@ -9,6 +9,8 @@ import {
 import type { LegacyMigrationOptions } from './legacy-migration'
 import { createSqliteRepositoryContext, type SqliteRepositoryContext } from './repositories'
 import { legacyMigrationSchemaVersion } from './schema-history'
+import { AppError } from '../services/errors'
+import { prepareReadableUpdateSnapshot } from '../services/updates/install-snapshot'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
 export const STABLE_MARKER_NAME = 'congread-migration.stable.json'
@@ -48,7 +50,7 @@ interface PreparedApplicationStorageBase {
   close(): void
 }
 export type PreparedApplicationStorage = PreparedApplicationStorageBase & (
-  { readonly backend: 'sqlite'; readonly repositories: SqliteRepositoryContext } |
+  { readonly backend: 'sqlite'; readonly repositories: SqliteRepositoryContext; prepareUpdateSnapshot(signal?: AbortSignal): Promise<string> } |
   { readonly backend: 'legacy'; readonly repositories?: never }
 )
 
@@ -406,6 +408,10 @@ export async function prepareApplicationStorage(
           emit(logger, { event: 'storage_stable', result: 'failed', reason: safeReason(error), stage: 'stable_marker', runId })
           throw error
         }
+      },
+      prepareUpdateSnapshot: (signal?: AbortSignal) => {
+        if (closed) return Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。'))
+        return prepareReadableUpdateSnapshot(activeConnection, path.join(root, 'update-snapshots'), signal)
       },
       close: () => {
         if (closed) return

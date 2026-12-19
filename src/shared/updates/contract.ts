@@ -148,7 +148,7 @@ export function isUpdatePromptSnapshot(value: unknown): value is UpdatePromptSna
   if (status.phase === 'downloading') {
     return value.consented && value.release !== null && status.totalBytes === value.release.bytes && status.receivedBytes < value.release.bytes
   }
-  if (status.phase === 'awaiting-install') {
+  if (status.phase === 'awaiting-install' || status.phase === 'installing') {
     return value.consented && value.release !== null && status.totalBytes === value.release.bytes && status.receivedBytes === value.release.bytes
   }
   if (status.phase === 'failed') return !value.consented && value.release === null && status.receivedBytes === 0

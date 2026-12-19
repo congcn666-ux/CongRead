@@ -68,6 +68,12 @@ describe('更新契约', () => {
       ...base, status: { phase: 'awaiting-install', receivedBytes: 42, totalBytes: 42, error: null },
     })).toBe(true)
     expect(isUpdatePromptSnapshot({
+      ...base, status: { phase: 'installing', receivedBytes: 42, totalBytes: 42, error: null },
+    })).toBe(true)
+    expect(isUpdatePromptSnapshot({
+      ...base, consented: false, status: { phase: 'installing', receivedBytes: 42, totalBytes: 42, error: null },
+    })).toBe(false)
+    expect(isUpdatePromptSnapshot({
       revision: 2, consented: false, release: null,
       status: { phase: 'failed', receivedBytes: 0, totalBytes: 42, error: 'PACKAGE_REJECTED' },
     })).toBe(true)
