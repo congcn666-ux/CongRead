@@ -12,11 +12,11 @@
 
 ## 验证与阻塞
 
-`af4bab1` 之前，Node 24.19.0 下完整 `npm run verify` 通过：类型检查、226 个测试文件、2659 项 Vitest、文档测试、104 项桌面端到端测试；搜索基准最大 174.5 ms，低于 300 ms。`npm run test:gitignore` 通过。外部阻塞不变：无 Authenticode 证书和生产 HTTPS 更新源。F22 模块和 1.0.0 发布不勾选。
+`af4bab1` 之前，Node 24.19.0 下完整 `npm run verify` 通过：类型检查、226 个测试文件、2659 项 Vitest、文档测试、104 项桌面端到端测试；搜索基准最大 174.5 ms，低于 300 ms。`npm run test:gitignore` 通过。GitHub CI `50495733658` 在 `main` 的 `89f5d2b` 上通过：类型检查、226 个测试文件、2659 项 Vitest、文档测试和 gitignore 测试。外部阻塞不变：无 Authenticode 证书和生产 HTTPS 更新源。F22 模块和 1.0.0 发布不勾选。
 
 ## 下一步
 
-推送 `codex/f22-auto-update` 并快进 `main`，确认 GitHub CI 通过。不使用强制推送。
+公开仓库资料和 GitHub CI 已齐。F22 与 1.0.0 仍等待 Authenticode 证书和生产 HTTPS 更新源，不勾选、不升到 1.0.0。不使用强制推送。
 
 ## 持续约束
 
