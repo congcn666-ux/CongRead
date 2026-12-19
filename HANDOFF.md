@@ -2,27 +2,21 @@
 
 ## 当前任务
 
-分支 `codex/f22-auto-update`，且 `main` 已快进到同一提交。F22-01 至 F22-11 已完成，[总进度](docs/tasks/progress.md) 的全版本收尾五项已按验证勾选。前项实现 `e98e9b6`。[F22 清单](docs/tasks/f22-auto-update.md) 的第三条完成标准因发布验证受外部阻塞而未勾选，故 F22 模块和 1.0.0 发布保持未完成。
+分支 `codex/f22-auto-update`。F22-01 至 F22-11 已完成，[总进度](docs/tasks/progress.md) 的全版本收尾五项已按验证勾选。前项实现 `e98e9b6`。[F22 清单](docs/tasks/f22-auto-update.md) 的第三条完成标准因发布验证受外部阻塞而未勾选，故 F22 模块和 1.0.0 发布保持未完成。
 
-未签名测试版已作为 GitHub 预发布 `v0.2.0-preview` 公开。README 已按当前功能范围更新，提交 `63c7381`。用户要求的分支合并检查和公开文件检查已完成。
+用户要求补齐正式公开项目所需的许可证、截图、图标、版本说明、持续集成、社区文件和中英日 README。证书、域名和 1.0.0 正式签名发布仍不做。公开资料实现为 `17b2e82`。
 
 ## 工作现场
 
-README 现写明 TXT、EPUB、PDF、安装包名称、使用限制和自动更新尚未开通，并去掉「MVP 决策」「后续版本设计」。`package.json` 描述已同步。`tests/docs.test.mjs` 校验这些公开说明。
-
-分支核对：`origin/main` 与 `codex/f22-auto-update` 在本次提交前均为 `9e200d0`。`codex/f05` 至 `codex/f21`、`codex/public-repository-hygiene`、本地 `master` 和 `congcn666-ux/trumpetfish` 相对当时的 `main` 超前 0 个提交。GitHub 默认分支是 `main`。
-
-公开文件核对：跟踪 647 个文件，无被忽略却仍跟踪的文件。GitHub 根目录未见构建产物、证书或用户书库。预发布附件只有安装包和便携 ZIP。仓库尚无许可证。`HANDOFF.md`、`AGENTS.md`、`docs/prompt.md` 和 `docs/tasks` 是开发文档，不含密钥或用户路径。
+工作树在交接提交前只剩本文件未提交。`17b2e82` 已加入 MIT 许可证、应用图标、README 截图、0.5.0 版本说明、GitHub Actions、CHANGELOG、贡献与安全说明、Issue 模板、第三方许可证清单和中英日 README。书架导入文案已改为电子书。
 
 ## 验证与阻塞
 
-README 改动后的完整 `npm run verify` 通过，含类型、224 文件 2655 项 Vitest、文档、104 项桌面回归和搜索基准。搜索最大 151 ms，未放宽 300 ms 门槛。`npm run test:gitignore` 通过。
-
-外部阻塞不变：当前版本 0.2.0，无 Authenticode 证书和生产 HTTPS 更新源。正式签名、生产源、签名安装包的真实升级与回滚、版本号改为 1.0.0 均未执行，因此 F22 模块和 1.0.0 发布不勾选。
+`17b2e82` 之后，Node 24.19.0 下 `npm run test:docs`、`npm run test:gitignore` 和完整 `npm run verify` 通过：224 个测试文件、2656 项 Vitest、文档测试、104 项桌面端到端测试；搜索基准最大约 177 ms，低于 300 ms。外部阻塞不变：无 Authenticode 证书和生产 HTTPS 更新源。F22 模块和 1.0.0 发布不勾选。
 
 ## 下一步
 
-将本交接提交后推送到 `origin`，再快进 `main`，并补上 GitHub 仓库简介。不使用强制推送。F22 第三条完成标准继续保持未勾选。许可证需用户选定后再添加。
+推送 `codex/f22-auto-update` 并快进 `main`，设置仓库主题，发布未签名的 `0.5.0` 预发布，并清理已合并的历史功能分支。不使用强制推送。
 
 ## 持续约束
 
