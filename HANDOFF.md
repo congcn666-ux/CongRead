@@ -4,23 +4,23 @@
 
 分支 `codex/f22-auto-update`。F22-01 至 F22-11 已完成，[总进度](docs/tasks/progress.md) 的全版本收尾五项已按验证勾选。前项实现 `e98e9b6`。[F22 清单](docs/tasks/f22-auto-update.md) 的第三条完成标准因发布验证受外部阻塞而未勾选，故 F22 模块和 1.0.0 发布保持未完成。
 
-未签名测试版已作为 GitHub 预发布 `v0.2.0-preview` 公开。这不改变 F22 未完成状态，也不把版本改成 1.0.0。
+未签名测试版已作为 GitHub 预发布 `v0.2.0-preview` 公开。这不改变 F22 未完成状态，也不把版本改成 1.0.0。用户要求把新功能全部合并到 `main`。`main` 目前停在 F14，且是本分支祖先，可快进合并。
 
 ## 工作现场
 
 `tests/unit/offline-boundary.test.ts`（`e98e9b6`）校验只有自动更新服务调用网络，渲染页内容安全策略的连接来源仅允许本地连接。全版本收尾另依据升级演练 `248dd39`、EPUB/PDF 格式回归和发布清单中的 22 项回归矩阵。
 
-README 安装说明提交为 `a8c1fc6`。未配置发布通道的 `npm run make -- --platform=win32 --arch=x64` 已生成未签名安装包。SignTool 确认安装包和 `CongRead.exe` 均无签名。预发布附有 `CongRead-0.2.0 Setup.exe` 与便携 ZIP。
+README 安装说明提交为 `a8c1fc6`。未配置发布通道的 `npm run make -- --platform=win32 --arch=x64` 已生成未签名安装包。SignTool 确认安装包和 `CongRead.exe` 均无签名。预发布附有安装包与便携 ZIP。F15 至 F21 分支以及公开仓库卫生提交均已包含在本分支中。
 
 ## 验证与阻塞
 
-README 改动后的完整 npm run verify 通过，含类型、224 文件 2655 项 Vitest、文档、104 项桌面回归和搜索基准。搜索最大 154.5 ms，未放宽 300 ms 门槛。`npm run test:gitignore` 通过。
+README 改动后的完整 npm run verify 通过，含类型、224 文件 2655 项 Vitest、文档、104 项桌面回归和搜索基准。搜索最大 154.5 ms，未放宽 300 ms 门槛。`npm run test:gitignore` 通过。合并前已核对 `origin/main` 相对本分支落后 158 个提交、超前 0 个提交。
 
 外部阻塞：当前版本 0.2.0，无 Authenticode 证书和生产 HTTPS 更新源。正式签名、生产源、签名安装包的真实升级与回滚、版本号改为 1.0.0 均未执行，因此 F22 模块和 1.0.0 发布不勾选。具备条件后按 [发布清单](docs/release-checklist.md) 验收。
 
 ## 下一步
 
-清单内可自动验证的工作已完成。未签名测试版已可下载。正式 1.0.0 仍等待发布机上的签名证书、生产 HTTPS 源，以及签名安装包的真实升级与回滚。这些条件不具备时不改代码勾选 F22。默认分支 `main` 仍停在 F14，合并需另行决定。
+将 `main` 快进到本分支并推送到 origin，核对远端 `main` 与本分支 SHA 一致。不使用强制推送。F22 第三条完成标准继续保持未勾选。
 
 ## 持续约束
 
