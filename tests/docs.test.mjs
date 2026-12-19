@@ -47,8 +47,19 @@ if (packageScripts['test:search-benchmark'] !== 'node scripts/search-benchmark.m
 const chapterAnalysisPath = path.join(repositoryRoot, 'docs', 'chapter-analysis.md')
 if (!existsSync(chapterAnalysisPath)) throw new Error('缺少章节分析说明')
 const chapterAnalysis = readFileSync(chapterAnalysisPath, 'utf8')
-if (!readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8').includes('(docs/chapter-analysis.md)')) {
+const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
+if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
+}
+for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.2.0.Setup.exe', '自动更新尚未开通']) {
+  if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
+}
+if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
+  throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')
+}
+const packageDescription = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).description
+if (!packageDescription.includes('EPUB') || !packageDescription.includes('PDF') || packageDescription.includes('TXT 电子书阅读器')) {
+  throw new Error('package.json 描述未覆盖当前支持的格式')
 }
 for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', 'tests/fixtures/chapters/corpus.ts',
   'F01-05A', 'chapter_analyses', '已知历史前缀', '回滚', 'pending', 'F01-05B—08',

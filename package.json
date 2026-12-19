@@ -2,7 +2,7 @@
   "name": "congread",
   "productName": "CongRead",
   "version": "0.2.0",
-  "description": "轻量、专注的本地 TXT 电子书阅读器",
+  "description": "离线优先的本地电子书阅读器，支持 TXT、EPUB 和 PDF",
   "main": ".vite/build/main.js",
   "private": true,
   "scripts": {
