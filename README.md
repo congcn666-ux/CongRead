@@ -8,7 +8,7 @@ CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64�
 
 ## 安装
 
-1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases)，下载 Windows x64 安装包。
+1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases)，下载 `CongRead-0.2.0.Setup.exe`。
 2. 运行安装程序。若 Windows 提示“已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。未签名的个人项目经常会遇到这个提示。
 3. 安装完成后从开始菜单打开 CongRead。
 
