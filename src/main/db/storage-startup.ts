@@ -11,6 +11,8 @@ import { createSqliteRepositoryContext, type SqliteRepositoryContext } from './r
 import { legacyMigrationSchemaVersion } from './schema-history'
 import { AppError } from '../services/errors'
 import { prepareReadableUpdateSnapshot } from '../services/updates/install-snapshot'
+import { settleUpdateStartup, writeUpdatePending } from '../services/updates/startup'
+import { DATABASE_MIGRATIONS } from './schema'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
 export const STABLE_MARKER_NAME = 'congread-migration.stable.json'
@@ -389,7 +391,8 @@ export async function prepareApplicationStorage(
   try {
     connection = new DatabaseConnection(inspected.databasePath).open()
     const activeConnection = connection
-    const repositories = createSqliteRepositoryContext(activeConnection)
+    const settlement = await settleUpdateStartup(activeConnection, root, DATABASE_MIGRATIONS)
+    const repositories = createSqliteRepositoryContext(activeConnection, undefined, { migrate: settlement === 'skipped' })
     await repositories.library.list()
     await repositories.settings.get()
     emit(logger, { event: 'storage_startup', result: 'sqlite', stage: 'repository_smoke', runId })
@@ -409,9 +412,11 @@ export async function prepareApplicationStorage(
           throw error
         }
       },
-      prepareUpdateSnapshot: (signal?: AbortSignal) => {
-        if (closed) return Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。'))
-        return prepareReadableUpdateSnapshot(activeConnection, path.join(root, 'update-snapshots'), signal)
+      prepareUpdateSnapshot: async (signal?: AbortSignal) => {
+        if (closed) throw new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。')
+        const snapshotPath = await prepareReadableUpdateSnapshot(activeConnection, path.join(root, 'update-snapshots'), signal)
+        await writeUpdatePending(root, snapshotPath)
+        return snapshotPath
       },
       close: () => {
         if (closed) return

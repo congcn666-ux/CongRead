@@ -19,7 +19,8 @@ export function migrationSetHash(migrations: readonly SchemaMigration[]): string
     checksum: migrationChecksum(migration),
   })))).digest('hex')
 }
-export function migrateDatabase(connection: DatabaseConnection, migrations: readonly SchemaMigration[]): void {
+export function migrateDatabase(connection: DatabaseConnection, migrations: readonly SchemaMigration[],
+  beforeCommit?: (database: DatabaseSync) => void): void {
   if (migrations.some((migration, index) => migration.version !== index + 1 || !migration.name || !migration.sql.trim() ||
     (migration.data !== undefined && (!migration.data || typeof migration.data.id !== 'string' ||
       !/^[a-z0-9][a-z0-9._-]{0,127}$/.test(migration.data.id) || typeof migration.data.run !== 'function' ||
@@ -37,5 +38,6 @@ export function migrateDatabase(connection: DatabaseConnection, migrations: read
       if (migration.data && migration.data.run(database) !== undefined) throw new StorageError('CORRUPT')
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(migration.version, migration.name, migrationChecksum(migration), new Date().toISOString())
     }
+    beforeCommit?.(database)
   })
 }

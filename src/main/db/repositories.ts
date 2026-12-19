@@ -828,8 +828,9 @@ export interface SqliteRepositoryContext extends RepositoryContext {
 export function createSqliteRepositoryContext(
   connection: DatabaseConnection,
   now: () => string = () => new Date().toISOString(),
+  options: { readonly migrate?: boolean } = {},
 ): SqliteRepositoryContext {
-  migrateDatabase(connection, DATABASE_MIGRATIONS)
+  if (options.migrate !== false) migrateDatabase(connection, DATABASE_MIGRATIONS)
   const books = new SqliteBookRepository(connection, now)
   const tags = new SqliteTagsRepository(connection, now)
   const libraryOrganization: LibraryOrganizationRepositoryContract = {
