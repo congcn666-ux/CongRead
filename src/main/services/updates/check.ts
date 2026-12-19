@@ -2,12 +2,13 @@ import type { App, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { AppError, asResult } from '../errors'
 import { assertTrustedSender } from '../../ipc/trusted-sender'
 import { V1_IPC_CHANNELS } from '../../../shared/ipc'
-import type { UpdatesCheckRequest } from '../../../shared/ipc'
+import type { UpdatesCheckRequest, UpdatesDecideRequest } from '../../../shared/ipc'
 import {
-  compareAppVersions, DEFAULT_UPDATE_SETTINGS, isAppVersion, isStableVersion, isUpdateRelease, isUpdateSettings,
+  compareAppVersions, DEFAULT_UPDATE_SETTINGS, isAppVersion, isStableVersion, isUpdatePromptSnapshot, isUpdateRelease, isUpdateSettings,
   type UpdateCheckResult, type UpdateErrorCode, type UpdateSettings,
 } from '../../../shared/updates'
 import { validateV1IpcRequest } from '../../../shared/validation'
+import { createUpdatePrompt } from './prompt'
 import { resolveAppUpdateSource, type UpdateFixture, type UpdateSource } from './source'
 
 const MANIFEST_NAME = 'latest.json'
@@ -93,16 +94,36 @@ export function scheduleStartupUpdateCheck(check: () => Promise<unknown>): void 
   setTimeout(() => { void Promise.resolve().then(check).catch(() => undefined) }, 0)
 }
 
+export interface UpdatePromptWindow {
+  isDestroyed(): boolean
+  webContents: { isDestroyed(): boolean; send(channel: string, payload: unknown): void }
+}
+
 export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, app: Pick<App, 'isPackaged' | 'getVersion'>,
   readSettings: () => UpdateSettings | Promise<UpdateSettings> = () => DEFAULT_UPDATE_SETTINGS,
-  fixture?: UpdateFixture) {
+  fixture?: UpdateFixture,
+  windows: () => readonly UpdatePromptWindow[] = () => []) {
   const channel = V1_IPC_CHANNELS.updates.check
-  const check = async (request: UpdatesCheckRequest) => checkForAppUpdate({
-    initiatedBy: request.initiatedBy,
-    currentVersion: app.getVersion(),
-    settings: await readSettings(),
-    resolveSource: () => resolveAppUpdateSource(app, fixture),
+  const promptChannel = V1_IPC_CHANNELS.updates.prompt
+  const decideChannel = V1_IPC_CHANNELS.updates.decide
+  const prompt = createUpdatePrompt()
+  const stopPrompt = prompt.subscribe(snapshot => {
+    if (!isUpdatePromptSnapshot(snapshot)) return
+    for (const window of windows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      try { window.webContents.send(V1_IPC_CHANNELS.updates.changed, snapshot) } catch { /* 提示失败不影响阅读。 */ }
+    }
   })
+  const check = async (request: UpdatesCheckRequest) => {
+    const outcome = await checkForAppUpdate({
+      initiatedBy: request.initiatedBy,
+      currentVersion: app.getVersion(),
+      settings: await readSettings(),
+      resolveSource: () => resolveAppUpdateSource(app, fixture),
+    })
+    prompt.offer(outcome)
+    return outcome
+  }
   ipc.handle(channel, (event: IpcMainInvokeEvent, input: unknown) => {
     assertTrustedSender(event)
     return asResult(async () => {
@@ -110,5 +131,27 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
       return check(input as UpdatesCheckRequest)
     }, '更新检查没有影响当前阅读。')
   })
-  return { check, dispose: () => { ipc.removeHandler(channel) } }
+  ipc.handle(promptChannel, (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      if (!validateV1IpcRequest(promptChannel, input)) throw new AppError('INVALID_REQUEST', '更新提示请求无效。')
+      return prompt.snapshot()
+    }, '更新提示没有影响当前阅读。')
+  })
+  ipc.handle(decideChannel, (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      if (!validateV1IpcRequest(decideChannel, input)) throw new AppError('INVALID_REQUEST', '更新确认请求无效。')
+      return prompt.decide((input as UpdatesDecideRequest).action)
+    }, '更新确认没有影响当前阅读。')
+  })
+  return {
+    check,
+    dispose: () => {
+      stopPrompt()
+      ipc.removeHandler(channel)
+      ipc.removeHandler(promptChannel)
+      ipc.removeHandler(decideChannel)
+    },
+  }
 }

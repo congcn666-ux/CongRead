@@ -128,6 +128,9 @@ dialog::backdrop { background: color-mix(in srgb, var(--color-shadow) 45%, trans
   font: inherit; border: 1px solid var(--color-border); border-radius: 8px; padding: 10px;
 }
 
+.theme-dialog.update-prompt { width: min(480px, calc(100% - 32px)); }
+.theme-dialog.update-prompt p { margin: 12px 0 0; overflow-wrap: anywhere; }
+
 .theme-dialog, .shortcut-dialog, .encoding-dialog {
   width: min(360px, calc(100% - 32px));
   max-height: calc(100% - 32px);

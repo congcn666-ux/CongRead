@@ -5,6 +5,7 @@ import { ReaderPage } from './pages/ReaderPage'
 import { runCloseFlush } from './services/close-coordinator'
 import { useAppStore } from './stores/app-store'
 import { TaskStatusPanel } from './features/tasks/TaskStatusPanel'
+import { UpdatePromptDialog } from './features/updates/UpdatePrompt'
 
 export function App() {
   const page = useAppStore((state) => state.page)
@@ -50,6 +51,7 @@ export function App() {
         {page === 'library' ? <LibraryPage onOpenTheme={openTheme} /> : <ReaderPage onOpenTheme={openTheme} />}
       </div>
       <TaskStatusPanel />
+      <UpdatePromptDialog />
       <ThemeDialog dialogRef={themeDialog} />
     </div>
   )

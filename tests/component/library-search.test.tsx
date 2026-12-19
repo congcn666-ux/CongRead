@@ -73,7 +73,15 @@ function makeMockApi(
       deleteMark: vi.fn().mockResolvedValue(unavailable),
     },
     backup: { create: vi.fn().mockResolvedValue(unavailable), restore: vi.fn().mockResolvedValue(unavailable) },
-    updates: { check: vi.fn().mockResolvedValue(unavailable) },
+    updates: {
+      check: vi.fn().mockResolvedValue(unavailable),
+      prompt: vi.fn().mockResolvedValue({ ok: true, value: {
+        revision: 0, consented: false, release: null,
+        status: { phase: 'idle', receivedBytes: 0, totalBytes: null, error: null },
+      } }),
+      decide: vi.fn().mockResolvedValue(unavailable),
+      subscribe: vi.fn(() => () => undefined),
+    },
     tasks: { cancel: vi.fn().mockResolvedValue(unavailable), subscribe: vi.fn(() => () => undefined) },
     search: {
       query: vi.fn().mockResolvedValue(unavailable),

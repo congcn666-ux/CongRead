@@ -61,6 +61,12 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     },
     updates: {
       check: vi.fn().mockResolvedValue(unavailable),
+      prompt: vi.fn().mockResolvedValue({ ok: true, value: {
+        revision: 0, consented: false, release: null,
+        status: { phase: 'idle', receivedBytes: 0, totalBytes: null, error: null },
+      } }),
+      decide: vi.fn().mockResolvedValue(unavailable),
+      subscribe: vi.fn(() => () => undefined),
     },
     tasks: {
       cancel: vi.fn().mockResolvedValue(unavailable),

@@ -51,7 +51,10 @@ export interface UpdateDownloadStatus {
 }
 
 const PLAIN_TEXT = /^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u
+const FORMAT_TEXT = /\p{Cf}/u
 const FAILURES = new Set<UpdateErrorCode>(UPDATE_ERROR_CODES.filter(code => code !== 'CANCELLED'))
+const CHECK_FAILURES = new Set<UpdateErrorCode>(UPDATE_ERROR_CODES.filter(code =>
+  code !== 'CANCELLED' && code !== 'DOWNLOAD_INTERRUPTED'))
 
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -64,6 +67,11 @@ function exact(value: Record<string, unknown>, keys: readonly string[]): boolean
 
 function bytes(value: unknown, max = MAX_UPDATE_BYTES): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max
+}
+
+function openProgress(received: number, total: unknown): boolean {
+  if (total === null) return received === 0
+  return bytes(total) && total > 0 && received <= total
 }
 
 export function isUpdateErrorCode(value: unknown): value is UpdateErrorCode {
@@ -79,7 +87,7 @@ export function isUpdateRelease(value: unknown): value is UpdateRelease {
     typeof value.version === 'string' && isStableVersion(value.version) &&
     typeof value.summary === 'string' && value.summary.trim().length > 0 &&
     value.summary.length <= MAX_UPDATE_SUMMARY_LENGTH && PLAIN_TEXT.test(value.summary) &&
-    bytes(value.bytes) && value.bytes > 0
+    !FORMAT_TEXT.test(value.summary) && bytes(value.bytes) && value.bytes > 0
 }
 
 export function isUpdateCheckResult(value: unknown): value is UpdateCheckResult {
@@ -91,7 +99,8 @@ export function isUpdateCheckResult(value: unknown): value is UpdateCheckResult 
     return value.error === null && isUpdateRelease(value.release) &&
       compareAppVersions(value.currentVersion, value.release.version) < 0
   }
-  if (value.state === 'failed') return value.release === null && isUpdateErrorCode(value.error)
+  if (value.state === 'failed') return value.release === null &&
+    typeof value.error === 'string' && CHECK_FAILURES.has(value.error as UpdateErrorCode)
   return value.release === null && value.error === null
 }
 
@@ -111,10 +120,31 @@ export function isUpdateDownloadStatus(value: unknown): value is UpdateDownloadS
     case 'installing':
       return known && total === value.receivedBytes && value.error === null
     case 'failed':
-      return (total === null || known) && FAILURES.has(value.error as UpdateErrorCode)
+      return openProgress(value.receivedBytes, total) && FAILURES.has(value.error as UpdateErrorCode)
     case 'cancelled':
-      return (total === null || known) && value.error === 'CANCELLED'
+      return openProgress(value.receivedBytes, total) && value.error === 'CANCELLED'
     default:
       return false
   }
+}
+
+export interface UpdatePromptSnapshot {
+  readonly revision: number
+  readonly consented: boolean
+  readonly release: UpdateRelease | null
+  readonly status: UpdateDownloadStatus
+}
+
+export function isUpdatePromptSnapshot(value: unknown): value is UpdatePromptSnapshot {
+  if (!record(value) || !exact(value, ['revision', 'consented', 'release', 'status'])) return false
+  if (typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0) return false
+  if (typeof value.consented !== 'boolean' || (value.release !== null && !isUpdateRelease(value.release))) return false
+  if (!isUpdateDownloadStatus(value.status)) return false
+  const status = value.status
+  if (status.phase === 'idle') return !value.consented && value.release === null
+  if (status.phase === 'awaiting-download') {
+    return value.release !== null && status.receivedBytes === 0 && status.totalBytes === value.release.bytes
+  }
+  if (status.phase === 'cancelled') return !value.consented && value.release === null && status.receivedBytes === 0
+  return false
 }

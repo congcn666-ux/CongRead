@@ -256,7 +256,7 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS)
+  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS, undefined, () => BrowserWindow.getAllWindows())
   const closeReader = closeSearch
   closeSearch = () => { updates.dispose(); closeReader() }
   installTaskShutdownLifecycle(app, {

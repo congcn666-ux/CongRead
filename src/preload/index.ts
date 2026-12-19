@@ -57,6 +57,8 @@ import {
   type TaskCancelResponse,
   type UpdatesCheckRequest,
   type UpdatesCheckResponse,
+  type UpdatesDecideRequest,
+  type UpdatesPromptResponse,
   type SearchQueryRequest,
   type SearchQueryResponse,
   type SearchStatusRequest,
@@ -71,6 +73,7 @@ import {
   type ChapterStatusResponse,
 } from '../shared/ipc'
 import { copyTaskSnapshot, isTaskId, type TaskSnapshot } from '../shared/domain'
+import { isUpdatePromptSnapshot, type UpdatePromptSnapshot } from '../shared/updates'
 import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
 import {
   isTaskSnapshotsEvent,
@@ -181,6 +184,16 @@ function subscribeToTasks(callback: TaskListener): () => void {
   }
 }
 
+function subscribeToUpdatePrompt(callback: (snapshot: UpdatePromptSnapshot) => void): () => void {
+  if (typeof callback !== 'function') throw new TypeError('Invalid update listener')
+  const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+    if (!isUpdatePromptSnapshot(payload)) return
+    try { callback(payload) } catch { /* Renderer listeners are isolated. */ }
+  }
+  ipcRenderer.on(V1_IPC_CHANNELS.updates.changed, listener)
+  return () => { ipcRenderer.removeListener(V1_IPC_CHANNELS.updates.changed, listener) }
+}
+
 const v1Api: CongReadV1Api = Object.freeze({
   library: Object.freeze({
     list: (request: LibraryListRequest): Promise<LibraryListResponse> =>
@@ -236,6 +249,11 @@ const v1Api: CongReadV1Api = Object.freeze({
   updates: Object.freeze({
     check: (request: UpdatesCheckRequest): Promise<UpdatesCheckResponse> =>
       invokeV1<UpdatesCheckResponse>(V1_IPC_CHANNELS.updates.check, request),
+    prompt: (): Promise<UpdatesPromptResponse> =>
+      invokeV1<UpdatesPromptResponse>(V1_IPC_CHANNELS.updates.prompt, {}),
+    decide: (request: UpdatesDecideRequest): Promise<UpdatesPromptResponse> =>
+      invokeV1<UpdatesPromptResponse>(V1_IPC_CHANNELS.updates.decide, request),
+    subscribe: subscribeToUpdatePrompt,
   }),
   tasks: Object.freeze({
     cancel: (request: TaskCancelRequest): Promise<TaskCancelResponse> =>

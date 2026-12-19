@@ -33,6 +33,7 @@ describe('更新契约', () => {
     })).toBe(false)
     expect(isUpdateCheckResult({ ...available, release: { ...release, bytes: 0 } })).toBe(false)
     expect(isUpdateCheckResult({ ...available, release: { ...release, bytes: MAX_UPDATE_BYTES + 1 } })).toBe(false)
+    expect(isUpdateCheckResult({ ...available, release: { ...release, summary: '\u200B' } })).toBe(false)
   })
 
   it('禁用和已最新不携带发布信息，失败使用稳定错误码', () => {
@@ -40,6 +41,8 @@ describe('更新契约', () => {
     expect(isUpdateCheckResult({ state: 'current', currentVersion: '1.0.0', release: null, error: null })).toBe(true)
     expect(isUpdateCheckResult({ state: 'disabled', currentVersion: '0.2.0', release: null, error: 'OFFLINE' })).toBe(false)
     expect(isUpdateCheckResult({ state: 'failed', currentVersion: '1.0.0', release: null, error: 'OFFLINE' })).toBe(true)
+    expect(isUpdateCheckResult({ state: 'failed', currentVersion: '1.0.0', release: null, error: 'CANCELLED' })).toBe(false)
+    expect(isUpdateCheckResult({ state: 'failed', currentVersion: '1.0.0', release: null, error: 'DOWNLOAD_INTERRUPTED' })).toBe(false)
     expect(isUpdateCheckResult({ state: 'failed', currentVersion: '1.0.0', release: null, error: 'NETWORK' })).toBe(false)
     expect(isUpdateCheckResult({ state: 'failed', currentVersion: '1.0.0', release, error: 'OFFLINE' })).toBe(false)
   })
@@ -54,6 +57,9 @@ describe('更新契约', () => {
     expect(isUpdateDownloadStatus({ phase: 'failed', receivedBytes: 7, totalBytes: 42, error: 'DOWNLOAD_INTERRUPTED' })).toBe(true)
     expect(isUpdateDownloadStatus({ phase: 'failed', receivedBytes: 7, totalBytes: 42, error: 'CANCELLED' })).toBe(false)
     expect(isUpdateDownloadStatus({ phase: 'cancelled', receivedBytes: 7, totalBytes: 42, error: 'CANCELLED' })).toBe(true)
+    expect(isUpdateDownloadStatus({ phase: 'cancelled', receivedBytes: 7, totalBytes: null, error: 'CANCELLED' })).toBe(false)
+    expect(isUpdateDownloadStatus({ phase: 'failed', receivedBytes: 7, totalBytes: null, error: 'OFFLINE' })).toBe(false)
+    expect(isUpdateDownloadStatus({ phase: 'cancelled', receivedBytes: 0, totalBytes: null, error: 'CANCELLED' })).toBe(true)
     expect(isUpdateDownloadStatus({ phase: 'downloading', receivedBytes: 50, totalBytes: 42, error: null })).toBe(false)
   })
 

@@ -7,7 +7,7 @@ import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locat
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
-import { isUpdateCheckResult } from '../updates'
+import { isUpdateCheckResult, isUpdatePromptSnapshot } from '../updates'
 import type {
   AnnotationCreateRequest,
   AnnotationMarkKind,
@@ -41,6 +41,7 @@ import type {
   ReadingSummary,
   ReadingSummaryRequest,
   UpdatesCheckRequest,
+  UpdatesDecideRequest,
   TaskCancelRequest,
   TaskSnapshotsEvent,
   TaskSubscriptionRequest,
@@ -104,6 +105,8 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.backup.create
   | typeof V1_IPC_CHANNELS.backup.restore
   | typeof V1_IPC_CHANNELS.updates.check
+  | typeof V1_IPC_CHANNELS.updates.prompt
+  | typeof V1_IPC_CHANNELS.updates.decide
   | typeof V1_IPC_CHANNELS.tasks.cancel
   | typeof V1_IPC_CHANNELS.search.query
   | typeof V1_IPC_CHANNELS.search.status
@@ -836,6 +839,10 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
           (choice.prefer === 'incoming' || choice.prefer === 'local'))
     case V1_IPC_CHANNELS.updates.check:
       return hasExactKeys(value, ['initiatedBy']) && (value.initiatedBy === 'user' || value.initiatedBy === 'startup')
+    case V1_IPC_CHANNELS.updates.prompt:
+      return hasExactKeys(value, [])
+    case V1_IPC_CHANNELS.updates.decide:
+      return hasExactKeys(value, ['action']) && (value.action === 'confirm' || value.action === 'cancel')
     case V1_IPC_CHANNELS.tasks.cancel:
       return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
     case V1_IPC_CHANNELS.search.query:
@@ -982,6 +989,9 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
       return isResult(value, candidate => validRestoreResponse(candidate, request))
     case V1_IPC_CHANNELS.updates.check:
       return isResult(value, isUpdateCheckResult)
+    case V1_IPC_CHANNELS.updates.prompt:
+    case V1_IPC_CHANNELS.updates.decide:
+      return isResult(value, isUpdatePromptSnapshot)
     case V1_IPC_CHANNELS.tasks.cancel:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['accepted']) &&
         candidate.accepted === true)
@@ -1039,6 +1049,7 @@ const requestTypeChecks: [
   BackupCreateRequest,
   BackupRestoreRequest,
   UpdatesCheckRequest,
+  UpdatesDecideRequest,
   TaskCancelRequest,
 ] | null = null
 void requestTypeChecks
