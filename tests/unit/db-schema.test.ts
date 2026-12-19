@@ -82,6 +82,7 @@ describe('首版数据库结构', () => {
       { version: 2, name: 'legacy_migration_completion' },
       { version: 3, name: 'chapter_analysis_state' },
       { version: 4, name: 'chapter_hidden_choices' },
+      { version: 5, name: 'update_check_on_startup' },
     ])
   })
 

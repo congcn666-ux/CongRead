@@ -86,4 +86,30 @@ describe('更新提示对话框', () => {
     expect(decide).toHaveBeenCalledWith({ action: 'install' })
     expect(screen.queryByRole('button', { name: '安装更新' })).toBeNull()
   })
+
+  it('显示下载进度，失败可以重试，稍后安装先收起', async () => {
+    const check = vi.fn(async () => ({ ok: true as const, value: {
+      state: 'current' as const, currentVersion: '0.2.0', release: null, error: null,
+    } }))
+    window.congRead.updates.check = check
+    render(<UpdatePromptDialog />)
+    await waitFor(() => expect(prompt).toHaveBeenCalled())
+    listener?.({
+      revision: 4, consented: true, release,
+      status: { phase: 'downloading', receivedBytes: 7, totalBytes: 42, error: null },
+    })
+    expect(await screen.findByText('已下载 7 字节 / 42 字节，正在校验，可以取消。')).toBeTruthy()
+    listener?.({
+      revision: 5, consented: false, release: null,
+      status: { phase: 'failed', receivedBytes: 0, totalBytes: 42, error: 'OFFLINE' },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }))
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ initiatedBy: 'user' }))
+    listener?.({
+      revision: 6, consented: true, release,
+      status: { phase: 'awaiting-install', receivedBytes: 42, totalBytes: 42, error: null },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '稍后安装' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '发现版本 1.2.0' })).toBeNull())
+  })
 })

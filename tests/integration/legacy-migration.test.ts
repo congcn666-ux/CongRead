@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseConnection } from '../../src/main/db/connection'
+import { DATABASE_MIGRATIONS } from '../../src/main/db/schema'
 import {
   LegacyMigrationError,
   migrateLegacyStorage,
@@ -186,7 +187,7 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
     }
     expect(marker.sourceSnapshot).toMatchObject({ sha256: result.sourceSnapshotHash, byteLength: storedSnapshot.byteLength })
     expect(marker.database.sha256).toBe(sha256(await readFile(result.databasePath)))
-    expect(marker.database.schemaVersion).toBe(4)
+    expect(marker.database.schemaVersion).toBe(DATABASE_MIGRATIONS.length)
     expect(marker.database.migrationSetHash).toBe(result.migrationSetHash)
     expect(marker.legacyBooksMustBeRetained).toBe(true)
     expect(markerBytes.toString('utf8')).not.toContain(book.originalPath)
@@ -197,6 +198,8 @@ describe('DB-07 旧数据到 SQLite 原子迁移', () => {
       const repository = createSqliteRepositoryContext(connection, () => now)
       expect(await repository.library.list()).toEqual([book])
       expect(await repository.settings.get()).toEqual({ ...DEFAULT_READER_SETTINGS, fontSize: 24 })
+      expect(connection.database.prepare('SELECT update_check_on_startup AS enabled FROM reader_settings WHERE id = 1').get())
+        .toEqual({ enabled: 1 })
       expect(connection.database.prepare('SELECT run_id AS runId FROM legacy_migration_completion').get()).toEqual({ runId })
     } finally {
       connection.close()

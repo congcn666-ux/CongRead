@@ -18,6 +18,7 @@ import { useShelf } from '../features/library/useShelf'
 import { useAppStore } from '../stores/app-store'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ThemeButton } from '../components/ThemeDialog'
+import { UpdateSettingsDialog } from '../features/updates/UpdateSettingsDialog'
 
 function formatRecentTime(book: Book): string {
   const date = new Date(book.lastReadAt ?? book.importedAt)
@@ -176,6 +177,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
           <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
           <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
+          <UpdateSettingsDialog />
           <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
             {loading ? '处理中…' : '导入 TXT'}

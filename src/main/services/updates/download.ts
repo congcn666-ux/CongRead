@@ -28,6 +28,7 @@ export interface UpdateDownloadOptions {
   readonly directory?: string
   readonly verifySignature?: (file: string, signerSha256: string) => Promise<boolean>
   readonly fetchPackage?: (url: string, bytes: number, signal: AbortSignal) => Promise<PackageResponse>
+  readonly onProgress?: (received: number) => void
 }
 
 function installerName(version: string): string {
@@ -57,7 +58,7 @@ async function readLimited(response: PackageResponse, expected: number, signal: 
   return response.body
 }
 
-async function defaultFetch(url: string, expected: number, signal: AbortSignal): Promise<PackageResponse> {
+async function defaultFetch(url: string, expected: number, signal: AbortSignal, onProgress?: (received: number) => void): Promise<PackageResponse> {
   const response = await fetch(url, { redirect: 'manual', signal, headers: { accept: 'application/octet-stream' } })
   if (signal.aborted) return { status: response.status, body: null, error: 'CANCELLED' }
   if (response.status >= 300 && response.status < 400) return { status: response.status, body: null, error: 'PACKAGE_REJECTED' }
@@ -76,6 +77,7 @@ async function defaultFetch(url: string, expected: number, signal: AbortSignal):
       const step = await reader.read()
       if (step.done) break
       received += step.value.byteLength
+      if (received < expected) onProgress?.(received)
       if (received > expected) {
         await reader.cancel().catch(() => undefined)
         return { status: response.status, body: null, error: 'PACKAGE_REJECTED' }
@@ -102,7 +104,7 @@ async function removeDirectory(directory: string | null): Promise<void> {
 
 export async function downloadVerifiedPackage(plan: UpdatePackagePlan, options: UpdateDownloadOptions): Promise<UpdateDownloadOutcome> {
   const verifySignature = options.verifySignature ?? verifyWindowsSignature
-  const fetchPackage = options.fetchPackage ?? defaultFetch
+  const fetchPackage = options.fetchPackage ?? ((url: string, bytes: number, signal: AbortSignal) => defaultFetch(url, bytes, signal, options.onProgress))
   let directory: string | null = null
   let keep = false
   try {
@@ -127,6 +129,7 @@ export async function downloadVerifiedPackage(plan: UpdatePackagePlan, options: 
       return { ok: false, error: 'PACKAGE_REJECTED' }
     }
     if (bytes.byteLength !== plan.bytes) return { ok: false, error: 'PACKAGE_REJECTED' }
+    if (bytes.byteLength > 1) options.onProgress?.(bytes.byteLength - 1)
     directory = await mkdtemp(join(options.directory ?? tmpdir(), 'congread-update-'))
     const file = join(directory, installerName(plan.version))
     const handle = await open(file, 'wx')

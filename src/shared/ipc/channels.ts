@@ -36,6 +36,7 @@ export const V1_IPC_CHANNELS = {
     check: 'updates:v1:check',
     prompt: 'updates:v1:prompt',
     decide: 'updates:v1:decide',
+    settings: 'updates:v1:settings',
     changed: 'updates:v1:prompt-changed',
   },
   tasks: {

@@ -20,7 +20,7 @@ function copyRelease(release: UpdateRelease): UpdateRelease {
 }
 
 export function createUpdatePrompt(
-  download?: (plan: UpdatePackagePlan, signal: AbortSignal) => Promise<UpdateDownloadOutcome>,
+  download?: (plan: UpdatePackagePlan, signal: AbortSignal, onProgress?: (received: number) => void) => Promise<UpdateDownloadOutcome>,
   prepareInstall?: (signal: AbortSignal) => Promise<string>,
 ) {
   let revision = 0
@@ -135,7 +135,17 @@ export function createUpdatePrompt(
           release: currentRelease,
           status: { phase: 'downloading', receivedBytes: 0, totalBytes: currentRelease.bytes, error: null },
         })
-        const outcome = await download(currentPlan, active.signal).catch((): UpdateDownloadOutcome => ({
+        const step = Math.max(1, Math.floor(currentRelease.bytes / 20))
+        let reported = 0
+        const outcome = await download(currentPlan, active.signal, (received) => {
+          if (token !== operation || received < 0 || received >= currentRelease.bytes || (received !== 0 && received - reported < step)) return
+          reported = received
+          publish({
+            consented: true,
+            release: currentRelease,
+            status: { phase: 'downloading', receivedBytes: received, totalBytes: currentRelease.bytes, error: null },
+          })
+        }).catch((): UpdateDownloadOutcome => ({
           ok: false, error: active.signal.aborted ? 'CANCELLED' : 'OFFLINE',
         }))
         if (token !== operation) return snapshot()

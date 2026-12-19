@@ -12,6 +12,7 @@ import { legacyMigrationSchemaVersion } from './schema-history'
 import { AppError } from '../services/errors'
 import { prepareReadableUpdateSnapshot } from '../services/updates/install-snapshot'
 import { settleUpdateStartup, writeUpdatePending } from '../services/updates/startup'
+import type { UpdateSettings } from '../../shared/updates'
 import { DATABASE_MIGRATIONS } from './schema'
 
 const FINAL_DATABASE_NAME = 'congread.sqlite'
@@ -52,7 +53,7 @@ interface PreparedApplicationStorageBase {
   close(): void
 }
 export type PreparedApplicationStorage = PreparedApplicationStorageBase & (
-  { readonly backend: 'sqlite'; readonly repositories: SqliteRepositoryContext; prepareUpdateSnapshot(signal?: AbortSignal): Promise<string> } |
+  { readonly backend: 'sqlite'; readonly repositories: SqliteRepositoryContext; prepareUpdateSnapshot(signal?: AbortSignal): Promise<string>; readUpdateSettings(): Promise<UpdateSettings>; saveUpdateSettings(settings: UpdateSettings): Promise<UpdateSettings> } |
   { readonly backend: 'legacy'; readonly repositories?: never }
 )
 
@@ -412,6 +413,8 @@ export async function prepareApplicationStorage(
           throw error
         }
       },
+      readUpdateSettings: () => repositories.readUpdateSettings(),
+      saveUpdateSettings: (settings: UpdateSettings) => repositories.saveUpdateSettings(settings),
       prepareUpdateSnapshot: async (signal?: AbortSignal) => {
         if (closed) throw new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。')
         const snapshotPath = await prepareReadableUpdateSnapshot(activeConnection, path.join(root, 'update-snapshots'), signal)

@@ -150,4 +150,21 @@ describe('更新下载确认', () => {
     await expect(prompt.decide('install')).rejects.toThrow(AppError)
     expect(download).toHaveBeenCalledOnce()
   })
+
+  it('下载过程报告未完成的进度', async () => {
+    const plan = {
+      version: '1.2.0', bytes: 42, sha256: 'a'.repeat(64), signerSha256: 'B'.repeat(64), feed: null,
+      installer: Uint8Array.of(7),
+    }
+    const seen: number[] = []
+    const prompt = createUpdatePrompt(async (_plan, _signal, onProgress) => {
+      onProgress?.(20)
+      return { ok: true, file: 'kept-installer' }
+    })
+    prompt.subscribe(snapshot => { if (snapshot.status.phase === 'downloading') seen.push(snapshot.status.receivedBytes) })
+    prompt.offer(available, plan)
+    await prompt.decide('confirm')
+    expect(seen).toEqual([0, 20])
+    expect(prompt.snapshot().status.phase).toBe('awaiting-install')
+  })
 })

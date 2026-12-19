@@ -2,7 +2,7 @@ import type { App, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { AppError, asResult } from '../errors'
 import { assertTrustedSender } from '../../ipc/trusted-sender'
 import { V1_IPC_CHANNELS } from '../../../shared/ipc'
-import type { UpdatesCheckRequest, UpdatesDecideRequest } from '../../../shared/ipc'
+import type { UpdatesCheckRequest, UpdatesDecideRequest, UpdatesSettingsRequest } from '../../../shared/ipc'
 import {
   compareAppVersions, DEFAULT_UPDATE_SETTINGS, isAppVersion, isStableVersion, isUpdatePromptSnapshot, isUpdateRelease, isUpdateSettings,
   type UpdateCheckResult, type UpdateErrorCode, type UpdateSettings,
@@ -133,11 +133,13 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
   readSettings: () => UpdateSettings | Promise<UpdateSettings> = () => DEFAULT_UPDATE_SETTINGS,
   fixture?: UpdateFixture,
   windows: () => readonly UpdatePromptWindow[] = () => [],
-  prepareInstall?: (signal: AbortSignal) => Promise<string>) {
+  prepareInstall?: (signal: AbortSignal) => Promise<string>,
+  saveSettings?: (settings: UpdateSettings) => UpdateSettings | Promise<UpdateSettings>) {
   const channel = V1_IPC_CHANNELS.updates.check
   const promptChannel = V1_IPC_CHANNELS.updates.prompt
   const decideChannel = V1_IPC_CHANNELS.updates.decide
-  const prompt = createUpdatePrompt((plan, signal) => downloadVerifiedPackage(plan, { signal }), prepareInstall)
+  const settingsChannel = V1_IPC_CHANNELS.updates.settings
+  const prompt = createUpdatePrompt((plan, signal, onProgress) => downloadVerifiedPackage(plan, { signal, onProgress }), prepareInstall)
   const stopPrompt = prompt.subscribe(snapshot => {
     if (!isUpdatePromptSnapshot(snapshot)) return
     for (const window of windows()) {
@@ -176,6 +178,16 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
       return prompt.decide((input as UpdatesDecideRequest).action)
     }, '更新确认没有影响当前阅读。')
   })
+  ipc.handle(settingsChannel, (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      if (!validateV1IpcRequest(settingsChannel, input)) throw new AppError('INVALID_REQUEST', '更新设置请求无效。')
+      const request = input as UpdatesSettingsRequest
+      if (request.action === 'read') return readSettings()
+      if (!saveSettings) throw new AppError('STORAGE_FAILED', '当前书库无法保存更新设置。')
+      return saveSettings({ checkOnStartup: request.checkOnStartup })
+    }, '更新设置没有影响当前阅读。')
+  })
   return {
     check,
     dispose: () => {
@@ -183,6 +195,7 @@ export function installUpdateChecks(ipc: Pick<IpcMain, 'handle' | 'removeHandler
       ipc.removeHandler(channel)
       ipc.removeHandler(promptChannel)
       ipc.removeHandler(decideChannel)
+      ipc.removeHandler(settingsChannel)
     },
   }
 }

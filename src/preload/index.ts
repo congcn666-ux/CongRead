@@ -59,6 +59,8 @@ import {
   type UpdatesCheckResponse,
   type UpdatesDecideRequest,
   type UpdatesPromptResponse,
+  type UpdatesSettingsRequest,
+  type UpdatesSettingsResponse,
   type SearchQueryRequest,
   type SearchQueryResponse,
   type SearchStatusRequest,
@@ -253,6 +255,8 @@ const v1Api: CongReadV1Api = Object.freeze({
       invokeV1<UpdatesPromptResponse>(V1_IPC_CHANNELS.updates.prompt, {}),
     decide: (request: UpdatesDecideRequest): Promise<UpdatesPromptResponse> =>
       invokeV1<UpdatesPromptResponse>(V1_IPC_CHANNELS.updates.decide, request),
+    settings: (request: UpdatesSettingsRequest): Promise<UpdatesSettingsResponse> =>
+      invokeV1<UpdatesSettingsResponse>(V1_IPC_CHANNELS.updates.settings, request),
     subscribe: subscribeToUpdatePrompt,
   }),
   tasks: Object.freeze({

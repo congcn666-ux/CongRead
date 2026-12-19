@@ -29,6 +29,7 @@ import type {
   SettingsRepositoryContract,
 } from '../services/repository-contracts'
 import { AppError } from '../services/errors'
+import { DEFAULT_UPDATE_SETTINGS, isUpdateSettings, type UpdateSettings } from '../../shared/updates'
 import { matchesPendingImport } from '../services/import/ownership'
 import { DatabaseConnection, StorageError } from './connection'
 import { migrateDatabase } from './migrations'
@@ -730,6 +731,13 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
   }
 }
 
+function readUpdateCheck(database: DatabaseSync): UpdateSettings {
+  const row = database.prepare('SELECT update_check_on_startup AS enabled FROM reader_settings WHERE id = 1').get() as { enabled?: number | bigint } | undefined
+  if (!row) return DEFAULT_UPDATE_SETTINGS
+  const enabled = Number(row.enabled)
+  return enabled === 0 || enabled === 1 ? { checkOnStartup: enabled === 1 } : DEFAULT_UPDATE_SETTINGS
+}
+
 function parseSettingsRow(value: unknown): ReaderSettingsRecord {
   if (!isRecord(value) || !hasExactKeys(value, SETTINGS_ROW_KEYS)) return corrupt()
   if (
@@ -789,6 +797,25 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
     return this.getRecord()
   }
 
+  async readUpdateSettings(): Promise<UpdateSettings> {
+    return this.connection.run((database) => readUpdateCheck(database))
+  }
+
+  async saveUpdateSettings(settings: UpdateSettings): Promise<UpdateSettings> {
+    if (!isUpdateSettings(settings)) throw new AppError('INVALID_REQUEST', '更新设置无效。')
+    const timestamp = this.now()
+    if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+    this.connection.transaction((database) => {
+      if (database.prepare('SELECT id FROM reader_settings WHERE id = 1').get() === undefined) {
+        saveSettingsRecord(database, { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp })
+      }
+      const saved = database.prepare('UPDATE reader_settings SET update_check_on_startup = ? WHERE id = 1')
+        .run(settings.checkOnStartup ? 1 : 0)
+      if (saved.changes !== 1) throw new StorageError('FAILED')
+    })
+    return { checkOnStartup: settings.checkOnStartup }
+  }
+
   async get(): Promise<ReaderSettings> { return toReaderSettings(await this.getRecord()) }
   async update(settings: ReaderSettingsUpdate): Promise<ReaderSettings> {
     const timestamp = this.now()
@@ -813,6 +840,8 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 
 export interface SqliteRepositoryContext extends RepositoryContext {
   recoverRestores(profile: string): void
+  readUpdateSettings(): Promise<UpdateSettings>
+  saveUpdateSettings(settings: UpdateSettings): Promise<UpdateSettings>
   readonly covers: SqliteCovers
   readonly importJobs: SqliteImportJobs
   readonly readingSessions: SqliteReadingSessions
@@ -881,5 +910,8 @@ export function createSqliteRepositoryContext(
     readingSessions: new SqliteReadingSessions(connection),
     covers: new SqliteCovers(connection, now),
     importJobs: new SqliteImportJobs(connection, now),
-    settings: readerSettings, close: () => connection.close() })
+    settings: readerSettings,
+    readUpdateSettings: () => readerSettings.readUpdateSettings(),
+    saveUpdateSettings: (settings: UpdateSettings) => readerSettings.saveUpdateSettings(settings),
+    close: () => connection.close() })
 }

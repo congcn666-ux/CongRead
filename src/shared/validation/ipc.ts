@@ -7,7 +7,7 @@ import { isEpubLocator, isPdfLocator, isTxtLocator, type EpubLocator, type Locat
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../models'
 import { V1_IPC_CHANNELS } from '../ipc/channels'
 import { isSearchIndexStatus, isSearchPage, parseSearchQuery, searchNavigationMatches, type SearchQuery } from '../search'
-import { isUpdateCheckResult, isUpdatePromptSnapshot } from '../updates'
+import { isUpdateCheckResult, isUpdatePromptSnapshot, isUpdateSettings } from '../updates'
 import type {
   AnnotationCreateRequest,
   AnnotationMarkKind,
@@ -107,6 +107,7 @@ export type V1IpcChannel =
   | typeof V1_IPC_CHANNELS.updates.check
   | typeof V1_IPC_CHANNELS.updates.prompt
   | typeof V1_IPC_CHANNELS.updates.decide
+  | typeof V1_IPC_CHANNELS.updates.settings
   | typeof V1_IPC_CHANNELS.tasks.cancel
   | typeof V1_IPC_CHANNELS.search.query
   | typeof V1_IPC_CHANNELS.search.status
@@ -843,6 +844,9 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       return hasExactKeys(value, [])
     case V1_IPC_CHANNELS.updates.decide:
       return hasExactKeys(value, ['action']) && (value.action === 'confirm' || value.action === 'cancel' || value.action === 'install')
+    case V1_IPC_CHANNELS.updates.settings:
+      if (value.action === 'read') return hasExactKeys(value, ['action'])
+      return value.action === 'save' && hasExactKeys(value, ['action', 'checkOnStartup']) && typeof value.checkOnStartup === 'boolean'
     case V1_IPC_CHANNELS.tasks.cancel:
       return hasExactKeys(value, ['taskId']) && isTaskId(value.taskId)
     case V1_IPC_CHANNELS.search.query:
@@ -992,6 +996,8 @@ export function validateV1IpcResponse(channel: V1IpcChannel, value: unknown, req
     case V1_IPC_CHANNELS.updates.prompt:
     case V1_IPC_CHANNELS.updates.decide:
       return isResult(value, isUpdatePromptSnapshot)
+    case V1_IPC_CHANNELS.updates.settings:
+      return isResult(value, isUpdateSettings)
     case V1_IPC_CHANNELS.tasks.cancel:
       return isResult(value, (candidate) => isRecord(candidate) && hasExactKeys(candidate, ['accepted']) &&
         candidate.accepted === true)

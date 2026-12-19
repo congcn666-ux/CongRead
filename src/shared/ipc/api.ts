@@ -52,6 +52,8 @@ import type {
   UpdatesCheckResponse,
   UpdatesDecideRequest,
   UpdatesPromptResponse,
+  UpdatesSettingsRequest,
+  UpdatesSettingsResponse,
   TaskCancelRequest,
   TaskCancelResponse,
   SearchQueryRequest,
@@ -113,6 +115,7 @@ export interface CongReadV1Api {
     check(request: UpdatesCheckRequest): Promise<UpdatesCheckResponse>
     prompt(): Promise<UpdatesPromptResponse>
     decide(request: UpdatesDecideRequest): Promise<UpdatesPromptResponse>
+    settings(request: UpdatesSettingsRequest): Promise<UpdatesSettingsResponse>
     subscribe(listener: (snapshot: UpdatePromptSnapshot) => void): () => void
   }
   readonly tasks: {

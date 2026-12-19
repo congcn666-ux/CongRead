@@ -2,7 +2,7 @@ import type { BookMetadata, BookMetadataSnapshot, BookRecord, BookStatus, ShelfB
 import type { Locator } from '../locator'
 import type { IpcErrorCode, IpcResult } from './result'
 import type { SearchIndexStatus, SearchPage, SearchQueryInput } from '../search'
-import type { UpdateCheckResult, UpdatePromptSnapshot } from '../updates'
+import type { UpdateCheckResult, UpdatePromptSnapshot, UpdateSettings } from '../updates'
 
 export interface PageRequest {
   cursor: string | null
@@ -275,6 +275,12 @@ export type UpdatesCheckResponse = IpcResult<UpdateCheckResult>
 export interface UpdatesDecideRequest {
   action: 'confirm' | 'cancel' | 'install'
 }
+
+export type UpdatesSettingsRequest =
+  | { action: 'read' }
+  | { action: 'save'; checkOnStartup: boolean }
+
+export type UpdatesSettingsResponse = IpcResult<UpdateSettings>
 
 export type UpdatesPromptResponse = IpcResult<UpdatePromptSnapshot>
 

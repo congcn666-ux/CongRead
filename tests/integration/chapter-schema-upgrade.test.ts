@@ -53,7 +53,16 @@ function facts() {
   return inspect((db) => Object.fromEntries([
     'books', 'reading_progress', 'reader_settings', 'legacy_migration_completion',
     'chapters', 'annotations', 'tags', 'book_tags', 'reading_sessions', 'assets', 'import_jobs', 'import_items',
-  ].map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()])))
+  ].map((table) => [table, db.prepare(table === 'reader_settings'
+    ? `SELECT id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
+      content_width, text_align, reading_mode, updated_at FROM reader_settings`
+    : `SELECT * FROM ${table}`).all()])))
+}
+
+function storedUpdateCheck() {
+  const columns = inspect((db) => db.prepare("SELECT name FROM pragma_table_info('reader_settings')").all()) as { name: string }[]
+  if (!columns.some((column) => column.name === 'update_check_on_startup')) return null
+  return inspect((db) => db.prepare('SELECT update_check_on_startup AS enabled FROM reader_settings WHERE id = 1').get())
 }
 
 async function files(names: readonly string[]) {
@@ -140,6 +149,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
       expect(current.repositories!.chapters.getHiddenSnapshot(book.id)).toMatchObject({ revision: 1, totalChoices: 1, matchingChoices: 1 })
       expect(await current.markStable()).toBe('ready'); current.close()
       expect(facts()).toEqual(before)
+      expect(storedUpdateCheck()).toEqual({ enabled: 1 })
       expect(inspect((db) => db.prepare('SELECT * FROM schema_migrations WHERE version <= 3').all())).toEqual(migrations)
       await expectFiles(retained)
     }
@@ -162,7 +172,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     expect(await current.markStable()).toBe('created')
     current.close()
     await expectFiles(retained)
-    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     expect(await readdir(root)).not.toContain(path.basename(pending))
   })
 
@@ -177,6 +187,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
       expect(await current.markStable()).toBe(!stable && attempt === 0 ? 'created' : 'ready')
       current.close()
       expect(facts()).toEqual(previous.facts)
+      expect(storedUpdateCheck()).toEqual({ enabled: 1 })
       expect(inspect((db) => db.prepare('SELECT * FROM schema_migrations WHERE version <= 2 ORDER BY version').all())).toEqual(previous.migrations)
       expect(inspect((db) => db.prepare('SELECT version, name FROM schema_migrations WHERE version = 3').get())).toEqual({ version: 3, name: 'chapter_analysis_state' })
       expect(inspect((db) => db.prepare('SELECT * FROM chapter_analyses').all())).toEqual([])
@@ -196,6 +207,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     expect(await failed.markStable()).toBe('not_applicable')
     failed.close()
     expect(facts()).toEqual(previous.facts)
+    expect(storedUpdateCheck()).toBeNull()
     expect(inspect((db) => db.prepare('SELECT * FROM schema_migrations ORDER BY version').all())).toEqual(previous.migrations)
     expect(inspect((db) => db.prepare("SELECT name FROM sqlite_schema WHERE name = 'chapter_analyses'").all())).toEqual([])
     await expectFiles(previous.retained)
@@ -205,6 +217,7 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     expect(await retried.markStable()).toBe('ready')
     retried.close()
     expect(facts()).toEqual(previous.facts)
+    expect(storedUpdateCheck()).toEqual({ enabled: 1 })
   })
 
   it.each(['checksum', 'gap', 'future', 'proof-version', 'proof-hash', 'completion-hash'] as const)(

@@ -341,4 +341,9 @@ CREATE TRIGGER chapter_hidden_immutable BEFORE UPDATE ON chapter_hidden_choices 
 END;
 `,
   }),
+  Object.freeze({
+    version: 5,
+    name: 'update_check_on_startup',
+    sql: 'ALTER TABLE reader_settings ADD COLUMN update_check_on_startup INTEGER NOT NULL DEFAULT 1 CHECK(update_check_on_startup IN (0, 1));\n',
+  }),
 ])

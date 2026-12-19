@@ -257,10 +257,15 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS, undefined, () => BrowserWindow.getAllWindows(),
+  const updates = installUpdateChecks(ipcMain, app,
+    () => storage.backend === 'sqlite' ? storage.readUpdateSettings() : DEFAULT_UPDATE_SETTINGS,
+    undefined, () => BrowserWindow.getAllWindows(),
     storage.backend === 'sqlite'
       ? signal => storage.prepareUpdateSnapshot(signal)
-      : () => Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。')))
+      : () => Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法创建更新快照，已保留当前版本。')),
+    storage.backend === 'sqlite'
+      ? settings => storage.saveUpdateSettings(settings)
+      : () => Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法保存更新设置。')))
   const closeReader = closeSearch
   closeSearch = () => { updates.dispose(); closeReader() }
   installTaskShutdownLifecycle(app, {
