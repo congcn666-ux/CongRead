@@ -4,6 +4,10 @@ All notable changes to CongRead are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- Agent rules, handoff notes, vibe-coding prompts, and local agent tool folders are no longer published in the repository.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

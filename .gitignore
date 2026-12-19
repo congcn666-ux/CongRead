@@ -80,3 +80,20 @@ source.bin
 .DS_Store
 Thumbs.db
 
+# Agent rules, handoff notes, vibe-coding prompts and local agent tools
+/AGENTS.md
+/HANDOFF.md
+/CLAUDE.md
+/GEMINI.md
+/docs/prompt.md
+/docs/tasks/
+/.grok/
+/.claude/
+/.cursor/
+/.agents/
+/.antigravity/
+/.gemini/
+/.windsurf/
+.cursorrules
+.windsurfrules
+
