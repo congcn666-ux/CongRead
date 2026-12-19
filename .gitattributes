@@ -1,0 +1,19 @@
+# Keep fixture bytes and source line endings stable on Windows checkouts.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.exe binary
+*.dll binary
+*.zip binary
+*.7z binary
+*.pdf binary
+*.epub binary

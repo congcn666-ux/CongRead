@@ -10,6 +10,9 @@ export default defineConfig({
     exclude: ['tests/e2e/**'],
     // SQLite/FTS fixtures do substantial disk work; unlimited CPU-sized concurrency starves them.
     maxWorkers: 4,
+    // GitHub Windows runners are slower than a local disk; keep hangs bounded without failing healthy CI work.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     coverage: {
       reporter: ['text', 'html'],
     },

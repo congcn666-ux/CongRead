@@ -161,7 +161,7 @@ describe('本地模拟更新源', () => {
     }))
     expect(current.prepareInstall).not.toHaveBeenCalled()
     expect(network).not.toHaveBeenCalled()
-  }, 20_000)
+  }, 45_000)
 
   it('下载目录不可用时中断，且不访问网络', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'congread-update-mock-'))

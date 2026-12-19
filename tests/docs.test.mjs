@@ -63,8 +63,12 @@ for (const [file, markers] of [
     if (!translated.includes(marker)) throw new Error(`${file} 缺少当前公开说明：${marker}`)
   }
 }
-for (const requiredFile of ['LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
+for (const requiredFile of ['LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', '.gitattributes', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
   if (!existsSync(path.join(repositoryRoot, requiredFile))) throw new Error(`缺少公开项目文件：${requiredFile}`)
+}
+const gitattributes = readFileSync(path.join(repositoryRoot, '.gitattributes'), 'utf8')
+if (!gitattributes.includes('* text=auto eol=lf') || !gitattributes.includes('*.png binary') || !gitattributes.includes('*.ico binary')) {
+  throw new Error('.gitattributes 未固定 LF 文本和二进制资源')
 }
 const packageManifest = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
 if (packageManifest.version !== '0.5.0' || packageManifest.license !== 'MIT') {

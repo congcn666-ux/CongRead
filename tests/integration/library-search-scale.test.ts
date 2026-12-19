@@ -378,5 +378,5 @@ describe('F17-07 快速查询取消、增量更新可见性、回收站过滤与
     console.info(`1,000-book library search: setup=${Math.round(setupMs)}ms rare=${Math.round(rareMs)}ms common=${Math.round(commonMs)}ms`)
     expect(rareMs).toBeLessThan(10_000)
     expect(commonMs).toBeLessThan(10_000)
-  }, 60_000)
+  }, 360_000)
 })

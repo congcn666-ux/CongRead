@@ -32,6 +32,8 @@ describe('Electron 构建入口', () => {
   })
   it('完整回归限制测试进程并发，避免大索引夹具互相挤占资源', () => {
     expect(testConfig.test?.maxWorkers).toBe(4)
+    expect(testConfig.test?.testTimeout).toBe(30_000)
+    expect(testConfig.test?.hookTimeout).toBe(30_000)
   })
   it('Renderer 输出与 Main 的打包加载位置一致，不落入源码目录', () => {
     expect(rendererConfig.root).toBe(path.resolve('src/renderer'))
