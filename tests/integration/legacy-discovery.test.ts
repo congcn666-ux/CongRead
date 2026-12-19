@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -56,8 +57,11 @@ async function expectReason(promise: Promise<unknown>, reason: LegacyDiscoveryEr
 }
 
 function sameTestPath(left: string, right: string): boolean {
-  const normalizedLeft = path.resolve(left)
-  const normalizedRight = path.resolve(right)
+  const canonical = (value: string) => {
+    try { return realpathSync.native(path.resolve(value)) } catch { return path.resolve(value) }
+  }
+  const normalizedLeft = canonical(left)
+  const normalizedRight = canonical(right)
   return process.platform === 'win32'
     ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
     : normalizedLeft === normalizedRight

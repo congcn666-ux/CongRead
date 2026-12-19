@@ -106,6 +106,19 @@ describe('导入源真实路径与只读句柄', () => {
     expect(await files.readFile(path.join(outside, 'book.txt'), 'utf8')).toBe('外部正文')
   })
 
+  it.runIf(process.platform === 'win32')('Windows 8.3 短路径可以导入，且仍落在允许目录内', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const script = path.join(root, 'short-path.cmd')
+    await files.writeFile(script, `@echo off\r\nfor %%I in ("${filePath}") do @echo %%~sI\r\n`)
+    const shortFile = execFileSync('cmd.exe', ['/d', '/c', script], { encoding: 'utf8', windowsHide: true }).trim()
+    await files.writeFile(script, `@echo off\r\nfor %%I in ("${scope}") do @echo %%~sI\r\n`)
+    const shortScope = execFileSync('cmd.exe', ['/d', '/c', script], { encoding: 'utf8', windowsHide: true }).trim()
+    if (shortFile.toLowerCase() === (await actualFiles.realpath(shortFile)).toLowerCase()) return
+    const source = await acquire(shortFile, { allowedRoot: shortScope })
+    expect(source.filePath).toBe(await actualFiles.realpath(filePath))
+    expect(await read(source)).toEqual(Buffer.from('自建正文'))
+  })
+
   it('真实自循环链接立即拒绝，不递归解析或挂起', async () => {
     const loop = path.join(scope, 'loop')
     await files.symlink(loop, loop, process.platform === 'win32' ? 'junction' : 'dir')

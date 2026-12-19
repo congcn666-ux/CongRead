@@ -3,6 +3,7 @@ import { access, constants, opendir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { ImportError, type ImportErrorCode } from './errors'
+import { samePath } from '../../fs/canonical-path'
 import { importFormat, inspectImportPath, normalizeImportPath, sourceError } from './source'
 import type { BookFormat } from '../../../shared/domain'
 
@@ -77,14 +78,22 @@ export async function collectFolder(root: string, formats: readonly BookFormat[]
 /** Do not follow links, including junctions back to an ancestor. At most one directory stays open. */
 export async function* scanFolder(root: string, signal: AbortSignal): AsyncGenerator<ImportCandidate> {
   check(signal)
-  const allowedRoot = normalizeImportPath(root)
+  const normalizedRoot = normalizeImportPath(root)
+  let allowedRoot = normalizedRoot
+  try {
+    allowedRoot = (await inspectImportPath(normalizedRoot, 'directory')).canonical
+  } catch (error) {
+    check(signal)
+    yield { filePath: normalizedRoot, allowedRoot: normalizedRoot, errorCode: sourceError(error).code }
+    return
+  }
   const pending = [allowedRoot]
   while (pending.length) {
     check(signal)
     const directory = pending.pop()!
     try {
       const { canonical } = await inspectImportPath(normalizeImportPath(directory), 'directory')
-      if (directory !== allowedRoot && await hiddenDirectory(canonical, signal)) continue
+      if (!samePath(canonical, allowedRoot) && await hiddenDirectory(canonical, signal)) continue
       check(signal)
       for await (const entry of await opendir(canonical)) {
         check(signal)

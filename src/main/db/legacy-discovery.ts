@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { matchesCanonicalPath } from '../fs/canonical-path'
 import type { Stats } from 'node:fs'
 import type { Book, ReaderSettings, ReadingProgress } from '../../shared/models'
 import {
@@ -129,7 +130,7 @@ async function establishRoot(userDataPath: string): Promise<string> {
   } catch {
     return fail('READ_FAILED')
   }
-  if (!samePath(resolved, canonical)) return fail('UNSAFE_PATH')
+  if (!await matchesCanonicalPath(resolved, canonical)) return fail('UNSAFE_PATH')
   return canonical
 }
 
@@ -146,7 +147,7 @@ async function secureDirectory(root: string, candidate: string, optional: boolea
   } catch {
     return fail('READ_FAILED')
   }
-  if (!samePath(resolved, canonical) || !isInside(root, canonical)) return fail('UNSAFE_PATH')
+  if (!await matchesCanonicalPath(resolved, canonical) || !isInside(root, canonical)) return fail('UNSAFE_PATH')
   return canonical
 }
 
@@ -189,7 +190,7 @@ async function secureReadFile(
   } catch {
     return fail('READ_FAILED')
   }
-  if (!samePath(resolved, canonicalBefore) || !isInside(root, canonicalBefore)) return fail('UNSAFE_PATH')
+  if (!await matchesCanonicalPath(resolved, canonicalBefore) || !isInside(root, canonicalBefore)) return fail('UNSAFE_PATH')
 
   let handle
   try {

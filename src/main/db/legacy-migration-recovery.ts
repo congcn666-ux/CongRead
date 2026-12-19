@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { link, lstat, open, readdir, realpath, unlink, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { matchesCanonicalPath } from '../fs/canonical-path'
 import { AppError } from '../services/errors'
 import {
   migrateLegacyStorage,
@@ -111,7 +112,7 @@ async function rootPath(userDataPath: string): Promise<string> {
     const resolved = path.resolve(userDataPath)
     const stats = await lstat(resolved)
     const canonical = await realpath(resolved)
-    if (!stats.isDirectory() || stats.isSymbolicLink() || !samePath(resolved, canonical)) throw new Error()
+    if (!stats.isDirectory() || stats.isSymbolicLink() || !await matchesCanonicalPath(resolved, canonical)) throw new Error()
     return canonical
   } catch {
     throw new LegacyRecoveryError('FAILED')
@@ -144,7 +145,7 @@ async function stableFile(filename: string, optional = false, readContents = tru
       (readContents && before.size > MAX_CONTROL_BYTES)
     ) throw new Error()
     const canonicalBefore = await realpath(filename)
-    if (!samePath(filename, canonicalBefore)) throw new Error()
+    if (!await matchesCanonicalPath(filename, canonicalBefore)) throw new Error()
     handle = await open(canonicalBefore, 'r')
     const opened = await handle.stat()
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) throw new Error()
@@ -189,7 +190,7 @@ async function stableDatabaseHash(file: StableFile): Promise<string> {
     const before = await lstat(file.path)
     const canonicalBefore = await realpath(file.path)
     if (
-      before.isSymbolicLink() || !before.isFile() || !samePath(file.path, canonicalBefore) ||
+      before.isSymbolicLink() || !before.isFile() || !await matchesCanonicalPath(file.path, canonicalBefore) ||
       before.dev !== file.dev || before.ino !== file.ino || before.size !== file.size ||
       before.mtimeMs !== file.mtimeMs || before.ctimeMs !== file.ctimeMs
     ) throw new LegacyRecoveryError('NEEDS_REVIEW')

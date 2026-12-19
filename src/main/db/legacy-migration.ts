@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import type { Stats } from 'node:fs'
+import { matchesCanonicalPath } from '../fs/canonical-path'
 import type { DatabaseSync } from 'node:sqlite'
 import { LOCATOR_SCHEMA_VERSION } from '../../shared/locator'
 import { initialBookStatus } from './initial-book-status'
@@ -142,14 +143,6 @@ function sameIdentity(left: FileIdentity, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino
 }
 
-function samePath(left: string, right: string): boolean {
-  const normalizedLeft = path.normalize(left)
-  const normalizedRight = path.normalize(right)
-  return process.platform === 'win32'
-    ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
-    : normalizedLeft === normalizedRight
-}
-
 function sha256(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
@@ -175,7 +168,7 @@ async function establishRoot(userDataPath: string): Promise<string> {
   try {
     const stats = await lstat(resolved)
     const canonical = await realpath(resolved)
-    if (!stats.isDirectory() || stats.isSymbolicLink() || !samePath(canonical, resolved)) {
+    if (!stats.isDirectory() || stats.isSymbolicLink() || !await matchesCanonicalPath(resolved, canonical)) {
       return fail('FAILED')
     }
     return canonical

@@ -74,7 +74,7 @@ it('单个文件拒读和目录消失只记录相应错误码，仍可保留有�
   for (const name of ['1.txt', '2.txt', '3.txt']) await writeFile(path.join(root, name), '正文')
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
   vi.mocked(access).mockImplementation(async (file, mode) => {
-    if (file === path.join(root, '2.txt')) throw Object.assign(new Error('private'), { code: 'EACCES' })
+    if (path.basename(String(file)) === '2.txt') throw Object.assign(new Error('private'), { code: 'EACCES' })
     await actual.access(file, mode)
   })
   try {

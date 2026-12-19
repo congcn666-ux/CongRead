@@ -7,6 +7,7 @@ import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_UNITS } from '../../../shared/models
 import { isSearchField, isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { DatabaseConnection } from '../../db/connection'
 import { AppError } from '../errors'
+import { matchesCanonicalPathSync } from '../../fs/canonical-path'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
 import { MAX_SEARCH_CHUNKS_PER_BOOK, SearchRepository } from './repository'
@@ -29,8 +30,7 @@ function inspect(input: IndexWorkerInput): void {
     if (lstatSync(current).isSymbolicLink()) throw new Error('Invalid worker capability')
   }
   const canonical = realpathSync(input.filename)
-  if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
-    (process.platform === 'win32' ? input.filename.toLowerCase() : input.filename)) throw new Error('Invalid worker capability')
+  if (!matchesCanonicalPathSync(input.filename, canonical)) throw new Error('Invalid worker capability')
   const file = lstatSync(input.filename, { bigint: true })
   if (!file.isFile() || file.nlink !== 1n || String(file.dev) !== input.dev || String(file.ino) !== input.ino ||
     file.size > BigInt(MAX_SEARCH_CACHE_BYTES)) throw new Error('Invalid worker capability')

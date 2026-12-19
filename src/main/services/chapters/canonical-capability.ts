@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync, type BigIntStats } from 'node:fs'
 import path from 'node:path'
+import { matchesCanonicalPathSync } from '../../fs/canonical-path'
 import { normalizeImportPath } from '../import/source'
 import { IMPORT_INTENT_FILE, IMPORT_OWNER_FILE } from '../import/workspace'
 import { isChapterGeneration } from './outline-validation'
@@ -18,8 +19,7 @@ function inspect(filename: string, kind: 'file' | 'directory'): BigIntStats {
     if (result.isSymbolicLink() || (index < parts.length - 1 && !result.isDirectory())) throw new Error('Invalid canonical capability')
   }
   const canonical = realpathSync(filename)
-  if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
-    (process.platform === 'win32' ? filename.toLowerCase() : filename) ||
+  if (!matchesCanonicalPathSync(filename, canonical) ||
     (kind === 'file' ? !result.isFile() || result.nlink !== 1n : !result.isDirectory())) throw new Error('Invalid canonical capability')
   return result
 }

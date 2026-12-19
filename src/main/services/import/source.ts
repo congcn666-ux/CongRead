@@ -5,6 +5,7 @@ import path from 'node:path'
 import { isBookFormat, type BookFormat } from '../../../shared/domain'
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_BYTES } from '../../../shared/models'
 import { MAX_IMPORT_HEADER_BYTES, type ImportSource } from '../../formats/contracts'
+import { matchesCanonicalPath } from '../../fs/canonical-path'
 import { ImportError } from './errors'
 
 export interface ImportSourceOptions {
@@ -39,10 +40,6 @@ export function normalizeImportPath(value: string): string {
   }
   if (resolved.slice(root.length).split(path.sep).length > MAX_PATH_DEPTH) throw new ImportError('PATH_NOT_ALLOWED')
   return resolved
-}
-
-function samePath(left: string, right: string): boolean {
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
 function inside(root: string, candidate: string): boolean {
@@ -86,7 +83,7 @@ export async function inspectImportPath(candidate: string, kind: 'file' | 'direc
   const allowed = (kind !== 'directory' && stats.isFile()) || (kind !== 'file' && stats.isDirectory())
   if (!allowed) throw new ImportError('FILE_NOT_READABLE')
   const canonical = await realpath(candidate)
-  if (!samePath(candidate, canonical)) throw new ImportError('PATH_NOT_ALLOWED')
+  if (!await matchesCanonicalPath(candidate, canonical)) throw new ImportError('PATH_NOT_ALLOWED')
   return { stats, canonical }
 }
 
@@ -115,8 +112,17 @@ async function openSource(filePath: string, options: ImportSourceOptions, maximu
     if (!format || !formats.includes(format)) throw new ImportError('UNSUPPORTED_FORMAT')
     const allowedRoot = options.allowedRoot === undefined ? undefined : normalizeImportPath(options.allowedRoot)
     if (allowedRoot !== undefined) {
-      if (!inside(allowedRoot, resolved)) throw new ImportError('PATH_NOT_ALLOWED')
-      await inspectImportPath(allowedRoot, 'directory')
+      if (inside(allowedRoot, resolved)) await inspectImportPath(allowedRoot, 'directory')
+      else {
+        try {
+          const rootCanonical = (await inspectImportPath(allowedRoot, 'directory')).canonical
+          const fileCanonical = (await inspectImportPath(resolved, 'file')).canonical
+          if (!inside(rootCanonical, fileCanonical)) throw new ImportError('PATH_NOT_ALLOWED')
+        } catch (error) {
+          if (error instanceof ImportError && error.code === 'PATH_NOT_ALLOWED') throw error
+          throw new ImportError('PATH_NOT_ALLOWED')
+        }
+      }
     }
     const { stats, canonical } = await inspectImportPath(resolved, 'file')
     fileSize(stats, maximumBytes)

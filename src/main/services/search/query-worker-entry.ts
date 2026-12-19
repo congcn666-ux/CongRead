@@ -3,6 +3,7 @@ import path from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
 import { parseSearchQuery } from '../../../shared/search'
 import { AppError } from '../errors'
+import { matchesCanonicalPathSync } from '../../fs/canonical-path'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 import { MAX_SEARCH_CACHE_BYTES } from './cache-files'
 import { invalidQuery, validateSearchBookFacts } from './query-book'
@@ -22,8 +23,7 @@ function verifyCacheDirectory(directory: string): string {
     if (lstatSync(current).isSymbolicLink()) throw new Error('Invalid cache capability')
   }
   const canonical = realpathSync(directory)
-  if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
-    (process.platform === 'win32' ? directory.toLowerCase() : directory)) throw new Error('Invalid cache capability')
+  if (!matchesCanonicalPathSync(directory, canonical)) throw new Error('Invalid cache capability')
   return directory
 }
 function inspectFileInVerifiedDirectory(input: Pick<LibraryQueryEntry, 'filename' | 'dev' | 'ino' | 'book'>, verifiedDirectory: string): void {

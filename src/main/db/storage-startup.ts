@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, open, realpath, unlink, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { matchesCanonicalPath, samePath as sameCanonicalPath } from '../fs/canonical-path'
 import { DatabaseConnection } from './connection'
 import {
   retryLegacyMigration,
@@ -85,9 +86,7 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 }
 
 function samePath(left: string, right: string): boolean {
-  const a = path.normalize(left)
-  const b = path.normalize(right)
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  return sameCanonicalPath(left, right)
 }
 
 function sha256(bytes: Uint8Array | string): string {
@@ -112,7 +111,7 @@ async function readStableFile(filename: string, maximum = MAX_STABLE_CONTROL_BYT
     const canonical = await realpath(filename)
     if (
       !before.isFile() || before.isSymbolicLink() || before.size > maximum ||
-      !samePath(filename, canonical)
+      !await matchesCanonicalPath(filename, canonical)
     ) throw new Error('unsafe file')
     handle = await open(canonical, 'r')
     const opened = await handle.stat()
@@ -160,7 +159,7 @@ async function inspectDatabase(filename: string): Promise<Omit<StableFile, 'byte
   const resolved = path.resolve(filename)
   const before = await lstat(resolved)
   const canonical = await realpath(resolved)
-  if (!before.isFile() || before.isSymbolicLink() || !samePath(resolved, canonical)) throw new Error('unsafe database')
+  if (!before.isFile() || before.isSymbolicLink() || !await matchesCanonicalPath(resolved, canonical)) throw new Error('unsafe database')
   return {
     path: resolved,
     dev: before.dev,
@@ -280,7 +279,7 @@ async function removeOwnedIdentity(filename: string, identity: { dev: number; in
     const current = await lstat(filename)
     const canonical = await realpath(filename)
     if (
-      current.isFile() && !current.isSymbolicLink() && samePath(filename, canonical) &&
+      current.isFile() && !current.isSymbolicLink() && await matchesCanonicalPath(filename, canonical) &&
       current.dev === identity.dev && current.ino === identity.ino
     ) await unlink(filename)
   } catch {

@@ -81,7 +81,7 @@ describe('更新提示对话框', () => {
     })
     expect(await screen.findByText('安装包已通过来源、完整性和签名校验，尚未安装。')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '下载更新' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '安装更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '安装更新' }))
     expect(await screen.findByText('已保存可读书库快照，当前版本尚未替换。')).toBeTruthy()
     expect(decide).toHaveBeenCalledWith({ action: 'install' })
     expect(screen.queryByRole('button', { name: '安装更新' })).toBeNull()

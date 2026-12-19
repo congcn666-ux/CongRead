@@ -5,6 +5,7 @@ import { isBookFormat, type BookFormat } from '../../../shared/domain'
 import { MAX_CANONICAL_TEXT_UNITS, parseLibraryData, type LibraryData } from '../../../shared/models'
 import { isSearchHash, isSearchIdentifier, isSearchText } from '../../../shared/search'
 import { AppError } from '../errors'
+import { matchesCanonicalPathSync } from '../../fs/canonical-path'
 import { normalizeImportPath } from '../import/source'
 import { IMPORT_DIRECTORY_ID } from '../import/workspace'
 
@@ -54,8 +55,7 @@ function readLegacyIndexLibrary(userData: string): LibraryData {
       if (lstatSync(current).isSymbolicLink()) corrupt()
     }
     const canonical = realpathSync(filename)
-    if ((process.platform === 'win32' ? canonical.toLowerCase() : canonical) !==
-      (process.platform === 'win32' ? filename.toLowerCase() : filename)) corrupt()
+    if (!matchesCanonicalPathSync(filename, canonical)) corrupt()
     const before = lstatSync(filename, { bigint: true })
     if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(MAX_LEGACY_INDEX_FACT_BYTES)) corrupt()
     handle = openSync(filename, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK))
