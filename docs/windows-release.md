@@ -37,4 +37,4 @@
 
 ## 验证范围
 
-运行 `npx vitest run tests/unit/windows-release.test.ts tests/unit/update-source.test.ts`。Windows 正向检查使用本机带可信时间戳签名的官方 Node.js 可执行文件，另测错误指纹与未签名文件。测试域名仅用于配置解析。正式签名、生产 HTTPS 源、安装及回滚须在具备发布条件后另行验收。
+运行 `npx vitest run tests/unit/windows-release.test.ts tests/unit/update-source.test.ts`。Windows 正向检查使用本机带可信时间戳签名的官方 Node.js 可执行文件，另测错误指纹与未签名文件。测试域名仅用于配置解析。正式签名、生产 HTTPS 源、安装及回滚须在具备发布条件后另行验收。升级与回滚演练、22 项回归矩阵和发布前检查见 [发布清单](release-checklist.md)。

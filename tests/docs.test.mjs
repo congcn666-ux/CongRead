@@ -247,8 +247,22 @@ for (const title of ['当前任务', '工作现场', '验证与阻塞', '下一�
   if (!section?.slice(title.length).trim()) throw new Error(`交接内容缺失：${title}`)
 }
 if (!/\]\(docs\/tasks\/[^)]+\.md\)/.test(handoff)) throw new Error('交接记录缺少任务清单链接')
+const releaseChecklistPath = path.join(repositoryRoot, 'docs', 'release-checklist.md')
+if (!existsSync(releaseChecklistPath)) throw new Error('缺少 docs/release-checklist.md')
+const releaseChecklist = readFileSync(releaseChecklistPath, 'utf8')
+for (const title of ['## 升级演练', '## 发布回滚演练', '## 22 项全量回归', '## 发布前检查']) {
+  if (!releaseChecklist.includes(title)) throw new Error(`发布清单缺少章节：${title}`)
+}
+for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
+  const featureCode = `F${String(featureNumber).padStart(2, '0')}`
+  const row = releaseChecklist.split(/\r?\n/).find(line => line.startsWith(`| ${featureCode} `))
+  if ((row?.match(/\]\(\.\.\/tests\/[^)]+\.test\.tsx?\)|\]\(\.\.\/tests\/e2e\/[^)]+\.spec\.ts\)/g) ?? []).length < 2) {
+    throw new Error(`发布清单的回归矩阵缺少 ${featureCode} 的两条测试`)
+  }
+}
 const documentsWithLinks = [
   rulesPath,
+  releaseChecklistPath,
   handoffPath,
   testWindowBehaviorPath,
   technicalDesignPath,
