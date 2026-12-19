@@ -2,19 +2,19 @@
 
 ## 当前任务
 
-分支 `codex/f22-auto-update`，准备 [F22-02](docs/tasks/f22-auto-update.md)，前项实现 `ca85afb`。
+分支 `codex/f22-auto-update`，准备 [F22-03](docs/tasks/f22-auto-update.md)，前项实现 `6e974b5`。
 
 ## 工作现场
 
-F22-01 已配置 Forge 和 Squirrel 签名、稳定通道和构建期公开策略 CONGREAD_STABLE_RELEASE，见 [发布方案](docs/windows-release.md)。scripts/build.mjs 注入空策略。主进程可复用 verifyWindowsSignature。
+F22-02 已在主进程实现更新源选择。开发服务器、开发环境、Vitest、Electron 桌面测试、未签名构建和便携布局均不启用真实源。模拟数据只能由主进程显式注入，选择器复制清单字符串和安装包字节。实际检查调度由 F22-04 调用 `resolveAppUpdateSource`。
 
 ## 验证与阻塞
 
-F22-01 完整 npm run verify 通过，含类型、210 文件 2592 项 Vitest、文档、104 项桌面回归和搜索基准。npm run test:gitignore 和发布专项 27 项通过。Node 24.19.0 普通 Windows x64 打包通过，产物 NotSigned。使用本机签名 Node 验证匹配与错配指纹。当前版本 0.2.0，未提供生产源及签名配置，正式签名、生产源和发布验收未执行。系统 Node 24.16.0 不适用于打包。
+F22-02 完整 npm run verify 通过，含类型、211 文件 2613 项 Vitest、文档、104 项桌面回归和搜索基准。更新源与签名专项 48 项、npm run test:gitignore 通过。此前两次完整验证分别因千本书架已读筛选 305 ms、搜索一字中文首轮 305.3 ms 失败；复跑分别为 286 ms 和最大 160.2 ms，最终完整验证搜索最大 159.8 ms。未放宽门槛、未丢弃首轮。当前版本 0.2.0，未提供生产源及签名配置，正式签名、生产源和发布验收未执行。
 
 ## 下一步
 
-按 F22-02 为主进程建立更新源选择逻辑，开发、测试及未签名构建禁用真实更新。测试仅允许注入模拟源，禁止连接生产源。补测试并运行 npm run verify。
+按 F22-03 定义更新设置、检查结果、版本、摘要、大小、下载状态和稳定错误码契约，并补齐校验测试。
 
 ## 持续约束
 
