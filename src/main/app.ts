@@ -28,6 +28,8 @@ import { ChapterMaintenance } from './services/chapters/maintenance'
 import { ChapterNavigation } from './services/chapters/navigation'
 import { createChapterSearchSourceReader } from './services/search/chapter-source-reader'
 import { backgroundTestWindowOptions, backgroundTestWebPreferences, installBackgroundTestWindow } from './testing/background-window'
+import { installUpdateChecks, scheduleStartupUpdateCheck } from './services/updates/check'
+import { DEFAULT_UPDATE_SETTINGS } from '../shared/updates'
 import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
@@ -254,6 +256,9 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
+  const updates = installUpdateChecks(ipcMain, app, () => DEFAULT_UPDATE_SETTINGS)
+  const closeReader = closeSearch
+  closeSearch = () => { updates.dispose(); closeReader() }
   installTaskShutdownLifecycle(app, {
     beginShutdown: async () => {
       const pendingEncoding = disposeRepositories.quiesceEncoding()
@@ -269,6 +274,7 @@ app.whenReady().then(async () => {
   await createWindow(repositories.settings, () => {
     void storage.markStable().catch(() => undefined)
     startBackgroundRecovery()
+    scheduleStartupUpdateCheck(() => updates.check({ initiatedBy: 'startup' }))
   })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow(repositories.settings)
