@@ -1,31 +1,14 @@
 import type { ForgeConfig } from '@electron-forge/shared-types'
 
-export interface StableRelease {
-  channel: 'stable'
-  platform: 'win32'
-  arch: 'x64'
-  feed: string
-  signerSha256: string
-}
-
-// Only a canonical HTTPS origin is configurable. All paths are owned by CongRead.
-function httpsOrigin(value: string | undefined) {
-  if (value && /^https:\/\/[a-z0-9.-]+$/.test(value)) {
-    const host = value.slice(8)
-    if (host.length <= 253 && host.includes('.') && /[a-z]$/.test(host) &&
-        host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return value
-  }
-  throw new Error('稳定更新源必须为规范的 HTTPS 域名，不含端口、路径、凭据或参数')
-}
+import { isStableVersion, isUpdateOrigin, stablePath, type StableRelease } from '../src/main/services/updates/policy'
 
 export function windowsRelease(env: NodeJS.ProcessEnv, version: string) {
   if (env.CONGREAD_RELEASE_CHANNEL === undefined) return null
-  if (env.CONGREAD_RELEASE_CHANNEL !== 'stable' ||
-      !/^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
-      !version.split('.').every(part => Number(part) <= 65535)) {
+  if (env.CONGREAD_RELEASE_CHANNEL !== 'stable' || !isStableVersion(version)) {
     throw new Error('仅允许发布 1.0.0 起的三段稳定版本')
   }
-  const origin = httpsOrigin(env.CONGREAD_UPDATE_ORIGIN)
+  const origin = env.CONGREAD_UPDATE_ORIGIN
+  if (!isUpdateOrigin(origin)) throw new Error('稳定更新源必须为规范的 HTTPS 域名，不含端口、路径、凭据或参数')
   const selector = env.CONGREAD_SIGNER_SHA1
   const pin = env.CONGREAD_SIGNER_SHA256
   if (!selector || !/^[a-fA-F0-9]{40}$/.test(selector) || !pin || !/^[a-fA-F0-9]{64}$/.test(pin)) {
@@ -36,7 +19,7 @@ export function windowsRelease(env: NodeJS.ProcessEnv, version: string) {
   }
   const policy: StableRelease = {
     channel: 'stable', platform: 'win32', arch: 'x64',
-    feed: origin + '/congread/stable/win32/x64/',
+    feed: origin + stablePath,
     signerSha256: pin.toUpperCase(),
   }
   type Packager = NonNullable<ForgeConfig['packagerConfig']>
