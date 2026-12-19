@@ -19,7 +19,7 @@ test('书籍信息接口拒绝非法提交，保存后跨重启恢复导入值�
   const current = { title: '溪谷', author: '林', description: '山间\n见闻' }
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await expect(page.getByRole('heading', { name: '山路' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error(books.error.message)
@@ -90,7 +90,7 @@ test('在书架编辑书籍信息和透明封面，移走原图并重启后仍�
     await writeFile(cover, Buffer.from(png))
 
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书', exact: true }).press('Enter')
     const editor = await openEditor(page, originalTitle)
     await expect(field(editor, '书名')).toHaveValue(originalTitle)
     await field(editor, '书名').fill('取消后的书名')

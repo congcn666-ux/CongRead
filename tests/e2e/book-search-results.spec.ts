@@ -22,7 +22,7 @@ test('公开可取消查询保留正文精确总数、分页、原文片段和 U
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await page.getByRole('button', { name: '打开《AbC 结果验收》' }).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('Expected one result fixture book')

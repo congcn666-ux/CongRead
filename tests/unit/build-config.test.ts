@@ -21,6 +21,14 @@ describe('Electron 构建入口', () => {
     const lock = JSON.parse(readFileSync(path.resolve('package-lock.json'), 'utf8'))
     expect(lock.version).toBe(manifest.version)
     expect(lock.packages[''].version).toBe(manifest.version)
+    expect(manifest.version).toBe('0.5.0')
+    expect(manifest.license).toBe('MIT')
+  })
+  it('Windows 打包使用仓库内的应用图标', () => {
+    const forge = readFileSync(path.resolve('forge.config.ts'), 'utf8')
+    expect(forge).toContain("icon: resolve('assets/icon.ico')")
+    expect(forge).toContain("setupIcon: resolve('assets/icon.ico')")
+    expect(readFileSync(path.resolve('src/main/app.ts'), 'utf8')).toContain('icon: resolveAppIcon()')
   })
   it('完整回归限制测试进程并发，避免大索引夹具互相挤占资源', () => {
     expect(testConfig.test?.maxWorkers).toBe(4)

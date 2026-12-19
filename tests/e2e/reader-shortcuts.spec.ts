@@ -20,7 +20,7 @@ const test = base.extend<{ readerApp: { app: ElectronApplication, page: Page } }
     app.once('close', () => { closed = true })
     try {
       const page = await app.firstWindow()
-      await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+      await page.getByRole('button', { name: '选择电子书' }).press('Enter')
       await page.getByRole('button', { name: '打开《快捷键样书》' }).press('Enter')
       await expect(page.locator('.text-block').first()).toBeVisible()
       await use({ app, page })

@@ -30,7 +30,7 @@ test('千页 PDF 连续滚动和缩放保持虚拟窗口，跨页搜索后单页
     const viewport = page.getByRole('region', { name: 'PDF 页面视图' })
     const canvases = viewport.locator('canvas')
     const workers = () => page.workers().filter(worker => worker.url().includes('pdf.worker')).length
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     await open.click()
     await expect(indicator).toHaveText('第 1 / 1000 页')
     await page.getByRole('button', { name: '连续', exact: true }).click()
@@ -80,7 +80,7 @@ test('导入 PDF、翻页保存包含页码与 quote 的 PdfLocator，重启应�
     await page.getByRole('heading', { name: 'CongRead', exact: true }).waitFor()
 
     // 通过测试导入入口导入本地 PDF
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     const bookButton = page.getByRole('button', { name: '打开《harbor-outline》' })
     await expect(bookButton).toBeVisible()
     await bookButton.click()

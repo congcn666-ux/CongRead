@@ -51,7 +51,7 @@ test('在窄窗整理和筛选书籍，重启后保留状态和标签，删除�
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
     const page = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
-    await page.getByRole('button', { name: '选择 TXT 文件', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书', exact: true }).press('Enter')
     await openBook(page).press('Enter')
     await expect(page.getByTestId('reader-scroll').getByText(line, { exact: true })).toBeInViewport()
     await page.getByRole('button', { name: '添加书签', exact: true }).press('Enter')

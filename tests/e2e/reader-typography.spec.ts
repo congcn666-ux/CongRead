@@ -27,7 +27,7 @@ test('长段中手动滚动后，预览、撤销、调整窗口和续读保留�
   try {
     const page = await app.firstWindow()
     await setSize(app, 1080, 800)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     const open = page.getByRole('button', { name: `打开《${title}》` })
     await open.press('Enter')
     const row = page.locator('.text-block[data-index="0"]')
@@ -127,7 +127,7 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
   try {
     const page = await app.firstWindow()
     await setSize(app, 1280, 800)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     const open = page.getByRole('button', { name: `打开《${title}》` })
     await expect(open).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
@@ -193,7 +193,7 @@ test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复',
     }))).toEqual({ packaged, asar: packaged })
     const page = await first.firstWindow()
     await setSize(first, 1180, 800)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
     await page.getByRole('button', { name: '主题', exact: true }).press('Enter')
     const theme = page.getByRole('dialog', { name: '阅读主题' })

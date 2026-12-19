@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - name: Allow public git dependencies over HTTPS
+        run: git config --global url.https://github.com/.insteadOf ssh://git@github.com/
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:docs
+      - run: npm run test:gitignore

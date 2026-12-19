@@ -85,7 +85,7 @@ test('测试窗不可聚焦并持续跟随当前前台下一可见层，保护�
     for (let sample = 0; sample < 3; sample++) {
       await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
     }
-    await page.getByRole('button', { name: '选择 TXT 文件', exact: true }).click()
+    await page.getByRole('button', { name: '选择电子书', exact: true }).click()
     expect(await app.evaluate(({ BrowserWindow }) => ({ focusable: BrowserWindow.getAllWindows()[0].isFocusable(),
       focused: BrowserWindow.getAllWindows()[0].isFocused() }))).toEqual({ focusable: false, focused: false })
     await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)

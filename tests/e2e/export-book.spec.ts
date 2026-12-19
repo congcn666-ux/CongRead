@@ -45,7 +45,7 @@ test('从批注列表导出 Markdown 和 TXT，并反馈导出中、取消和失
     expect(await dialogState.evaluate(state => state.packaged)).toBe(packaged)
 
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
     const reader = page.getByTestId('reader-scroll')
     const row = reader.getByText(line, { exact: true })

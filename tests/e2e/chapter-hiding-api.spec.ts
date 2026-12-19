@@ -49,7 +49,7 @@ async function count(page: Page, bookId: string, expected: number, field: 'chapt
   }, { timeout: 20_000 }).toBe(expected)
 }
 async function importFixture(page: Page) {
-  await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+  await page.getByRole('button', { name: '选择电子书' }).click()
   await page.getByRole('button', { name: `打开《${title}》` }).waitFor()
   const response = await page.evaluate(() => window.congRead.listBooks())
   if (!response.ok || response.value.length !== 1) throw new Error('Expected one imported fixture book')

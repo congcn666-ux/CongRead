@@ -4,7 +4,7 @@ import { MakerZIP } from '@electron-forge/maker-zip'
 import { VitePlugin } from '@electron-forge/plugin-vite'
 import { assertReleaseTarget, windowsRelease } from './scripts/windows-release'
 import { version } from './package.json'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { verifyWindowsSignature } from './src/main/services/updates/authenticode'
 
 const release = windowsRelease(process.env, version)
@@ -20,6 +20,8 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     executableName: 'CongRead',
+    icon: resolve('assets/icon.ico'),
+    extraResource: ['assets/icon.ico', 'assets/icon.png'],
     windowsSign: release?.windowsSign,
   },
   hooks: release ? {
@@ -40,6 +42,7 @@ const config: ForgeConfig = {
   makers: [
     new MakerSquirrel({
       name: 'CongRead', authors: 'CongRead',
+      setupIcon: resolve('assets/icon.ico'),
       ...(release && {
         signWithParams: release.installerSignParams,
         setupExe,

@@ -203,7 +203,7 @@ test('分页自动重排不取消正在复核的搜索跳转', async ({}, info) 
   const app = await launch(info, sameBook)
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const book = await waitForBook(page, sameBook.title)
     const gate = await installGate(app, { bookId: book.id, keyword: latest, occurrence: 2 })
     try {
@@ -229,7 +229,7 @@ test('真实连续搜索丢弃迟到结果，只发送最新词并定位到第�
   const app = await launch(info, sameBook)
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const book = await waitForBook(page, sameBook.title)
     const gate = await installGate(app, { bookId: book.id, keyword: late, occurrence: 1 })
     try {
@@ -275,10 +275,10 @@ test('甲书迟到的真实导航复核不会串入乙书同词结果或改变�
   const app = await launch(info, firstBook, secondBook)
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const bookA = await waitForBook(page, firstBook.title)
     await app.evaluate((_electron, filename) => { process.env.CONGREAD_E2E_IMPORT_PATH = filename }, info.outputPath(`${secondBook.title}.txt`))
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     const bookB = await waitForBook(page, secondBook.title)
     const gate = await installGate(app, { bookId: bookA.id, keyword: shared, occurrence: 2 })
     try {

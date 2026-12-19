@@ -302,7 +302,7 @@ describe('应用关键组件流程', () => {
     render(<App />)
 
     expect(await screen.findByText('书架还是空的')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '选择 TXT 文件' }))
+    await user.click(screen.getByRole('button', { name: '选择电子书' }))
     expect(await screen.findByRole('heading', { name: '测试书' })).toBeInTheDocument()
     expect(api.chooseAndImportBook).toHaveBeenCalledOnce()
   })
@@ -310,16 +310,16 @@ describe('应用关键组件流程', () => {
   it('书架拖入提示跨子元素保持稳定，离开、放下和无效类型分别处理', async () => {
     window.congRead = mockApi()
     render(<App />)
-    const button = await screen.findByRole('button', { name: '选择 TXT 文件' })
+    const button = await screen.findByRole('button', { name: '选择电子书' })
     const shelf = screen.getByRole('main')
     const dataTransfer = { types: ['Files'], dropEffect: '' }
     fireEvent.dragEnter(shelf, { dataTransfer })
     fireEvent.dragEnter(button, { dataTransfer })
     fireEvent.dragLeave(shelf)
-    expect(screen.getByText('松开以导入 TXT 文件或文件夹')).toBeVisible()
+    expect(screen.getByText('松开以导入电子书或文件夹')).toBeVisible()
     expect(dataTransfer.dropEffect).toBe('copy')
     fireEvent.dragLeave(button)
-    expect(screen.queryByText('松开以导入 TXT 文件或文件夹')).toBeNull()
+    expect(screen.queryByText('松开以导入电子书或文件夹')).toBeNull()
     dataTransfer.types = ['text/uri-list']
     expect(fireEvent.dragOver(shelf, { dataTransfer })).toBe(false)
     expect(dataTransfer.dropEffect).toBe('none')
@@ -395,7 +395,7 @@ describe('应用关键组件流程', () => {
       },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
+    fireEvent.click(await screen.findByRole('button', { name: '选择电子书' }))
     expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
     expect(screen.getAllByRole('article')).toHaveLength(2)
     expect(screen.getByText('末项.txt')).toBeVisible()
@@ -501,7 +501,7 @@ describe('应用关键组件流程', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '选择 TXT 文件' }))
+    await user.click(await screen.findByRole('button', { name: '选择电子书' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('这本书已经在书架中了。')
   })
 })

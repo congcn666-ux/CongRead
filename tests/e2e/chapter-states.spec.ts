@@ -68,7 +68,7 @@ test('真实后台分析被公开任务接口取消后，目录显示取消且�
       return { finished, close: () => { clearTimeout(deadline); dispose() } }
     })
     try {
-      await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+      await page.getByRole('button', { name: '选择电子书' }).click()
       expect(await watcher.evaluate((state) => state.finished)).toEqual({ accepted: true, state: 'cancelled' })
       const book = await importedBook(page)
       await expect.poll(() => status(page, book.id)).toMatchObject({ ok: true, value: { task: { state: 'cancelled' } } })
@@ -93,7 +93,7 @@ test('真实目录提交失败保留正文可读，移除故障重启后自动�
   await files.mkdir(path.dirname(source), { recursive: true }); await files.writeFile(source, text)
   let { app, page } = await launch(data, source)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const book = await importedBook(page)
     await expect.poll(() => status(page, book.id)).toMatchObject({ ok: true, value: { facts: { state: 'ready', visibleCount: 2 } } })
     await app.close()
@@ -129,7 +129,7 @@ test('真实无章节文本显示空目录，继续阅读和调整字号', async
   await files.mkdir(path.dirname(source), { recursive: true }); await files.writeFile(source, text)
   const { app, page } = await launch(data, source)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const book = await importedBook(page)
     await expect.poll(() => status(page, book.id)).toMatchObject({ ok: true, value: { facts: { state: 'ready', visibleCount: 0 } } })
     const panel = await openDirectory(page)

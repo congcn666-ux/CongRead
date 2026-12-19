@@ -22,7 +22,7 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('未在隔离书库找到唯一的选区样书')

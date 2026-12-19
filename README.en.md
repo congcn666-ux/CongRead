@@ -1,0 +1,117 @@
+# CongRead
+
+[中文](README.md) | [English](README.en.md) | [日本語](README.ja.md)
+
+[![CI](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml/badge.svg)](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml)
+
+CongRead is an offline-first local ebook reader for Windows x64. Import TXT, EPUB, and PDF books into a local library, jump by chapter, in-book search result, or bookmark, and continue from the last reading position.
+
+You can adjust font, size, line height, paragraph spacing, text width, and alignment. TXT and EPUB books can switch between vertical scrolling and pagination. Press `Ctrl+I` for immersive mode and `F11` for fullscreen. The keyboard button on the toolbar lists shortcuts.
+
+The current public installer is an unsigned preview of `0.5.0`, not the `1.0.0` release. Code signing is not enabled. Automatic updates are not enabled. Download a new installer to upgrade.
+
+![Library](docs/images/shelf.png)
+
+![Reader](docs/images/reader.png)
+
+![Notes](docs/images/notes.png)
+
+## Install
+
+1. Open [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases) and download `CongRead-0.5.0.Setup.exe`.
+2. Run the installer. If Windows says it protected your PC, click **More info**, then **Run anyway**. Unsigned personal projects often show this prompt.
+3. Open CongRead from the Start menu.
+
+You can also download `CongRead-win32-x64-0.5.0.zip`, extract it, and run `CongRead.exe`.
+
+Requirements: 64-bit Windows 10 or later. CongRead stores imported copies and reading data locally. No account is required.
+
+Each release publishes the installer SHA-256. Verify it in PowerShell with:
+
+```powershell
+Get-FileHash .\CongRead-0.5.0.Setup.exe -Algorithm SHA256
+```
+
+## Features
+
+- Import TXT, EPUB, and PDF; batch import, folder scan, and drag and drop
+- TXT chapter detection, EPUB table of contents, and page-based PDF reading
+- In-book search, library search, bookmarks, highlights and notes, and Markdown or TXT export
+- Categories, tags, reading status, covers and metadata, trash and restore
+- Reading statistics, local backup and restore
+- Light, sepia, and dark themes, typography settings, vertical scrolling or pagination
+
+Scanned PDFs can be viewed and resumed. CongRead does not provide OCR. DRM ebooks, account sync, and online bookstores are not supported.
+
+### Fix garbled TXT text
+
+Import tries UTF-8 and GB18030 automatically. If the text is garbled, open **Typesetting** on the reader toolbar, click **Encoding** next to the title, preview UTF-8, GB18030, or BIG5, then switch. The preview shows only the beginning of the book. Switching validates the whole book and rebuilds the table of contents and search index. The original file is left unchanged.
+
+If the reading position or bookmarks cannot be matched reliably, CongRead explains the effect first. Cancel to keep the current version. After confirmation, unmatched bookmarks keep their excerpts, and unmatched progress starts from the beginning. Older books that lack original bytes and have no matching source file can still be read, but encoding cannot be switched.
+
+### Browse the table of contents
+
+The reader **Contents** button lists detected TXT volumes and chapters. Long lists can load more. Arrow keys, Home/End, Enter/Space, and Escape are supported. See the [chapter analysis notes](docs/chapter-analysis.md) for detection and navigation behavior.
+
+The current chapter updates as you read. Analysis status and cancel controls appear in the contents panel. You can keep reading if analysis fails, is cancelled, or finds no chapters.
+
+Use **Hide** to remove a false chapter and **Undo hide** immediately. **Manage hidden chapters** supports paging and restore. Hiding a parent volume keeps its child chapters and does not change the text or reading position.
+
+## Data, backup, and uninstall
+
+- After import, CongRead reads only its internal copy. It does not modify or delete your original files.
+- Progress, bookmarks, notes, covers, and settings are stored in the current Windows user's app data folder, usually `%APPDATA%\CongRead`.
+- You can export a local backup from the app. Backup files are not encrypted.
+- Uninstall from Windows **Settings → Apps → Installed apps**. Uninstalling does not delete your original books.
+- The app data folder remains after uninstall. Delete it yourself if you no longer need the reading records.
+
+## Limits
+
+- 20 MB maximum per book
+- Duplicate content is not imported twice
+- The library always reads the internal copy created at import
+- Delete, re-encode, and metadata edits affect only in-app data
+- The current release and verification target is Windows x64
+
+## Development
+
+Requires Node.js 24.12 or newer. Packaging is not supported on Node.js 24.16.x; the repository scripts fail clearly instead of reporting a false success.
+
+```bash
+npm install
+npm start
+```
+
+## Verification
+
+```bash
+npm run verify
+```
+
+This runs strict type checking, unit/component/integration tests, documentation tests, real Electron end-to-end tests, and a 10 MiB search first-page benchmark. Each benchmark round must stay at or under 300 ms. See the [search performance notes](docs/search-performance.md).
+
+Desktop test windows must not steal focus and should stay one layer below the focused window. See the [test window notes](docs/test-window-behavior.md). Ordinary launches do not use that test policy.
+
+## Build
+
+```bash
+npm run build
+npm run package
+npm run make
+```
+
+- `build` produces production assets that Electron can load
+- `package` produces an unpacked Windows x64 application directory
+- `make` produces a Windows installer through Electron Forge
+
+Without a release channel, `make` produces an unsigned installer and in-app updates stay off. Signed release steps are in the [Windows release plan](docs/windows-release.md).
+
+## License and contributing
+
+CongRead is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Product requirements](docs/V1_PRODUCT_REQUIREMENTS.md)
+- [Technical design](docs/V1_TECHNICAL_DESIGN.md)

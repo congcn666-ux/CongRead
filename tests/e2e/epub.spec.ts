@@ -39,7 +39,7 @@ for (const format of ['txt', 'epub'] as const) {
     })))
     const { app, page } = await launchApp(info.outputPath('profile'), source)
     try {
-      await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+      await page.getByRole('button', { name: '选择电子书' }).press('Enter')
       await page.getByRole('button', { name: format === 'txt' ? '打开《分页样书》' : '打开《潮声手记》' }).press('Enter')
       await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
       await page.getByRole('radio', { name: '左右分页' }).press('Enter')
@@ -171,7 +171,7 @@ for (const format of ['txt', 'epub'] as const) {
       await expect(page.getByTestId('reader-page-footer')).toHaveCount(name === '左右分页' ? 1 : 0)
     }
     try {
-      await button('选择 TXT 文件').press('Enter')
+      await button('选择电子书').press('Enter')
       // Import can publish the book before the chapter and search snapshots are ready.
       await expect.poll(() => page.evaluate(async () => {
         const books = await window.congRead.listBooks()
@@ -304,7 +304,7 @@ test('EPUB 2/3 与无封面样本端到端阅读、封面、目录、搜索、�
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
     }, [epub3Path, epub2Path, noCoverPath])
 
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByText('已导入 3 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
     await page.getByRole('button', { name: '关闭结果' }).click()
 
@@ -480,7 +480,7 @@ test('危险样本与资源缺失样本在真实 Electron 沙箱下零脚本执�
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
     }, [hazardousPath, missingImagePath])
 
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByText('已导入 2 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
     await page.getByRole('button', { name: '关闭结果' }).click()
 
@@ -600,7 +600,7 @@ test('6 类非法与异常 EPUB 样本矩阵全部被拒绝且不留下半导入
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
     }, filePaths)
 
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const batchRegion = page.getByRole('region', { name: '批量导入' })
     await expect(batchRegion.getByText('已导入 1 本，重复 0 本，失败 6 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
     await expect(batchRegion.getByText('受 DRM 保护')).toBeVisible()

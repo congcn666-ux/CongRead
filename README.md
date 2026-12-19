@@ -1,20 +1,36 @@
 # CongRead
 
+[中文](README.md) | [English](README.en.md) | [日本語](README.ja.md)
+
+[![CI](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml/badge.svg)](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml)
+
 CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64。可在本地书架导入 TXT、EPUB 和 PDF，按章节、书内搜索结果或书签跳转，关闭后从上次的位置继续阅读。
 
 阅读时可调整字体、字号、行高、段距、正文宽度和对齐方式。TXT 和 EPUB 可在纵向滚动与分页之间切换。按 `Ctrl+I` 进入沉浸模式，按 `F11` 切换全屏。工具栏的键盘按钮可查看快捷键。
 
-当前公开安装包是 `0.2.0` 未签名测试版，不是 `1.0.0` 正式版。正式代码签名和自动更新尚未开通；升级时请重新下载新的安装包。
+当前公开安装包是 `0.5.0` 未签名测试版，不是 `1.0.0` 正式版。正式代码签名和自动更新尚未开通；升级时请重新下载新的安装包。
+
+![书架](docs/images/shelf.png)
+
+![阅读页](docs/images/reader.png)
+
+![笔记](docs/images/notes.png)
 
 ## 安装
 
-1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases)，下载 `CongRead-0.2.0.Setup.exe`。
+1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases)，下载 `CongRead-0.5.0.Setup.exe`。
 2. 运行安装程序。若 Windows 提示“已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。未签名的个人项目经常会遇到这个提示。
 3. 安装完成后从开始菜单打开 CongRead。
 
-也可以下载 `CongRead-win32-x64-0.2.0.zip`，解压后直接运行 `CongRead.exe`。
+也可以下载 `CongRead-win32-x64-0.5.0.zip`，解压后直接运行 `CongRead.exe`。
 
 系统要求：Windows 10 或更高版本的 64 位系统。应用在本地保存导入副本和阅读数据，不需要注册账号。
+
+每个 Release 都会公布安装包的 SHA-256。下载后可在 PowerShell 中核对：
+
+```powershell
+Get-FileHash .\CongRead-0.5.0.Setup.exe -Algorithm SHA256
+```
 
 ## 功能
 
@@ -40,6 +56,14 @@ CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64�
 当前章节会随阅读位置更新，目录内也会显示后台分析状态和可用的取消操作；分析失败、取消或没有章节均可继续阅读正文。
 
 误判的目录项可用旁边的“隐藏”移除，并立即“撤销隐藏”；“管理已隐藏章节”支持分页浏览和逐项恢复。隐藏父卷保留子章，不改变正文或阅读位置；重新分析和重启后保留选择。
+
+## 数据、备份与卸载
+
+- 导入后，应用只读取自己保存的内部副本，不会修改或删除你的原始文件。
+- 阅读进度、书签、笔记、封面和设置保存在当前 Windows 用户的应用数据目录中，通常是 `%APPDATA%\CongRead`。
+- 可在应用内导出本地备份。备份文件不加密，请自行妥善保存。
+- 卸载：打开 Windows“设置 → 应用 → 已安装的应用”，卸载 CongRead。卸载不会删除你的原始书籍。
+- 卸载后，应用数据目录默认仍会保留。如果不再需要阅读记录，可在确认后手动删除该目录。
 
 ## 使用限制
 
@@ -84,7 +108,12 @@ npm run make
 
 应用不会读取远程书籍资源。导入时会在 Electron `userData` 目录保存内部副本；从书架删除只会删除该副本和书架记录，不会修改或删除用户原始文件。
 
-## 设计文档
+## 许可证与贡献
 
+本项目使用 [MIT 许可证](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+- [更新记录](CHANGELOG.md)
+- [贡献说明](CONTRIBUTING.md)
+- [安全问题报告](SECURITY.md)
 - [产品设计需求](docs/V1_PRODUCT_REQUIREMENTS.md)
 - [技术方案](docs/V1_TECHNICAL_DESIGN.md)

@@ -22,6 +22,7 @@ const publicPaths = [
   '.env.example', 'package-lock.json', 'src/main/app.ts', 'docs/tasks/progress.md',
   'tests/fixtures/长夜样书.txt', 'tests/fixtures/legacy-0.1.0/library.json',
   'tests/fixtures/legacy-0.1.0/books/11111111-1111-4111-8111-111111111111/content.txt',
+  'assets/icon.png', 'assets/icon.ico', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png', 'LICENSE',
 ]
 const ignored = execFileSync('git', ['-c', 'core.excludesFile=', 'check-ignore', '--no-index', '--stdin', '-z'], {
   cwd, encoding: 'utf8', input: [...privatePaths, ...publicPaths, ''].join('\0'),

@@ -34,7 +34,7 @@ test('真实目录 IPC 跨页定位，隐藏后拒绝旧修订并定位到可见
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《目录导航样本》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('Expected one imported fixture book')

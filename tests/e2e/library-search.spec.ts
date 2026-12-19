@@ -50,7 +50,7 @@ test('全书库搜索统一命中 7 类内容、筛选分组、按类型跳转�
     await app.evaluate(({ dialog }, paths) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
     }, [file1, file2])
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('heading', { name: '星河志' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('heading', { name: '山居记' })).toBeVisible({ timeout: 15_000 })
 

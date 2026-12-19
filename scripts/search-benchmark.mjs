@@ -42,7 +42,7 @@ async function run() {
     })
     if (runtime.isPackaged !== packaged || runtime.asar !== packaged) throw new Error('Unexpected benchmark runtime')
     const page = await app.firstWindow(); page.setDefaultTimeout(30_000)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await page.getByRole('button', { name: '打开《合成性能样本》' }).waitFor({ state: 'visible' })
     const book = await page.evaluate(async () => {
       const result = await window.congRead.listBooks()

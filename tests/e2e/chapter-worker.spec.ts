@@ -79,7 +79,7 @@ test('真实应用导入自动确认章节待办，目录事务与重启后阅�
   }
   let { app, page } = await launch()
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     expect(books.ok).toBe(true)
@@ -122,7 +122,7 @@ test('真实应用重启补建无待办清单的旧书目录，不阻断阅读',
   }
   let { app, page } = await launch()
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('书籍导入失败')

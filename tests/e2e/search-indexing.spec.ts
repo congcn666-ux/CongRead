@@ -34,7 +34,7 @@ test('真实应用导入后由索引线程发布独立缓存，重启后仍可�
   const userData = info.outputPath('user-data')
   let { app, page } = await launch(userData)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     await page.getByRole('button', { name: '打开《长夜样书》' }).click()
     const book = await page.evaluate(async () => {
@@ -157,7 +157,7 @@ test('缓存目录不可用只使索引失败，窗口和书籍阅读仍正常',
   await files.writeFile(blocked, 'preserve unknown file')
   const { app, page } = await launch(userData)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await page.getByRole('button', { name: '打开《长夜样书》' }).click()
     await expect(page.getByTestId('reader-scroll')).toBeVisible()
     const state = await page.evaluate(() => new Promise<string>((resolve) => {
@@ -199,7 +199,7 @@ for (const state of ['missing', 'garbage', 'postings', 'stale-title'] as const) 
     const userData = info.outputPath('maintenance-user-data')
     let { app, page } = await launch(userData)
     try {
-      await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+      await page.getByRole('button', { name: '选择电子书' }).click()
       await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
       const book = await page.evaluate(async () => {
         const books = await window.congRead.listBooks()
@@ -252,7 +252,7 @@ test('真实重启遇到未知 sidecar 保留失败而不退出，书籍仍可�
   const userData = info.outputPath('sidecar-user-data')
   let { app, page } = await launch(userData)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     const bookId = await page.evaluate(async () => {
       const books = await window.congRead.listBooks()
@@ -281,11 +281,11 @@ test('真实重启逐书隔离：一书未知日志失败，另一书仍自动�
   await files.writeFile(secondSource, '第二本书的独立正文。离线阅读测试。')
   let { app, page } = await launch(userData)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《长夜样书》' })).toBeVisible()
     // Change only the existing explicit E2E dialog fixture, not a production filesystem capability.
     await app.evaluate((_main, filename) => { process.env.CONGREAD_E2E_IMPORT_PATH = filename }, secondSource)
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《第二本书》' })).toBeVisible()
     const books = await page.evaluate(async () => {
       const result = await window.congRead.listBooks()

@@ -19,7 +19,7 @@ async function launch(userData: string): Promise<{ app: ElectronApplication; pag
 async function seedPending(userData: string) {
   const { app, page } = await launch(userData)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()
   } finally { await app.close() }
   const database = new DatabaseSync(path.join(userData, 'congread.sqlite'), { readOnly: true })

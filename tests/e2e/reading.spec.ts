@@ -49,7 +49,7 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await expect(themeDialog).toBeHidden()
   await expect(themeButton).toBeFocused()
 
-  await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+  await page.getByRole('button', { name: '选择电子书' }).click()
   await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()
   await page.getByRole('button', { name: '打开《长夜样书》' }).click()
   await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()

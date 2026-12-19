@@ -19,7 +19,7 @@ test('书架备份、异库预览、取消、确认与重启读取', async ({}, 
   let app = await launch('source')
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await expect(page.getByRole('heading', { name: '南山' })).toBeVisible()
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath })

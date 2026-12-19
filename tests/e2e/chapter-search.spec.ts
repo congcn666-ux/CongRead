@@ -31,7 +31,7 @@ test('实际导入与重启返回17章准确起点，隐藏后修复，删除后
   await files.mkdir(path.dirname(source), { recursive: true }); await files.writeFile(source, text)
   let { app, page } = await launch(userData, source)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('Cannot read fixture book')
@@ -77,7 +77,7 @@ test('重启精确修复自洽损坏章节缓存并保留原字节与目录事�
   await files.mkdir(path.dirname(source), { recursive: true }); await files.writeFile(source, text)
   let { app, page } = await launch(userData, source)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('Cannot read fixture book')
@@ -144,7 +144,7 @@ test('目录重建提交失败保留旧代次及全部目录行，修复后重�
   const filename = path.join(userData, 'congread.sqlite')
   let { app, page } = await launch(userData, source)
   try {
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await expect(page.getByRole('button', { name: '打开《章节搜索样本》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('Cannot read fixture book')

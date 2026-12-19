@@ -63,7 +63,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     if (showTrash || showStats || showSearch || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
-      else setError('未收到本地文件，请拖入 TXT 文件或文件夹。')
+      else setError('未收到本地文件，请拖入电子书或文件夹。')
     })
   }, [showTrash, showStats, showSearch, editing, details, loading, importBook, setError])
   useEffect(() => {
@@ -93,7 +93,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
   }, [books, data, query])
 
   const confirmDelete = async (book: Book) => {
-    if (window.confirm(`从书架删除《${book.title}》？\n\n原始 TXT 文件不会被删除。`)) {
+    if (window.confirm(`从书架删除《${book.title}》？\n\n原始文件不会被删除。`)) {
       const request = await deleteBook(book.id)
       if (request) setUndo({ title: book.title, request })
     }
@@ -180,7 +180,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
           <UpdateSettingsDialog />
           <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
-            {loading ? '处理中…' : '导入 TXT'}
+            {loading ? '处理中…' : '导入电子书'}
           </button>
         </div>
       </header>
@@ -202,9 +202,9 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
         <section className="empty-state">
           <div className="book-mark" aria-hidden="true">读</div>
           <h2>书架还是空的</h2>
-          <p>导入一本本地 TXT，安静地开始阅读。</p>
+          <p>导入本地 TXT、EPUB 或 PDF，安静地开始阅读。</p>
           <button className="secondary-button" type="button" onClick={() => void importBook()}>
-            选择 TXT 文件
+            选择电子书
           </button>
         </section>
       ) : (

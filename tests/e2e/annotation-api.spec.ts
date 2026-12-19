@@ -27,7 +27,7 @@ test('公开批注接口保留重叠范围、拒绝过期编辑并在重启后�
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: '打开《重叠批注》' }).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('读取样书失败')

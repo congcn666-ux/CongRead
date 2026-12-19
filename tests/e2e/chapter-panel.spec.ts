@@ -28,7 +28,7 @@ async function launch(userData: string, source: string) {
 }
 
 async function importFixture(page: Page) {
-  await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+  await page.getByRole('button', { name: '选择电子书' }).click()
   await expect(page.getByRole('button', { name: '打开《目录面板样书》' })).toBeVisible()
   const books = await page.evaluate(() => window.congRead.listBooks())
   if (!books.ok || books.value.length !== 1) throw new Error('Expected one imported book')

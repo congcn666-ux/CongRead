@@ -20,7 +20,7 @@ test('书内搜索可键盘提交、换词与关闭，窄窗口可用并保持�
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1080, 800))
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const open = page.getByRole('button', { name: '打开《AbC 搜索面板》' })
     await open.waitFor()
     const imported = await page.evaluate(() => window.congRead.listBooks())

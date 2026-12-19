@@ -11,7 +11,7 @@ export function useShelfDrop(busy: boolean) {
     event.preventDefault()
     const files = event.dataTransfer.types.includes('Files')
     event.dataTransfer.dropEffect = files && !busy ? 'copy' : 'none'
-    setHint(busy ? '请等待当前操作完成' : files ? '松开以导入 TXT 文件或文件夹' : '请拖入本地文件或文件夹')
+    setHint(busy ? '请等待当前操作完成' : files ? '松开以导入电子书或文件夹' : '请拖入本地文件或文件夹')
   }
   return {
     handlers: {

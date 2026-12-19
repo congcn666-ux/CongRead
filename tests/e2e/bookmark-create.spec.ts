@@ -29,7 +29,7 @@ test('窄窗键盘在当前阅读位置添加书签，并在并发请求和重�
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     const open = page.getByRole('button', { name: `打开《${title}》` })
     await open.waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())

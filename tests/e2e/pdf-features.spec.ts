@@ -28,7 +28,7 @@ test('PDF 隔离混合动作，仅允许书内链接通过键盘翻页', async (
     const initialUrl = page.url()
     const requests: string[] = []
     page.on('request', request => { if (request.url().includes('example.invalid')) requests.push(request.url()) })
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     await page.getByRole('button', { name: '打开《mixed-actions》' }).click()
     const frame = page.locator('.pdf-page-frame[data-page-index="0"]')
     const link = frame.getByRole('button', { name: '跳转到第 2 页' })
@@ -60,7 +60,7 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
     const page = await firstApp.firstWindow()
     await page.getByRole('heading', { name: 'CongRead', exact: true }).waitFor()
 
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     await page.getByRole('button', { name: '打开《harbor-outline》' }).click()
 
     const indicator = page.getByTestId('pdf-page-indicator')
@@ -163,7 +163,7 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
 
     // 返回书架导入扫描型 PDF 并验证搜索降级提示
     await page.getByRole('button', { name: /书架/ }).click()
-    await page.getByRole('button', { name: '导入 TXT' }).click()
+    await page.getByRole('button', { name: '导入电子书' }).click()
     await page.getByRole('button', { name: '打开《harbor-scan》' }).click()
     await expect(page.getByTestId('pdf-page-indicator')).toHaveText('第 1 / 1 页')
     await expect(page.getByTestId('pdf-scanned-notice')).toContainText('不提供 OCR')

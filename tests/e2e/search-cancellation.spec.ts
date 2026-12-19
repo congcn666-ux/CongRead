@@ -18,7 +18,7 @@ test('真实可取消查询隔离旧请求与页面重载，取消后可继续�
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await page.getByRole('button', { name: '打开《可取消查询样书》' }).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('Expected one cancellation fixture book')

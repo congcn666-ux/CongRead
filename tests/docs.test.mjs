@@ -51,8 +51,24 @@ const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
 if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
 }
-for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.2.0.Setup.exe', '自动更新尚未开通']) {
+for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.0.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md']) {
   if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
+}
+for (const [file, markers] of [
+  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'CongRead-0.5.0.Setup.exe', 'Automatic updates are not enabled']],
+  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', 'CongRead-0.5.0.Setup.exe', '自動更新']],
+]) {
+  const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
+  for (const marker of markers) {
+    if (!translated.includes(marker)) throw new Error(`${file} 缺少当前公开说明：${marker}`)
+  }
+}
+for (const requiredFile of ['LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
+  if (!existsSync(path.join(repositoryRoot, requiredFile))) throw new Error(`缺少公开项目文件：${requiredFile}`)
+}
+const packageManifest = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
+if (packageManifest.version !== '0.5.0' || packageManifest.license !== 'MIT') {
+  throw new Error('package.json 未声明 0.5.0 与 MIT 许可证')
 }
 if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
   throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')

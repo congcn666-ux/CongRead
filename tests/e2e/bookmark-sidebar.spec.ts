@@ -40,7 +40,7 @@ test('在真实阅读器中打开书签、跳转并删除失效条目，关闭�
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1060, 720))
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await open(page).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('Expected a single imported book')
@@ -132,7 +132,7 @@ test('书籍软删除期间书签保留，恢复后在真实阅读器中仍可�
   let annotationId: string
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await chooseBook(page).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok || books.value.length !== 1) throw new Error('Expected the imported fixture book')

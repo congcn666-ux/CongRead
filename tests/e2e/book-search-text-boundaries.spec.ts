@@ -44,7 +44,7 @@ test('正文保全特殊换行和跨1500单位表情，公共搜索Locator可精
     expect(await app.evaluate(({ app }) => ({ packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar') })))
       .toEqual({ packaged, asar: packaged })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1080, 800))
-    await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+    await page.getByRole('button', { name: '选择电子书' }).click()
     await page.getByRole('button', { name: `打开《${title}》` }).waitFor()
     const imported = await page.evaluate(() => window.congRead.listBooks())
     if (!imported.ok || imported.value.length !== 1) throw new Error('Expected one Unicode fixture book')

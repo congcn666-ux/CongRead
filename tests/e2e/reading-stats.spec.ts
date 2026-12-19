@@ -18,7 +18,7 @@ test('在统计页切换期间并查看本地阅读汇总，返回书架后恢�
   const initial = await launch()
   try {
     const page = await initial.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await expect(page.getByRole('heading', { name: '山行' })).toBeVisible()
     expect(await page.evaluate(() => window.congRead.stats.summary({ range: 'all' })))
       .toEqual({ ok: true, value: { days: [], books: [], streak: 0, seconds: 0, characters: 0 } })

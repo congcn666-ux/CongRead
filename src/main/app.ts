@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
@@ -50,6 +51,15 @@ if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
 
 const writeStorageLog = createStorageLogger()
 
+function resolveAppIcon(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(app.getAppPath(), 'assets', 'icon.ico'),
+    path.join(__dirname, '../../assets/icon.ico'),
+  ]
+  return candidates.find((candidate) => existsSync(candidate))
+}
+
 async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: () => void): Promise<void> {
   const reader = await settings.get().catch(() => null)
   const theme = reader?.themeMode ?? DEFAULT_THEME_MODE
@@ -63,6 +73,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
     minHeight: 560,
     backgroundColor: canvas[palette],
     title: 'CongRead',
+    icon: resolveAppIcon(),
     autoHideMenuBar: true,
     ...backgroundTestWindowOptions(),
     webPreferences: {

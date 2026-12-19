@@ -21,7 +21,7 @@ async function launch(data: string, source: string) {
   } catch (error) { await app.close(); throw error }
 }
 async function importFixture(page: Page, count: number) {
-  await page.getByRole('button', { name: '选择 TXT 文件' }).click()
+  await page.getByRole('button', { name: '选择电子书' }).click()
   await page.getByRole('button', { name: `打开《${title}》` }).waitFor()
   const books = await page.evaluate(() => window.congRead.listBooks())
   if (!books.ok || books.value.length !== 1) throw new Error('Expected one imported fixture')

@@ -22,7 +22,7 @@ test('从批注列表编辑笔记、跳回原文并确认删除', async ({}, inf
   } })
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
     const reader = page.getByTestId('reader-scroll')
     const row = reader.getByText(line, { exact: true })

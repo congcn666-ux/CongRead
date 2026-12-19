@@ -94,7 +94,7 @@ for (const mode of ['dark', 'sepia', 'light', 'system'] as const) {
       await expect(dialog).toHaveCSS('background-color', palette.surface)
       await page.screenshot({ path: info.outputPath('shelf-dialog.png') })
       await dialog.getByRole('button', { name: '关闭' }).press('Enter')
-      await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+      await page.getByRole('button', { name: '选择电子书' }).press('Enter')
       await expect(page.getByRole('region', { name: '后台任务' })).toHaveCSS('background-color', palette.surface)
       await page.getByRole('button', { name: '打开《长夜样书》' }).press('Enter')
       await expect(page.locator('.reader-page')).toHaveCSS('background-color', palette.paper)

@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to CongRead are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- Public unsigned Windows x64 preview with TXT, EPUB, and PDF reading.
+- Chapter navigation, in-book search, library search, bookmarks, notes, export, categories, tags, covers, trash, reading statistics, backup and restore.
+- Vertical scrolling and pagination for TXT and EPUB, plus themes and typography controls.
+
+### Notes
+
+- This build is not code-signed. Windows may show an unknown publisher warning.
+- Automatic updates are disabled until a signed 1.0.0 release is available.
+- The previous public preview was tagged `v0.2.0-preview`.
+
+## [0.2.0-preview] - 2026-12-19
+
+### Added
+
+- First public unsigned installer and portable ZIP.

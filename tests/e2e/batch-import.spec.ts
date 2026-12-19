@@ -31,9 +31,9 @@ test('文件选择器允许多选，取消不导入，重复和缺失项不会�
         return { canceled: false, filePaths: paths }
       }) as typeof dialog.showOpenDialog
     }, files)
-    const pick = page.getByRole('button', { name: '选择 TXT 文件' })
+    const pick = page.getByRole('button', { name: '选择电子书' })
     await pick.press('Enter')
-    await expect(page.getByRole('button', { name: '导入 TXT', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: '导入电子书', exact: true })).toBeEnabled()
     await expect(page.getByText('书架还是空的')).toBeVisible()
     await pick.press('Enter')
     await expect(page.getByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
@@ -141,7 +141,7 @@ test('首项发布后取消其余书籍，重启时核对未结算条目且不�
       })
       observer.observe(document.body, { subtree: true, childList: true })
     })
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await expect(page.getByRole('button', { name: '关闭结果' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error(books.error.message)

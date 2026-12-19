@@ -23,7 +23,7 @@ test('移动原文件后预览 BIG5，取消保留旧正文，确认后切换并
   try {
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(packaged)
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await expect(page.getByRole('button', { name: '打开《编码样书》' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('无法读取样书')
@@ -153,7 +153,7 @@ test('多语言 UTF-8 取消后跨 GB18030 往返，缺少原始字节的旧书�
   let directory: string
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: '选择 TXT 文件' }).press('Enter')
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     await page.getByRole('button', { name: '打开《多语言》' }).waitFor()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('无法读取编码样书')

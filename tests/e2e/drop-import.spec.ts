@@ -22,7 +22,7 @@ test('原生文件和目录混合拖入书架后使用批量导入结果', async
     env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: '' } })
   try {
     const page = await app.firstWindow()
-    await expect(page.getByRole('button', { name: '选择 TXT 文件' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '选择电子书' })).toBeVisible()
     const denied = await page.evaluate(async forged => {
       const data = new DataTransfer()
       data.items.add(new File(['脚本正文'], '伪造.txt'))
@@ -35,7 +35,7 @@ test('原生文件和目录混合拖入书架后使用批量导入结果', async
     const drag = { x: 100, y: 230, data: { items: [], files: [file, folder, unsupported], dragOperationsMask: 1 } }
     await session.send('Input.dispatchDragEvent', { type: 'dragEnter', ...drag })
     await session.send('Input.dispatchDragEvent', { type: 'dragOver', ...drag })
-    await expect(page.getByText('松开以导入 TXT 文件或文件夹')).toBeVisible()
+    await expect(page.getByText('松开以导入电子书或文件夹')).toBeVisible()
     await session.send('Input.dispatchDragEvent', { type: 'drop', ...drag })
     await expect(page.getByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
     await expect(page.getByText('不支持此格式')).toBeVisible()
