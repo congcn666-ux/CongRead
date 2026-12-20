@@ -92,6 +92,8 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
   const [limit, setLimit] = useState(36)
+  const [selecting, setSelecting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>([])
   const changeQuery = (next: ShelfQuery) => {
     setQuery(next)
     setLimit(36)
@@ -101,6 +103,22 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
     const byId = new Map(books.map(book => [book.id, book]))
     return queryShelf(books.map(book => data.books.get(book.id)!), query).map(row => byId.get(row.id)!)
   }, [books, data, query])
+  const visibleKey = visible.map(book => book.id).join('\n')
+  useEffect(() => {
+    if (!selecting) return
+    const allowed = new Set(visible.map(book => book.id))
+    setSelectedIds(ids => {
+      const next = ids.filter(id => allowed.has(id))
+      return next.length === ids.length ? ids : next
+    })
+  }, [selecting, visible, visibleKey])
+  const toggleSelected = (bookId: string) => {
+    setSelectedIds(ids => ids.includes(bookId) ? ids.filter(id => id !== bookId) : [...ids, bookId])
+  }
+  const stopSelecting = () => {
+    setSelecting(false)
+    setSelectedIds([])
+  }
 
   const confirmDelete = async (book: Book) => {
     if (window.confirm(`从书架删除《${book.title}》？\n\n原始文件不会被删除。`)) {
@@ -240,7 +258,14 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
           <div className="section-heading">
             <h2>我的书架</h2>
             <span aria-live="polite">{visible.length === books.length ? '' : visible.length + ' / '}{books.length} 本</span>
+            {!selecting && <button className="secondary-button shelf-select-toggle" type="button"
+              onClick={() => setSelecting(true)}>选择</button>}
           </div>
+          {selecting && <div className="shelf-selection" role="group" aria-label="批量选择">
+            <span role="status" aria-label="选择状态">已选 {selectedIds.length} 本</span>
+            <button className="secondary-button" type="button" onClick={() => setSelectedIds(visible.map(book => book.id))}>全选当前结果</button>
+            <button className="secondary-button" type="button" onClick={stopSelecting}>取消选择</button>
+          </div>}
           {failed && <div className="shelf-error" role="alert">未能读取书架分类。<button className="secondary-button" onClick={reload}>重试</button></div>}
           {data && <ShelfFilters query={query} tags={data.tags} onChange={changeQuery} />}
           {!visible.length && <p className="shelf-empty" role="status">没有符合条件的书籍</p>}
@@ -249,7 +274,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
               const record = data?.books.get(book.id)
               const names = record?.tagIds.map(id => data?.tags.get(id)?.name).filter(Boolean).join(' · ')
               return (
-                <article className="book-card" key={book.id}>
+                <article className={selectedIds.includes(book.id) ? 'book-card is-selected' : 'book-card'} key={book.id}>
                   <button
                     className="book-open"
                     type="button"
@@ -269,6 +294,11 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
                     </div>
                   </button>
                   {record && <div className="book-organization">
+                    {selecting && <label className="book-select">
+                      <input type="checkbox" checked={selectedIds.includes(book.id)}
+                        aria-label={`选择《${book.title}》`}
+                        onChange={() => toggleSelected(book.id)} />
+                    </label>}
                     <strong>{statusLabels[record.status]}</strong>
                     <span title={names}>{names || '无标签'}</span>
                     <button type="button" className="toolbar-button" aria-label={'书籍信息《' + book.title + '》'}

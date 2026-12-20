@@ -169,6 +169,32 @@ describe('应用关键组件流程', () => {
     expect(screen.getAllByRole('article')).toHaveLength(36)
   })
 
+  it('批量选择在筛选切换后只保留当前结果', async () => {
+    const books = [
+      { ...book, id: 'finished', title: '已读样书' },
+      { ...book, id: 'unread-a', title: '未读甲' },
+      { ...book, id: 'unread-b', title: '未读乙' },
+    ]
+    const api = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: books }) })
+    vi.mocked(api.library.shelfPage).mockResolvedValue({ ok: true, value: { items: [
+      { ...books[0]!, author: null, percentage: 100, status: 'finished', tagIds: [], lastReadAt: null },
+      { ...books[1]!, author: null, percentage: 0, status: 'unread', tagIds: [], lastReadAt: null },
+      { ...books[2]!, author: null, percentage: 0, status: 'unread', tagIds: [], lastReadAt: null },
+    ], nextCursor: null } })
+    window.congRead = api
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: '选择' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择《已读样书》' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择《未读甲》' }))
+    expect(screen.getByRole('status', { name: '选择状态' })).toHaveTextContent('已选 2 本')
+    fireEvent.click(screen.getByRole('button', { name: '已读' }))
+    expect(screen.getByRole('status', { name: '选择状态' })).toHaveTextContent('已选 1 本')
+    expect(screen.getByRole('checkbox', { name: '选择《已读样书》' })).toBeChecked()
+    fireEvent.click(screen.getByText('清除条件'))
+    expect(screen.getByRole('checkbox', { name: '选择《未读甲》' })).not.toBeChecked()
+    expect(screen.getByRole('status', { name: '选择状态' })).toHaveTextContent('已选 1 本')
+  })
+
   it('依次保存快捷字号，迟到结果只更新自己的字段且连续失败恢复已保存字号', async () => {
     type SaveResult = Awaited<ReturnType<CongReadApi['updateSettings']>>
     let resolveFirst!: (result: SaveResult) => void
