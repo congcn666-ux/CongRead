@@ -1,4 +1,5 @@
 .stats-page {
+  container: stats / size;
   height: 100%;
   overflow: auto;
   padding: clamp(18px, 4vh, 40px) clamp(16px, 6vw, 84px);
@@ -93,4 +94,11 @@
   .reading-trend { padding: 14px; }
   .reading-bars button small { font-size: 10px; }
   .stats-book { gap: 6px; }
+}
+/* The task panel can reduce available height without resizing the window. */
+@container stats (max-height: 400px) {
+  .stats-content > header { margin: 2px 0 8px; }
+  .reading-totals { padding-block: 8px; margin-bottom: 8px; }
+  .reading-trend { padding-block: 8px; }
+  .reading-bars { height: clamp(64px, 24cqh, 92px); margin-top: 8px; }
 }

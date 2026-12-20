@@ -130,6 +130,11 @@ test('在统计页切换期间并查看本地阅读汇总，返回书架后恢�
     })).toBe(true)
     await expect(trend).toBeInViewport({ ratio: 1 })
     await page.screenshot({ path: info.outputPath('stats-narrow.png') })
+    // Reserve additional vertical space for the background task panel.
+    await main.evaluate(el => { el.style.maxHeight = '350px' })
+    await page.screenshot({ path: info.outputPath('stats-compact.png') })
+    await expect(trend).toBeInViewport({ ratio: 1 })
+    await main.evaluate(el => { el.style.removeProperty('max-height') })
     await recent.press('Enter')
     await expect(main.getByText('6 分钟', { exact: true })).toBeVisible()
     const clear = main.getByRole('button', { name: '清除统计', exact: true })

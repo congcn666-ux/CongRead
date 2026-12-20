@@ -99,8 +99,9 @@ for (const format of ['txt', 'epub'] as const) {
       expect(images).toBe(format === 'epub' ? 1 : 0)
       await expect(next).toBeDisabled()
       await scroll.press('PageDown')
-      for (const start of starts.reverse()) {
-        expect(await scroll.evaluate(el => el.scrollTop)).toBe(start)
+      for (let current = total; current > 0; current--) {
+        await expect(page.getByTestId('reader-page-footer')).toContainText(`第 ${current} / ${total} 页`)
+        await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(starts[current - 1])
         await scroll.press('PageUp')
       }
       await expect(prev).toBeDisabled()
