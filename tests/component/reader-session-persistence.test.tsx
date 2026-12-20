@@ -708,4 +708,55 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     expect(api.updateProgress).toHaveBeenCalledTimes(1)
     expect(api.updateProgress).toHaveBeenLastCalledWith({ bookId: mismatchedBook.id, anchorOffset: 0 })
   })
+
+  it('TXT 段首非零锚点续读在虚拟列表测量导致的被动滚动期间保留原锚点', async () => {
+    const multiParagraphText = '第一段海风轻拂。\n\n第二段远处的灯塔在暮色中亮起。'
+    const secondParagraphOffset = multiParagraphText.indexOf('第二段')
+    const resumedBook: Book = {
+      ...BOOK_A,
+      contentLength: multiParagraphText.length,
+      progress: {
+        anchorOffset: secondParagraphOffset,
+        percentage: 50,
+        updatedAt: '2026-12-20T00:10:00.000Z',
+      },
+    }
+    const rafQueue: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined)
+    try {
+      useAppStore.setState({ selectedBookId: resumedBook.id, books: [resumedBook] })
+      const api = setupMockApi({
+        readBook: vi.fn().mockResolvedValue({ ok: true, value: { book: resumedBook, text: multiParagraphText } }),
+      })
+
+      render(<ReaderPage onOpenTheme={() => undefined} />)
+      await screen.findByRole('heading', { name: resumedBook.title })
+      const reader = screen.getByTestId('reader-scroll')
+      attachScrollGeometry(reader)
+
+      // 执行初始定位 rAF，使非零段首进入多帧精定位阶段
+      await act(async () => {
+        const first = rafQueue.shift()
+        first?.(16)
+      })
+      expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(2, { align: 'start' })
+
+      // 模拟虚拟列表测量完成引起的被动滚动漂移，尚未发生真实用户输入
+      reader.scrollTop = 240
+      fireEvent.scroll(reader)
+
+      await act(async () => { await runCloseFlush() })
+      expect(api.updateProgress).toHaveBeenCalledWith({
+        bookId: resumedBook.id,
+        anchorOffset: secondParagraphOffset,
+      })
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
+  })
 })

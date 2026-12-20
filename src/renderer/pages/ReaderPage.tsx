@@ -501,8 +501,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const revision = scrollRevisionRef.current
     const frame = requestAnimationFrame(() => {
       if (scrollRevisionRef.current !== revision || progressController.getActiveBookId() !== content.book.id) return
-      if (anchor !== blocks[index].startOffset) positionAt(anchor, revision)
-      else virtualizer.scrollToIndex(index, { align: 'start' })
+      if (anchor > 0) {
+        reflowRevisionRef.current = revision
+        positionAt(anchor, revision)
+      } else {
+        virtualizer.scrollToIndex(index, { align: 'start' })
+      }
     })
     return () => cancelAnimationFrame(frame)
   }, [blocks, content, virtualizer, progressController, selectedBookId, positionAt])
