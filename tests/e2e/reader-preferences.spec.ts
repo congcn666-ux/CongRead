@@ -280,3 +280,98 @@ test('Q25-04 重置单书偏好后立即恢复继承全局，且后续全局变�
     await second.app.close()
   }
 })
+
+test('Q25-05 连续切换主题、单书字号宽度、左右分页与重置继承，原句位置持续保持可见', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  const file = info.outputPath('偏好位置保持样书.txt')
+  const shotDir = path.join(root, 'out', 'q25-05')
+  const marker = '【偏好锚点原句】潮水退去后露出青石阶上的潮汐刻痕。'
+  const filler = '海风沿着长堤轻轻吹过，灯塔的微光落在深蓝色海面上。\n\n'.repeat(65)
+  const text = `第一章 前段\n\n${filler}${marker}\n\n${filler}`
+  await mkdir(info.outputDir, { recursive: true })
+  await mkdir(shotDir, { recursive: true })
+  await writeFile(file, text, 'utf8')
+
+  const { app, page } = await launchApp(profile, file)
+  try {
+    await page.getByRole('button', { name: '选择电子书' }).click()
+    await page.getByRole('button', { name: '打开《偏好位置保持样书》' }).waitFor()
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok || !books.value.length) throw new Error('导入失败')
+    const anchorOffset = text.indexOf(marker)
+    expect(anchorOffset).toBeGreaterThan(1500)
+    expect(await page.evaluate(
+      ({ bookId, anchorOffset }) => window.congRead.updateProgress({ bookId, anchorOffset }),
+      { bookId: books.value[0]!.id, anchorOffset },
+    )).toMatchObject({ ok: true })
+
+    await page.getByRole('button', { name: '打开《偏好位置保持样书》' }).click()
+    const scroll = page.getByTestId('reader-scroll')
+    const anchorRow = scroll.getByText(marker, { exact: true })
+    const topOffset = () => anchorRow.evaluate((el) => {
+      const container = el.closest('[data-testid="reader-scroll"]')!
+      const textNode = el.firstChild
+      if (textNode instanceof Text && textNode.length > 0) {
+        const range = document.createRange()
+        range.setStart(textNode, 0)
+        range.setEnd(textNode, 1)
+        return Math.abs(range.getBoundingClientRect().top - container.getBoundingClientRect().top)
+      }
+      return Math.abs(el.getBoundingClientRect().top - container.getBoundingClientRect().top)
+    })
+
+    await expect(anchorRow).toBeInViewport({ timeout: 10_000 })
+    await expect.poll(topOffset).toBeLessThan(12)
+
+    // 1. 切换深色主题，原句位置保持不变
+    await page.getByRole('button', { name: '主题' }).click()
+    await page.getByRole('radio', { name: '深色' }).click()
+    await page.getByRole('button', { name: '关闭' }).click()
+    await expect(anchorRow).toBeInViewport()
+    await expect.poll(topOffset).toBeLessThan(12)
+
+    // 2. 设置单书覆盖（楷体 / 26px / 560px 宽度），重排后原句首字仍在视口顶部附近
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    const panel = page.getByRole('region', { name: '正文排版' })
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByLabel('字体').fill('KaiTi')
+    await panel.getByLabel('字号').fill('26')
+    await panel.getByLabel('正文宽度').fill('560')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+    await expect(anchorRow).toBeInViewport({ timeout: 10_000 })
+    await expect.poll(topOffset).toBeLessThan(4)
+    await page.screenshot({ path: path.join(shotDir, 'after-book-override.png') })
+
+    // 3. 切换为单书左右分页模式，原句首字位于当前分页视口内完整可见
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByRole('radio', { name: '左右分页' }).click()
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+    await expect(anchorRow).toBeInViewport({ timeout: 10_000 })
+    await expect.poll(() => anchorRow.evaluate((el) => {
+      const container = el.closest('[data-testid="reader-scroll"]')!
+      const cRect = container.getBoundingClientRect()
+      const textNode = el.firstChild
+      const rRect = textNode instanceof Text && textNode.length > 0
+        ? (() => {
+            const range = document.createRange()
+            range.setStart(textNode, 0)
+            range.setEnd(textNode, Math.min(textNode.length, 6))
+            return range.getBoundingClientRect()
+          })()
+        : el.getBoundingClientRect()
+      return rRect.top >= cRect.top - 2 && rRect.bottom <= cRect.bottom + 2
+    }), { timeout: 10_000 }).toBe(true)
+    await page.screenshot({ path: path.join(shotDir, 'after-paged-mode.png') })
+
+    // 4. 点击“恢复继承全局”（回到默认字体 20px / 760px / 纵向滚动），原句首字仍停留在视口顶部
+    await panel.getByRole('button', { name: '恢复继承全局', exact: true }).click()
+    await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
+    await expect(anchorRow).toBeInViewport({ timeout: 10_000 })
+    await expect.poll(topOffset).toBeLessThan(4)
+    await page.screenshot({ path: path.join(shotDir, 'after-reset-position.png') })
+  } finally {
+    await app.close()
+  }
+})
