@@ -205,3 +205,29 @@ test('Q18 核对读屏控件名称及导入错误的即时播报属性', async (
     await app.close()
   }
 })
+
+test('Q18 高对比度下筛选选中状态独立于键盘焦点', async ({}, info) => {
+  const { txt, launch } = await setup(info)
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('button', { name: '选择电子书' }).waitFor()
+    await page.emulateMedia({ forcedColors: 'active' })
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, txt)
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+    const filter = page.getByRole('button', { name: '未读', exact: true })
+    await filter.press('Enter')
+    await expect(filter).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Shift+Tab')
+    await expect(filter).not.toBeFocused()
+    await page.screenshot({ path: path.join(root, 'out/q18-03/selected.png') })
+    const focused = page.locator(':focus-visible')
+    await expect(focused).toBeInViewport()
+    await expect(focused).not.toHaveCSS('outline-style', 'none')
+    await expect(filter).toHaveCSS('text-decoration-line', 'underline')
+  } finally {
+    await app.close()
+  }
+})

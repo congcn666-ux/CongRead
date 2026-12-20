@@ -872,6 +872,10 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 @keyframes task-progress-slide { from { width: 18%; transform: translateX(-10%); } to { width: 52%; transform: translateX(150%); } }
 
 @media (forced-colors: active) {
+  .shelf-filters button[aria-pressed=true], .reading-mode-group button[aria-checked=true] {
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
   ::selection { color: HighlightText; background-color: Highlight; }
   .text-block::highlight(congread-search-match) { color: CanvasText; background-color: Canvas; text-decoration: underline; }
   .text-block::highlight(congread-search-current) { color: HighlightText; background-color: Highlight; }
