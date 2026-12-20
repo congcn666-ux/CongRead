@@ -43,7 +43,7 @@ interface AppState extends ReaderSettings {
   error: string | null
   initialize(): Promise<void>
   batch: Batch | null
-  importBook(source?: 'folder' | 'drop'): Promise<void>
+  importBook(source?: 'folder' | 'drop' | 'sample'): Promise<void>
   cancelBatch(): Promise<void>
   dismissBatch(): void
   openBook(bookId: string): void

@@ -304,14 +304,14 @@ const api: CongReadApi = Object.freeze({
   ...v1Api,
   onFileDrop: drop.subscribe,
   listBooks: () => ipcRenderer.invoke(IPC_CHANNELS.listBooks),
-  chooseAndImportBook: async (source?: 'folder' | 'drop') => {
+  chooseAndImportBook: async (source?: 'folder' | 'drop' | 'sample') => {
     if (source === 'drop') {
       const paths = drop.consume()
       if (paths?.length) return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, 'drop', paths)
       return { ok: false, error: { code: 'INVALID_REQUEST', message: '没有可导入的拖放文件。' } }
     }
     if (source === undefined) return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook)
-    if (source === 'folder') return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, source)
+    if (source === 'folder' || source === 'sample') return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, source)
     return { ok: false, error: { code: 'INVALID_REQUEST', message: '导入来源无效。' } }
   },
   batchReport: (id: string, action: 'copy' | 'save') => ipcRenderer.invoke(IPC_CHANNELS.batchReport, id, action),

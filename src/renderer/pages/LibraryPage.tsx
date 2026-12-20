@@ -252,6 +252,9 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
           <button className="primary-button" type="button" onClick={() => void importBook()}>
             选择电子书
           </button>
+          <button className="sample-book" type="button" onClick={() => void importBook('sample')}>
+            添加离线示例《过桥的风》
+          </button>
         </section>
       ) : (
         <section aria-label="我的书架">

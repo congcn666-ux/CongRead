@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { writeExport } from '../services/export/write'
 import { clipboard, dialog, type IpcMainInvokeEvent } from 'electron'
@@ -26,6 +28,35 @@ function parseDroppedPaths(value: unknown): string[] | undefined {
   }
   return result
 }
+
+async function importSample(books: BookImportService, signal: AbortSignal) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'congread-sample-'))
+  try {
+    const file = path.join(directory, '过桥的风.txt')
+    await writeFile(file, SAMPLE_TEXT, { flag: 'wx', signal })
+    return await books.import(file, { signal })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+const SAMPLE_TEXT = `第一章 桥上的铃
+
+　　拆桥的前一天，阿澄去收最后一枚铜铃。它挂在桥洞里，得等退潮，才能踩着湿滑的石阶够到。
+
+　　“别摘。”撑船的婆婆把竹篙抵住石壁，“再等一班船。”
+
+　　河上早就没有渡船了。阿澄低头看表，四点五十七分。三分钟后，对岸小学放学，几十双鞋底先后跑上木桥，铃铛便在她手心里一个劲儿地跳。
+
+第二章 放学以后
+
+　　新桥通车那天，阿澄把铃挂在了自家修车铺的檐下。风从桥面过来，吹得门前的日历翻了两页，铜铃却一声不响。
+
+　　五点刚过，一个背书包的孩子踮起脚，伸手拨了一下。
+
+　　“婆婆，我回来啦！”
+
+　　里屋有人应了一声。阿澄这才知道，那天她们等的是哪一班船。`
 
 export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs) {
   let active: { id: string; sender: Electron.WebContents; controller: AbortController; done: Promise<unknown> } | undefined
@@ -81,7 +112,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
       assertTrustedSender(event)
       return asResult(async () => {
         const dropped = source === 'drop' ? parseDroppedPaths(paths) : undefined
-        if (closed || active || (!dropped && source !== undefined && source !== 'folder')) {
+        if (closed || active || (!dropped && source !== undefined && source !== 'folder' && source !== 'sample')) {
           throw new AppError('INVALID_REQUEST', '当前无法发起导入。')
         }
         report = undefined
@@ -89,7 +120,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
         const abort = () => controller.abort()
         const { sender } = event
         sender.once('destroyed', abort)
-        const done = run(event, source === 'folder', id, controller.signal, dropped)
+        const done = source === 'sample' ? importSample(books, controller.signal) : run(event, source === 'folder', id, controller.signal, dropped)
         active = { id, sender, controller, done }
         try { return await done } finally {
           sender.removeListener('destroyed', abort)

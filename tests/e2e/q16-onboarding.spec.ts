@@ -17,6 +17,16 @@ test('Q16 空书架只有一个主文件入口', async ({}, info) => {
     await expect(page.getByRole('button', { name: /^(选择|导入)电子书$/ })).toHaveCount(1)
     await expect(pick).toHaveClass(/primary-button/)
     await expect(page.getByRole('button', { name: '导入文件夹' })).toBeEnabled()
+    await page.context().setOffline(true)
+    const sample = page.getByRole('button', { name: '添加离线示例《过桥的风》' })
+    await expect(sample).toBeVisible()
+    expect(await page.evaluate(() => window.congRead.listBooks())).toMatchObject({ ok: true, value: [] })
+    await page.screenshot({ path: path.join(root, 'out/q16-02/offer.png') })
+    await sample.press('Enter')
+    await expect(sample).toHaveCount(0)
+    await page.getByRole('button', { name: '打开《过桥的风》' }).press('Enter')
+    await expect(page.getByTestId('reader-scroll')).toContainText('最后一枚铜铃')
+    await page.screenshot({ path: path.join(root, 'out/q16-02/reading.png') })
   } finally {
     await app.close()
   }

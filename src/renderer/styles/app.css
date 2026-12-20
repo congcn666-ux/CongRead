@@ -391,6 +391,16 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 .empty-state h2 { margin: var(--space-18) 0 var(--space-6); font-family: Georgia, "Songti SC", serif; font-weight: 500; }
 .empty-state p { margin: 0 0 var(--space-22); color: var(--color-muted); }
 
+.sample-book {
+  margin-top: var(--space-12);
+  padding: var(--space-8);
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
+}
+.sample-book:hover { text-decoration: underline; text-underline-offset: 4px; }
+
 .book-mark {
   display: grid;
   width: 58px;
