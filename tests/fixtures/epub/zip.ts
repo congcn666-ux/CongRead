@@ -3,14 +3,14 @@ import { crc32, deflateRawSync } from 'node:zlib'
 export type FixtureEntry = readonly [path: string, content: string | Buffer]
 
 /** Test-only ZIP32 encoder. Accept adversarial names verbatim, never extract them. */
-export function fixtureZip(entries: readonly FixtureEntry[]) {
+export function fixtureZip(entries: readonly FixtureEntry[], stored: readonly string[] = []) {
   const records: Buffer[] = []
   const directory: Buffer[] = []
   let offset = 0
   for (const [path, content] of entries) {
     const name = Buffer.from(path)
     const data = Buffer.from(content)
-    const method = path === 'mimetype' ? 0 : 8
+    const method = path === 'mimetype' || stored.includes(path) ? 0 : 8
     const packed = method ? deflateRawSync(data) : data
     const header = Buffer.alloc(30)
     header.writeUInt32LE(0x04034b50)
