@@ -43,10 +43,20 @@ test('千页 PDF 连续滚动和缩放保持虚拟窗口，跨页搜索后单页
     await page.getByRole('button', { name: '连续', exact: true }).click()
     await page.getByLabel('缩放比例').selectOption('2')
     await expect(viewport.locator('[data-page-index="0"]')).toHaveAttribute('data-render-status', 'rendered')
+    const oldCanvas = await viewport.locator('[data-page-index="0"] canvas').elementHandle()
+    if (!oldCanvas) throw new Error('首屏画布未挂载')
+    await expect.poll(() => oldCanvas.evaluate(canvas => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(0)
+    await page.screenshot({ path: path.join(root, 'out/q21-01/first.png') })
     await viewport.evaluate(node => { node.scrollTop = (node.scrollHeight - node.clientHeight) / 2 })
     await expect(indicator).toHaveText(/第 50[01] \/ 1000 页/)
     await expect(viewport.locator('[data-page-index="0"]')).toHaveCount(0)
     await expect(viewport.locator('[data-pdf-text-page="499"]')).toContainText('Page 500')
+    await expect.poll(() => oldCanvas.evaluate(el => {
+      const canvas = el as HTMLCanvasElement
+      return [canvas.isConnected, canvas.width, canvas.height]
+    })).toEqual([false, 0, 0])
+    await oldCanvas.dispose()
+    await page.screenshot({ path: path.join(root, 'out/q21-01/middle.png') })
     await page.getByLabel('缩放比例').selectOption('3')
     await expect(viewport.locator('[data-page-index="499"]')).toHaveAttribute('data-render-status', 'rendered')
     // At 300%, each page is 300 CSS pixels tall. Allow partial ends and one overscan page per side.
