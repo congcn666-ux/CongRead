@@ -83,6 +83,7 @@ describe('首版数据库结构', () => {
       { version: 3, name: 'chapter_analysis_state' },
       { version: 4, name: 'chapter_hidden_choices' },
       { version: 5, name: 'update_check_on_startup' },
+      { version: 6, name: 'shelf_pagination_indexes' },
     ])
   })
 

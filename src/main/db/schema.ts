@@ -346,4 +346,9 @@ END;
     name: 'update_check_on_startup',
     sql: 'ALTER TABLE reader_settings ADD COLUMN update_check_on_startup INTEGER NOT NULL DEFAULT 1 CHECK(update_check_on_startup IN (0, 1));\n',
   }),
+  Object.freeze({
+    version: 6,
+    name: 'shelf_pagination_indexes',
+    sql: 'CREATE INDEX books_deleted_id_idx ON books(deleted_at, id);\n',
+  }),
 ])

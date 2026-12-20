@@ -172,7 +172,8 @@ describe('F01-05A 已发布 v2 的目录元数据升级', () => {
     expect(await current.markStable()).toBe('created')
     current.close()
     await expectFiles(retained)
-    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
+    expect(inspect((db) => db.prepare('SELECT version FROM schema_migrations ORDER BY version').all()))
+      .toEqual(DATABASE_MIGRATIONS.map(({ version }) => ({ version })))
     expect(await readdir(root)).not.toContain(path.basename(pending))
   })
 
