@@ -57,8 +57,22 @@ test('千页 PDF 连续滚动和缩放保持虚拟窗口，跨页搜索后单页
     })).toEqual([false, 0, 0])
     await oldCanvas.dispose()
     await page.screenshot({ path: path.join(root, 'out/q21-01/middle.png') })
+    const currentPage = await indicator.innerText()
+    const index = Number(currentPage.match(/\d+/)![0]) - 1
+    const target = viewport.locator(`[data-pdf-text-page="${index}"]`)
+    const relativeY = () => target.evaluate(el => {
+      const view = el.closest('.pdf-page-viewport') ?? el.closest('[aria-label="PDF 页面视图"]')!
+      const rect = el.getBoundingClientRect()
+      return Math.max(0, (view.getBoundingClientRect().top - rect.top) / rect.height)
+    })
+    await expect(target).toBeInViewport()
+    const y = await relativeY()
     await page.getByLabel('缩放比例').selectOption('3')
     await expect(viewport.locator('[data-page-index="499"]')).toHaveAttribute('data-render-status', 'rendered')
+    await expect(indicator).toHaveText(currentPage)
+    await expect(target).toBeInViewport()
+    await expect.poll(relativeY).toBeCloseTo(y, 1)
+    await page.screenshot({ path: path.join(root, 'out/q21-02/zoom.png') })
     // At 300%, each page is 300 CSS pixels tall. Allow partial ends and one overscan page per side.
     expect(await canvases.count()).toBeLessThanOrEqual(await viewport.evaluate(node => Math.ceil(node.clientHeight / 300) + 3))
     await page.getByRole('button', { name: '搜索', exact: true }).click()
