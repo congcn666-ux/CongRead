@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/**']
   pull_request:
 
 jobs:
@@ -21,3 +21,4 @@ jobs:
       - run: npm test
       - run: npm run test:docs
       - run: npm run test:gitignore
+      - run: npm run test:desktop-smoke

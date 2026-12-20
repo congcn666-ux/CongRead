@@ -4,24 +4,32 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+test('普通路径导入后从书尾续读', { tag: '@desktop-smoke' }, async ({}, info) => {
+  await verifyResume(info.outputPath('profile'), false)
+})
+
 test('Windows 短路径导入长文件名，退出后从书尾续读且原文不变', async ({}, info) => {
-  test.skip(process.platform !== 'win32', 'Windows 8.3 专项')
+  await verifyResume(info.outputPath('profile'), true)
+})
+
+async function verifyResume(profile: string, useAlias: boolean) {
+  test.skip(useAlias && process.platform !== 'win32', 'Windows 8.3 专项')
   const dir = await mkdtemp(path.join(tmpdir(), 'congread-source-'))
   const filename = 'navigation-journal.txt'
   const source = path.join(dir, filename)
   const content = '沿着海岸线向北航行。'.repeat(1200) + '\n航海日志终章。'
   try {
     await writeFile(source, content)
-    const alias = execFileSync('cmd.exe', ['/d', '/c', 'for %I in (navigation-journal.txt) do @echo %~snxI'],
-      { cwd: dir, encoding: 'utf8', windowsHide: true }).trim()
-    test.skip(alias.toLowerCase() === filename, '临时目录所在卷未生成 8.3 文件名')
+    const alias = useAlias ? execFileSync('cmd.exe', ['/d', '/c', 'for %I in (navigation-journal.txt) do @echo %~snxI'],
+      { cwd: dir, encoding: 'utf8', windowsHide: true }).trim() : filename
+    test.skip(useAlias && alias.toLowerCase() === filename, '临时目录所在卷未生成 8.3 文件名')
     const short = path.join(dir, alias)
     expect(await realpath(short)).toBe(await realpath(source))
     const binary = process.env.CONGREAD_E2E_BINARY
     const launch = () => electron.launch({
       executablePath: binary || require('electron') as string,
       args: binary ? [] : [path.resolve(__dirname, '../..')],
-      env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
+      env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile,
         CONGREAD_E2E_IMPORT_PATH: short },
     })
     for (const restart of [false, true]) {
@@ -49,4 +57,4 @@ test('Windows 短路径导入长文件名，退出后从书尾续读且原文不
     }
     expect(await readFile(source, 'utf8')).toBe(content)
   } finally { await rm(dir, { recursive: true, force: true }) }
-})
+}
