@@ -175,7 +175,7 @@ function main() {
 
     stage = 'smoke'
     const env = buildInstallerSmokeEnv(process.env, executablePath)
-    exitCode = runPlaywright(['short-path.spec.ts', 'background-window.spec.ts', '--grep', '@desktop-smoke|测试窗不可聚焦'], env)
+    exitCode = runPlaywright(['short-path.spec.ts', 'background-window.spec.ts', 'app-identity.spec.ts', '--grep', '@desktop-smoke|测试窗不可聚焦|独立应用名'], env)
   } catch (error) {
     if (stage !== 'smoke') writeSanitizedStageFailure(reportFile, stage)
     throw error

@@ -64,7 +64,7 @@ function main() {
     })
     const { executablePath } = verifyUnpackedApp(extractDir)
     const env = buildZipSmokeEnv(process.env, executablePath)
-    runPlaywright(['short-path.spec.ts', 'background-window.spec.ts', '--grep', '@desktop-smoke|测试窗不可聚焦'], env)
+    runPlaywright(['short-path.spec.ts', 'background-window.spec.ts', 'app-identity.spec.ts', '--grep', '@desktop-smoke|测试窗不可聚焦|独立应用名'], env)
   } finally {
     rmSync(extractDir, { recursive: true, force: true })
   }

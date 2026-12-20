@@ -24,11 +24,14 @@ describe('Electron 构建入口', () => {
     expect(manifest.version).toBe('0.5.0')
     expect(manifest.license).toBe('MIT')
   })
-  it('Windows 打包使用仓库内的应用图标', () => {
+  it('Windows 打包使用仓库内的应用图标，并保留独立的开发版 DEV 图标', () => {
     const forge = readFileSync(path.resolve('forge.config.ts'), 'utf8')
     expect(forge).toContain("icon: resolve('assets/icon.ico')")
     expect(forge).toContain("setupIcon: resolve('assets/icon.ico')")
     expect(readFileSync(path.resolve('src/main/app.ts'), 'utf8')).toContain('icon: resolveAppIcon()')
+    const releaseIcon = readFileSync(path.resolve('assets/icon.ico'))
+    const devIcon = readFileSync(path.resolve('assets/icon-dev.ico'))
+    expect(devIcon.equals(releaseIcon)).toBe(false)
   })
   it('完整回归限制测试进程并发，避免大索引夹具互相挤占资源', () => {
     expect(testConfig.test?.maxWorkers).toBe(4)

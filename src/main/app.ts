@@ -33,6 +33,7 @@ import { AppError } from './services/errors'
 import { installUpdateChecks, scheduleStartupUpdateCheck } from './services/updates/check'
 import { DEFAULT_UPDATE_SETTINGS } from '../shared/updates'
 import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
+import { applyAppIdentity, resolveAppIconPath, resolveAppIdentity } from './app-identity'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -44,6 +45,13 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false },
 }])
 
+const appIdentity = resolveAppIdentity({
+  isPackaged: app.isPackaged,
+  devServerUrl: typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'undefined' ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL,
+  env: process.env,
+})
+applyAppIdentity(app, appIdentity)
+
 const e2eUserData = process.env.CONGREAD_E2E_USER_DATA
 if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
   app.setPath('userData', path.resolve(e2eUserData))
@@ -52,12 +60,11 @@ if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
 const writeStorageLog = createStorageLogger()
 
 function resolveAppIcon(): string | undefined {
-  const candidates = [
-    path.join(process.resourcesPath, 'icon.ico'),
-    path.join(app.getAppPath(), 'assets', 'icon.ico'),
-    path.join(__dirname, '../../assets/icon.ico'),
-  ]
-  return candidates.find((candidate) => existsSync(candidate))
+  return resolveAppIconPath(appIdentity, {
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    mainDir: __dirname,
+  }, existsSync)
 }
 
 async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: () => void): Promise<void> {
@@ -72,7 +79,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
     minWidth: 760,
     minHeight: 560,
     backgroundColor: canvas[palette],
-    title: 'CongRead',
+    title: appIdentity.windowTitle,
     icon: resolveAppIcon(),
     autoHideMenuBar: true,
     ...backgroundTestWindowOptions(),
@@ -85,6 +92,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
       sandbox: true,
     },
   })
+  mainWindow.on('page-title-updated', (event) => event.preventDefault())
   const revokeTrustedIpc = trustIpcWebContents(mainWindow.webContents, {
     mainBundleDirectory: __dirname,
     rendererName: MAIN_WINDOW_VITE_NAME,
