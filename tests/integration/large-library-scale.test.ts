@@ -10,7 +10,11 @@ import { BookImportService } from '../../src/main/services/book-import-service'
 import { MAX_RECOVERY_SCAN_ENTRIES, recoverImports } from '../../src/main/services/import/recovery'
 import { importCandidates } from '../../src/main/services/import/selection'
 import { ImportWorkspace } from '../../src/main/services/import/workspace'
+import { libraryGeneration, queryCachedLibrary, type LibraryQueryEntry } from '../../src/main/services/search/query-library'
+import { SearchRepository } from '../../src/main/services/search/repository'
+import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
 import { queryShelf, type ShelfBook, type TrashBook } from '../../src/shared/domain'
+import { parseSearchQuery, type SearchHit } from '../../src/shared/search'
 import { DEFAULT_LARGE_LIBRARY_SEED, generateSimulatedLibrary, seedLargeLibraryDatabase } from '../fixtures/large-library'
 
 const workspaces: string[] = []
@@ -231,4 +235,139 @@ describe('Q24-03 千本与万本模拟书库分类筛选数量、排序与游标
       context.close()
     }
   })
+})
+
+describe('Q24-04 千本模拟书库全库检索耗时采集与命中集合精确比对', () => {
+  it('在千本真实 FTS5 索引书库上采集多轮检索耗时并逐书逐字段比对命中集合、筛选与分页', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'congread-q24-search-'))
+    workspaces.push(root)
+    const cacheDir = path.join(root, 'search-cache')
+    await mkdir(cacheDir, { recursive: true })
+
+    const plan = generateSimulatedLibrary({ seed: DEFAULT_LARGE_LIBRARY_SEED, activeCount: 1_000, deletedCount: 25 })
+    const entries: LibraryQueryEntry[] = []
+
+    // 为全部 1,000 本活跃书籍构建真实 SQLite FTS5 搜索缓存
+    const buildStarted = performance.now()
+    for (const book of plan.books) {
+      if (book.deletedAt !== null) continue
+      const filename = path.join(cacheDir, `${book.id}.sqlite`)
+      const facts = {
+        id: book.id,
+        contentHash: book.contentHash,
+        format: book.format,
+        status: book.status,
+        deletedAt: null,
+        tagIds: book.tagIds,
+      } as const
+      const conn = new DatabaseConnection(filename, 1000, 'DELETE').open()
+      try {
+        const docs = book.locator.format === 'txt'
+          ? chunkTxtDocument(
+              { id: 'body', bookId: book.id, text: book.bodyText, locator: { schemaVersion: 1, format: 'txt', offset: 0 } },
+              book.contentHash,
+            )
+          : book.locator.format === 'epub'
+            ? [{
+                schemaVersion: 1 as const,
+                indexVersion: 1 as const,
+                id: `title:${book.id}`,
+                bookId: book.id,
+                contentHash: book.contentHash,
+                sourceId: 'title',
+                field: 'title' as const,
+                format: 'epub' as const,
+                locator: book.locator,
+                chunkIndex: 0,
+                sourceOffset: 0,
+                ownedLength: book.title.length,
+                text: book.title,
+              }]
+            : [{
+                schemaVersion: 1 as const,
+                indexVersion: 1 as const,
+                id: `title:${book.id}`,
+                bookId: book.id,
+                contentHash: book.contentHash,
+                sourceId: 'title',
+                field: 'title' as const,
+                format: 'pdf' as const,
+                locator: book.locator,
+                chunkIndex: 0,
+                sourceOffset: 0,
+                ownedLength: book.title.length,
+                text: book.title,
+              }]
+        new SearchRepository(conn).replaceBook(facts, docs)
+      } finally {
+        conn.close()
+      }
+      entries.push({ filename, dev: '1', ino: book.id, book: facts })
+    }
+    const buildMs = Math.round((performance.now() - buildStarted) * 100) / 100
+    expect(entries).toHaveLength(1_000)
+
+    const baseCoverage = { pendingBooks: 0, failedBooks: 0, unsupportedBooks: 0 }
+    const generation = libraryGeneration(entries, baseCoverage)
+    const timings: Record<string, number[]> = {}
+
+    // 1. 对 3 组哨兵关键词各跑 3 轮，核对命中书 ID 集合与地面真值 100% 一致
+    for (const [keyword, expectedBookIds] of plan.truth.sentinelBooks.entries()) {
+      expect(expectedBookIds.length).toBeGreaterThan(0)
+      const samples: number[] = []
+      for (let round = 0; round < 3; round += 1) {
+        const query = parseSearchQuery({
+          schemaVersion: 1,
+          scope: { kind: 'library' },
+          keyword,
+          pageSize: 50,
+          filters: { fields: ['body'], formats: ['txt'], includeDeleted: false },
+        })!
+        const started = performance.now()
+        const page = queryCachedLibrary(entries, query, baseCoverage, generation, () => undefined)
+        samples.push(Math.round((performance.now() - started) * 100) / 100)
+
+        expect(page.state).toBe('ready')
+        expect(page.total).toBe(expectedBookIds.length)
+        expect(page.items.map(hit => hit.bookId)).toEqual([...expectedBookIds].sort())
+        expect(page.groups?.byBook.map(g => g.bookId).sort()).toEqual([...expectedBookIds].sort())
+        expect(page.groups?.byField).toEqual([{ field: 'body', count: expectedBookIds.length }])
+      }
+      timings[keyword] = samples
+    }
+
+    // 2. 验证带状态 + 标签组合筛选的命中集合与地面真值完全一致，并验证游标分页遍历零遗漏
+    const tag0 = plan.tags[0]!.id
+    const expectedFiltered = plan.books
+      .filter(b => b.deletedAt === null && b.format === 'txt' && b.status === 'reading' && b.tagIds.includes(tag0))
+      .map(b => b.id)
+      .sort()
+    const collected: SearchHit[] = []
+    let cursor: string | null = null
+    const pagedStarted = performance.now()
+    do {
+      const query = parseSearchQuery({
+        schemaVersion: 1,
+        scope: { kind: 'library' },
+        keyword: '模拟正文',
+        pageSize: 10,
+        cursor,
+        filters: { fields: ['body'], formats: ['txt'], statuses: ['reading'], tagIds: [tag0], includeDeleted: false },
+      })!
+      const page = queryCachedLibrary(entries, query, baseCoverage, generation, () => undefined)
+      expect(page.state).toBe('ready')
+      collected.push(...page.items)
+      cursor = page.nextCursor
+    } while (cursor !== null)
+    const filteredPagedMs = Math.round((performance.now() - pagedStarted) * 100) / 100
+
+    const expectedWithRegularBody = plan.books
+      .filter(b => b.deletedAt === null && b.format === 'txt' && b.status === 'reading' && b.tagIds.includes(tag0) && b.bodyText.includes('模拟正文'))
+      .map(b => b.id)
+      .sort()
+    expect(expectedFiltered.length).toBeGreaterThan(0)
+    expect(collected.map(hit => hit.bookId)).toEqual(expectedWithRegularBody)
+
+    console.log(JSON.stringify({ scale: 1_000, buildMs, timings, filteredPagedMs, filteredHits: collected.length }))
+  }, 60_000)
 })

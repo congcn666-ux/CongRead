@@ -172,23 +172,32 @@ export function queryCachedLibrary(
         else pendingBooks += 1
         continue
       }
+      const prevItemsLength = items.length
+      const bookFieldCounts = new Map<SearchField, number>()
       const bookState: LibraryScanState = {
         total,
-        items: [...items],
+        items,
         itemsBytes,
         pageFull,
         bookCount: 0,
-        fieldCounts: new Map(fieldCounts),
+        fieldCounts: bookFieldCounts,
       }
-      connection.run(database => scanBookDatabase(database, entry.book, query, keyword, matches, offset, maxPageBytes, bookState))
-      inspectEntry(entry)
+      try {
+        connection.run(database => scanBookDatabase(database, entry.book, query, keyword, matches, offset, maxPageBytes, bookState))
+        inspectEntry(entry)
+      } catch (error) {
+        items.length = prevItemsLength
+        throw error
+      }
       total = bookState.total
-      items = bookState.items
       itemsBytes = bookState.itemsBytes
       pageFull = bookState.pageFull
-      if (bookState.bookCount > 0) bookCounts.set(entry.book.id, bookState.bookCount)
-      fieldCounts.clear()
-      for (const [field, count] of bookState.fieldCounts) fieldCounts.set(field, count)
+      if (bookState.bookCount > 0) {
+        bookCounts.set(entry.book.id, bookState.bookCount)
+        for (const [field, count] of bookFieldCounts) {
+          fieldCounts.set(field, (fieldCounts.get(field) ?? 0) + count)
+        }
+      }
       indexedBooks += 1
     } catch {
       failedBooks += 1
