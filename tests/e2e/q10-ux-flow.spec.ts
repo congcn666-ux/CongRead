@@ -173,3 +173,35 @@ test('Q18 只用键盘导入、阅读并返回原书', async ({}, info) => {
     await app.close()
   }
 })
+
+test('Q18 核对读屏控件名称及导入错误的即时播报属性', async ({}, info) => {
+  const { txt, launch } = await setup(info)
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, txt + '.missing.txt')
+    const pick = page.getByRole('button', { name: '选择电子书' })
+    await expect(pick).toBeVisible()
+    const session = await page.context().newCDPSession(page)
+    await session.send('Accessibility.enable')
+    const tree = async () => (await session.send('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored)
+    const buttons = (await tree()).filter(node => node.role?.value === 'button')
+    expect(buttons.map(node => node.name?.value)).toEqual(expect.arrayContaining(['选择电子书', '导入文件夹', '添加离线示例《过桥的风》']))
+    expect(buttons.every(node => node.name?.value.trim())).toBe(true)
+    await page.screenshot({ path: path.join(root, 'out/q18-02/before.png') })
+    await pick.press('Enter')
+    const alert = page.getByRole('alert')
+    await expect(alert).toBeVisible()
+    const nodes = await tree()
+    const live = nodes.find(node => node.role?.value === 'alert')
+    expect(live?.properties?.find(property => property.name === 'live')?.value.value).toBe('assertive')
+    await expect(alert.getByRole('button', { name: '关闭错误提示' })).toBeVisible()
+    await writeFile(path.join(root, 'out/q18-02/alert.json'), JSON.stringify(live, null, 2))
+    await page.screenshot({ path: path.join(root, 'out/q18-02/error.png') })
+    await session.detach()
+  } finally {
+    await app.close()
+  }
+})
