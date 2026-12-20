@@ -53,3 +53,19 @@ jobs:
           path: ${{ runner.temp }}/zip-summary.json
           retention-days: 7
           if-no-files-found: warn
+      - name: Build installer and verify installed launch
+        id: installer
+        env:
+          CONGREAD_DESKTOP_REPORT: ${{ runner.temp }}/installer-summary.json
+        run: |
+          npm run make -- --targets=@electron-forge/maker-squirrel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:installer-smoke
+      - name: Keep sanitized installer failure summary
+        if: failure() && steps.installer.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-failure-summary
+          path: ${{ runner.temp }}/installer-summary.json
+          retention-days: 7
+          if-no-files-found: warn

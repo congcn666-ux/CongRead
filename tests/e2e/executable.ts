@@ -31,6 +31,10 @@ export function resolveE2eLaunch(
   }
 }
 
+export function expectedPackagedAsarPath(executablePath: string): string {
+  return path.join(path.dirname(path.resolve(executablePath)), 'resources', 'app.asar')
+}
+
 export async function assertPackagedLaunch(app: ElectronApplication, target: E2eLaunchTarget): Promise<void> {
   if (!target.packaged) return
   const info = await app.evaluate(({ app: electronApp }) => ({
@@ -39,6 +43,6 @@ export async function assertPackagedLaunch(app: ElectronApplication, target: E2e
     execPath: process.execPath,
   }))
   expect(info.isPackaged).toBe(true)
-  expect(info.appPath.toLowerCase()).toMatch(/[\\/]app\.asar$/)
+  expect(path.resolve(info.appPath).toLowerCase()).toBe(expectedPackagedAsarPath(target.executablePath).toLowerCase())
   expect(path.resolve(info.execPath).toLowerCase()).toBe(path.resolve(target.executablePath).toLowerCase())
 }
