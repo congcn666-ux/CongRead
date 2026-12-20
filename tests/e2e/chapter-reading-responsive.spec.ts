@@ -89,7 +89,7 @@ test('真实章节计算期间仍能调字号、滚动和绘制，再通过公�
           observation.progress = Number(document.querySelector('[aria-label="阅读进度"][role="progressbar"]')?.getAttribute('aria-valuenow'))
           observation.scrollTop = scroll.scrollTop
           observation.renderedAt = performance.now()
-          if (document.querySelector('h1')?.textContent !== readerTitle) throw new Error('Import switched the active reader')
+          if (document.querySelector('.reader-page h1')?.textContent !== readerTitle) throw new Error('Import switched the active reader')
           const current = await window.congRead.chapters.status({ schemaVersion: 1, bookId })
           if (!current.ok || current.value.task?.id !== observation.taskId || !computing(current.value.task)) {
             throw new Error('Analysis was no longer computing after the reading frames')

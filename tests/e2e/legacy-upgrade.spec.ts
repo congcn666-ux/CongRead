@@ -64,7 +64,7 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
   })
 
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
-  await expect(page.getByText('26')).toBeVisible()
+  await expect(page.getByText('26', { exact: true })).toBeVisible()
   await page.waitForTimeout(500)
   const reader = page.getByTestId('reader-scroll')
   expect(await reader.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
@@ -92,7 +92,7 @@ test('真实 0.1.0 数据无损迁移、窗口加载后稳定并从 SQLite 重�
     ok: true, value: { ...DEFAULT_READER_SETTINGS, fontSize: 26, themeMode: 'sepia' },
   })
   await page.getByRole('button', { name: '打开《旧版迁移样书》' }).click()
-  await expect(page.getByText('26')).toBeVisible()
+  await expect(page.getByText('26', { exact: true })).toBeVisible()
   await page.waitForTimeout(500)
   expect(await page.getByTestId('reader-scroll').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
   expect(await readFile(stablePath)).toEqual(firstStable)
