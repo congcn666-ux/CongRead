@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor, protocol, session } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import started from 'electron-squirrel-startup'
+import { handleSquirrelStartup } from './squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
@@ -40,7 +40,8 @@ import { createWindowCloseCoordinator } from './window-close'
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
 
-if (started) app.quit()
+const squirrelStartup = handleSquirrelStartup({ onQuit: () => app.quit() })
+if (squirrelStartup) app.quit()
 
 protocol.registerSchemesAsPrivileged([{
   scheme: EPUB_ASSET_SCHEME,
@@ -151,6 +152,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
 }
 
 app.whenReady().then(async () => {
+  if (squirrelStartup) return
   installSessionSecurity(session.defaultSession, trustedRendererLocation)
   const searchSpikeToken = process.env.CONGREAD_SEARCH_SPIKE_TOKEN
   if (process.env.CONGREAD_E2E_MODE === '1' && searchSpikeToken) {

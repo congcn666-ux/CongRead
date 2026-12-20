@@ -3,10 +3,12 @@ import { BookCover } from '../features/library/BookCover'
 import { MetadataDialog } from '../features/library/MetadataDialog'
 import { useShelfDrop } from '../features/library/useShelfDrop'
 import { BatchStatus } from './BatchStatus'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ReadingStatsPage } from './ReadingStatsPage'
-import { TrashPage } from './TrashPage'
-import { LibrarySearchPage, type SearchHitSelectionResult } from './LibrarySearchPage'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { SearchHitSelectionResult } from './LibrarySearchPage'
+
+const ReadingStatsPage = lazy(() => import('./ReadingStatsPage').then((module) => ({ default: module.ReadingStatsPage })))
+const TrashPage = lazy(() => import('./TrashPage').then((module) => ({ default: module.TrashPage })))
+const LibrarySearchPage = lazy(() => import('./LibrarySearchPage').then((module) => ({ default: module.LibrarySearchPage })))
 import type { SearchHit } from '../../shared/search'
 import type { RestoreBookRequest } from '../../shared/ipc'
 import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/domain'
@@ -140,24 +142,42 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     return { ok: true }
   }
 
-  if (showSearch) return <LibrarySearchPage
-    books={books}
-    onSelectHit={handleSelectSearchHit}
-    onBack={() => {
-      setShowSearch(false)
-      requestAnimationFrame(() => searchButton.current?.focus())
-    }}
-  />
+  if (showSearch) {
+    return (
+      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+        <LibrarySearchPage
+          books={books}
+          onSelectHit={handleSelectSearchHit}
+          onBack={() => {
+            setShowSearch(false)
+            requestAnimationFrame(() => searchButton.current?.focus())
+          }}
+        />
+      </Suspense>
+    )
+  }
 
-  if (showTrash) return <TrashPage onRestored={refreshShelf} onBack={() => {
-    setShowTrash(false)
-    requestAnimationFrame(() => trashButton.current?.focus())
-  }} />
+  if (showTrash) {
+    return (
+      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+        <TrashPage onRestored={refreshShelf} onBack={() => {
+          setShowTrash(false)
+          requestAnimationFrame(() => trashButton.current?.focus())
+        }} />
+      </Suspense>
+    )
+  }
 
-  if (showStats) return <ReadingStatsPage onBack={() => {
-    setShowStats(false)
-    requestAnimationFrame(() => statsButton.current?.focus())
-  }} />
+  if (showStats) {
+    return (
+      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+        <ReadingStatsPage onBack={() => {
+          setShowStats(false)
+          requestAnimationFrame(() => statsButton.current?.focus())
+        }} />
+      </Suspense>
+    )
+  }
 
   return (
     <main className="library-page" {...drop.handlers}>

@@ -26,7 +26,7 @@ export default defineConfig({
   // Forge's default relative outDir is resolved against this overridden renderer root.
   // Keep the result beside Main/Preload so the packaged archive actually contains it.
   build: {
-    sourcemap: true,
+    sourcemap: process.env.CONGREAD_SOURCEMAP === '1',
     outDir: path.resolve(__dirname, '.vite/renderer/main_window'),
     rollupOptions: {
       input: {

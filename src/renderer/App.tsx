@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ThemeDialog } from './components/ThemeDialog'
 import { LibraryPage } from './pages/LibraryPage'
-import { ReaderPage } from './pages/ReaderPage'
 import { runCloseFlush } from './services/close-coordinator'
 import { useAppStore } from './stores/app-store'
 import { TaskStatusPanel } from './features/tasks/TaskStatusPanel'
 import { UpdatePromptDialog } from './features/updates/UpdatePrompt'
+
+const ReaderPage = lazy(() => import('./pages/ReaderPage').then((module) => ({ default: module.ReaderPage })))
 
 export function App() {
   const page = useAppStore((state) => state.page)
@@ -48,7 +49,13 @@ export function App() {
   return (
     <div className="application-frame">
       <div className="application-content">
-        {page === 'library' ? <LibraryPage onOpenTheme={openTheme} /> : <ReaderPage onOpenTheme={openTheme} />}
+        {page === 'library'
+          ? <LibraryPage onOpenTheme={openTheme} />
+          : (
+            <Suspense fallback={<main className="reader-loading" aria-busy="true">正在打开书籍…</main>}>
+              <ReaderPage onOpenTheme={openTheme} />
+            </Suspense>
+          )}
       </div>
       <TaskStatusPanel />
       <UpdatePromptDialog />

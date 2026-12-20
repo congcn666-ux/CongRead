@@ -160,7 +160,7 @@ describe('F17-05 全局搜索入口、筛选、分组与状态提示 UI', () => 
     render(<LibraryPage onOpenTheme={vi.fn()} />)
     const entry = screen.getByRole('button', { name: '全库搜索' })
     await user.click(entry)
-    expect(screen.getByRole('heading', { name: '全书库搜索' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '全书库搜索' })).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: '全书库搜索关键词' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: '← 返回书架' }))
@@ -168,7 +168,7 @@ describe('F17-05 全局搜索入口、筛选、分组与状态提示 UI', () => 
     await waitFor(() => expect(screen.getByRole('button', { name: '全库搜索' })).toHaveFocus())
 
     fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true })
-    expect(screen.getByRole('heading', { name: '全书库搜索' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '全书库搜索' })).toBeInTheDocument()
   })
 
   it('支持查询、筛选、按书籍/按类型/顺序视图切换、纯文本高亮和分页加载更多', async () => {

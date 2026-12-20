@@ -156,3 +156,21 @@ TXT 由多段英文组成。EPUB 添加未压缩的附加资源，PDF 在交叉�
 
 - 主进程监听 `powerMonitor` 的 `suspend`/`lock-screen`/`resume`/`unlock-screen`，休眠与锁屏均向受信任主帧广播 `app:power-state-changed` 并暂停阅读时长统计（休眠与锁屏标志解耦，叠加时不提前恢复）。阅读页同步监听 `document.visibilitychange`（隐藏时落盘）与 `onPowerStateChanged`，唤醒时重置交互节流。
 - 在 `long-stability.spec.ts`（Electron 自动化 `powerMonitor` 事件注入）中验证：滚动后在 1,500 ms 防抖窗口内触发 `suspend`，进度在 500 ms 内由 `0` 落盘至 `2264`；叠加 `lock-screen` 驻留并依次 `unlock-screen`/`resume` 后，`Ctrl+F` 搜索开合与 `PageDown` 翻页正常，再触发 `lock-screen` 立即由 `2264` 落盘至 `4829`；冷重启后进度与第 190 段视口首段精准恢复。注：本项为 Electron `powerMonitor` 事件注入验收，未另做 OS 物理睡眠硬件断电实测。
+
+## 架构精简与包体/首屏开销对照（Q09-04）
+
+在同一 Windows 机器上，围绕已证实冗余的依赖、生产打包映射与非首屏代码执行精简，对比前后（基线 `09247d8` vs 精简后）：
+
+1. **移除 `electron-squirrel-startup` 及 `@types/electron-squirrel-startup`**（连带剔除 `debug@2.6.9` 与 `ms` 共 4 个包），以内置 `src/main/squirrel-startup.ts` 接管 Windows Squirrel 生命周期并在 `app.whenReady()` 入口短路，避免安装/卸载事件触达存储初始化。
+2. **生产构建默认关闭 `.js.map`**（通过 `CONGREAD_SOURCEMAP=1` 按需开启），清除 `app.asar` 中 9 个含明文 `sourcesContent` 的 `.js.map`（原占 6.07 MiB）。
+3. **非首屏页面 `React.lazy` 懒加载**：将 `ReaderPage`、`LibrarySearchPage`、`TrashPage`、`ReadingStatsPage` 从书架首屏包拆分，空闲书架不再预加载阅读器与虚拟滚动代码。
+
+| 指标 | 精简前（`09247d8`） | 精简后（Q09-04） | 变化 |
+| --- | ---: | ---: | ---: |
+| 打包版 `resources/app.asar` | 9,624,151 B（9.18 MiB） | 3,262,564 B（3.11 MiB） | −66.1%（−6.07 MiB） |
+| `app.asar` 内 `.js.map` 文件数 | 9 | 0 | 清除 |
+| 渲染首屏入口 `index-*.js` | 447,514 B（437.0 KiB） | 221,606 B（216.4 KiB） | −50.5%（含共享首屏块 247.0 KB，−44.8%） |
+| 渲染首屏 `index-*.css` | 57.23 kB | 38.36 kB | −33.0% |
+| 依赖树净变化（`npm uninstall`） | 含 `electron-squirrel-startup` 等 4 包 | 移除 4 包 | −4 包 |
+| 空闲书架基线（`long-stability.spec.ts`） | 活跃任务 0、定时器 0、主进程堆 14.1 MiB | 活跃任务 0、定时器 0、主进程堆 13.9 MiB | 保持零泄漏 |
+| 打包成品启动与开书（`startup-performance.spec.ts`, `packaged=true`） | — | 空白首启 1,024 ms，首开 387 ms / 复开 46 ms | 通过 |

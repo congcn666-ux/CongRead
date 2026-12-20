@@ -12,6 +12,5 @@ CongRead includes the following third-party software. Each package remains under
 | iconv-lite | 0.7.3 | MIT |
 | saxes | 6.0.0 | ISC |
 | @tanstack/react-virtual | 3.14.10 | MIT |
-| electron-squirrel-startup | 1.0.1 | Apache-2.0 |
 
 The packaged Windows app also includes Chromium and Electron license texts in `LICENSES.chromium.html` and `LICENSE`.
