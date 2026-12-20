@@ -264,6 +264,14 @@ describe('阅读操作快捷键', () => {
 })
 
 describe('阅读排版重排', () => {
+  it('切换工具栏未钳制时保留行内像素偏移', async () => {
+    const { reader } = await openWrappedText()
+    for (let i = 0; i < 2; i++) {
+      fireEvent.keyDown(reader, { key: 'i', ctrlKey: true })
+      await settleFrames()
+      expect(reader.scrollTop).toBe(201)
+    }
+  })
   it('沉浸切换时高度变化造成的滚动钳制不覆盖段内位置，主动滚动优先', async () => {
     const { reader } = await openWrappedText()
     fireEvent.keyDown(reader, { key: 'i', ctrlKey: true })

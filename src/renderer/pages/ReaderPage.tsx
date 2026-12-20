@@ -488,12 +488,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     }
   }, [visibleContent, isPaged, pagination.snapshot, positionAt])
 
-  const toolbarToggle = useRef(false)
+  const toolbarScrollTop = useRef<number | null>(null)
   const immersiveRevision = useRef<number | null>(null)
   const layoutContentRef = useRef<BookContent | null>(null)
   useLayoutEffect(() => {
-    const toggled = toolbarToggle.current
-    toolbarToggle.current = false
+    const previousTop = toolbarScrollTop.current
+    toolbarScrollTop.current = null
     const initial = layoutContentRef.current !== visibleContent
     layoutContentRef.current = visibleContent
     const article = scrollElementRef.current?.querySelector('article')
@@ -534,10 +534,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     let frame: number | null = null
     // A toolbar-only change keeps the same line boxes. Re-align on exit only
     // if navigation or a reflow moved the anchor into the revealed area.
-    const keepLines = toggled && !isPaged && (immersive || immersiveRevision.current === scrollRevisionRef.current)
+    const keepLines = previousTop !== null && !isPaged && (immersive || immersiveRevision.current === scrollRevisionRef.current)
     immersiveRevision.current = immersive && keepLines ? scrollRevisionRef.current : null
-    const reflow = () => {
-      immersiveRevision.current = null
+    const reflow = (preserveTop: number | null = null) => {
       const revision = scrollRevisionRef.current
       const anchor = pendingAnchorRef.current
       // A taller viewport can clamp scrollTop before the first measurement.
@@ -550,6 +549,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       if (frame !== null) cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         frame = null
+        if (preserveTop !== null && scrollElementRef.current?.scrollTop === preserveTop) {
+          programmaticTopRef.current = preserveTop
+          reflowRevisionRef.current = null
+          return
+        }
+        immersiveRevision.current = null
         // Drop stale offscreen estimates, then restore mounted heights even if
         // their ResizeObserver already delivered the new measurements.
         const rows = article.querySelectorAll<HTMLParagraphElement>('.text-block[data-index]')
@@ -565,7 +570,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         else virtualizer.scrollToIndex(0, { align: 'start' })
       })
     }
-    if (!initial && !keepLines) reflow()
+    if (!initial) reflow(keepLines ? previousTop : null)
     let width = article.clientWidth
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
       if (width === article.clientWidth) return
@@ -788,7 +793,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       else setPanel(null)
       focusReadingSurface()
     }
-    toolbarToggle.current = true
+    toolbarScrollTop.current = scrollElementRef.current?.scrollTop ?? null
     dispatchDisplay({ type: 'toggleToolbar' })
   }
 

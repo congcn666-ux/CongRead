@@ -93,6 +93,7 @@
   --space-40: 40px;
   --space-48: 48px;
   --space-54: 54px;
+  --space-64: 64px;
   --space-56: 56px;
   --space-68: 68px;
   --space-84: 84px;
@@ -567,14 +568,14 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 
 .privacy-note { max-width: 1180px; margin: var(--space-38) auto 0; color: var(--color-muted); text-align: center; font-size: var(--font-size-2xs); }
 
-.reader-page { --toolbar-height: 64px; display: grid; grid-template-rows: var(--toolbar-height) auto 1fr; height: 100%; background: var(--color-paper); }
+.reader-page { display: grid; grid-template-rows: var(--space-64) auto 1fr; height: 100%; background: var(--color-paper); }
 .reader-page[data-immersive] { position: relative; grid-template-rows: 0 auto 1fr; }
 .reader-page[data-immersive] :is(.book-search-heading, .chapter-panel-heading) { padding-left: var(--space-16); }
 .application-content:has(.reader-page[data-immersive]) + .task-status-panel:not(:has(
   .task-status-error, .task-status-item:not(.task-state-succeeded, .task-state-cancelled)
 )) { display: none; }
 /* Scroll the former toolbar space away with the text, without moving the current line. */
-.reader-page[data-immersive] .reader-scroll[data-text-scroll] { padding-top: var(--toolbar-height); }
+.reader-page[data-immersive] .reader-scroll[data-text-scroll] { padding-top: var(--space-64); }
 .reader-toolbar[hidden] { display: none; }
 .toolbar-recall {
   position: absolute; z-index: 6; top: 6px; left: 0; width: 24px; height: 32px;
