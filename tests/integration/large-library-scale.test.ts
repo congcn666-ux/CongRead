@@ -10,6 +10,7 @@ import { BookImportService } from '../../src/main/services/book-import-service'
 import { MAX_RECOVERY_SCAN_ENTRIES, recoverImports } from '../../src/main/services/import/recovery'
 import { importCandidates } from '../../src/main/services/import/selection'
 import { ImportWorkspace } from '../../src/main/services/import/workspace'
+import { queryShelf, type ShelfBook, type TrashBook } from '../../src/shared/domain'
 import { DEFAULT_LARGE_LIBRARY_SEED, generateSimulatedLibrary, seedLargeLibraryDatabase } from '../fixtures/large-library'
 
 const workspaces: string[] = []
@@ -118,6 +119,114 @@ describe('Q24-02 大型书库中断批量导入后恢复并核对去重', () => 
         totalRows: 1_060,
       })
       expect(connection.run(db => db.prepare('PRAGMA integrity_check').all())).toEqual([{ integrity_check: 'ok' }])
+    } finally {
+      context.close()
+    }
+  })
+})
+
+describe('Q24-03 千本与万本模拟书库分类筛选数量、排序与游标分页核对', () => {
+  it.each([
+    { label: '千本书库', activeCount: 1_000, deletedCount: 25 },
+    { label: '万本书库', activeCount: 10_000, deletedCount: 50 },
+  ])('$label 书架/回收站/标签游标分页零重复零遗漏，各状态与标签组合筛选数量与真值严格一致', async ({ activeCount, deletedCount }) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'congread-q24-filter-'))
+    workspaces.push(root)
+    const connection = new DatabaseConnection(path.join(root, 'library.sqlite'))
+    connection.open()
+    const context = createSqliteRepositoryContext(connection)
+    try {
+      const plan = generateSimulatedLibrary({ seed: DEFAULT_LARGE_LIBRARY_SEED, activeCount, deletedCount })
+      seedLargeLibraryDatabase(connection, plan)
+
+      // 1. 完整遍历 shelfPage 游标分页（pageSize=100）
+      const pageStarted = performance.now()
+      const shelfBooks: ShelfBook[] = []
+      const seenIds = new Set<string>()
+      let cursor: string | null = null
+      let pageCount = 0
+      do {
+        const page = context.libraryOrganization.shelfPage({ cursor, pageSize: 100 })
+        pageCount += 1
+        for (const item of page.items) {
+          if (shelfBooks.length > 0) expect(item.id > shelfBooks.at(-1)!.id).toBe(true)
+          expect(seenIds.has(item.id)).toBe(false)
+          seenIds.add(item.id)
+          shelfBooks.push(item)
+        }
+        cursor = page.nextCursor
+      } while (cursor !== null)
+      const shelfPaginationMs = Math.round((performance.now() - pageStarted) * 100) / 100
+
+      expect(shelfBooks).toHaveLength(activeCount)
+      expect(pageCount).toBe(Math.ceil(activeCount / 100))
+      expect(shelfPaginationMs).toBeLessThan(3_000)
+
+      // 2. 完整遍历 trashPage 游标分页（pageSize=20），核对回收站零串入且倒序稳定
+      const trashed: TrashBook[] = []
+      let trashCursor: string | null = null
+      do {
+        const page = context.libraryOrganization.trashPage({ cursor: trashCursor, pageSize: 20 })
+        for (const item of page.items) {
+          expect(seenIds.has(item.id)).toBe(false)
+          if (trashed.length > 0) {
+            const prev = trashed.at(-1)!
+            expect(prev.deletedAt > item.deletedAt || (prev.deletedAt === item.deletedAt && prev.id > item.id)).toBe(true)
+          }
+          trashed.push(item)
+        }
+        trashCursor = page.nextCursor
+      } while (trashCursor !== null)
+      expect(trashed).toHaveLength(deletedCount)
+
+      // 3. 核对 tagPage 完整返回全部标签
+      const tagPage = context.libraryOrganization.tagPage({ cursor: null, pageSize: 100 })
+      expect(tagPage.items).toHaveLength(plan.tags.length)
+      expect(tagPage.nextCursor).toBeNull()
+
+      // 4. 按阅读状态、无标签、单标签、双标签交集、状态+标签组合逐项核对数量
+      for (const status of ['unread', 'reading', 'finished'] as const) {
+        const filtered = queryShelf(shelfBooks, { statuses: [status], tags: [], sort: 'lastReadAt', direction: 'desc' })
+        expect(filtered).toHaveLength(plan.truth.byStatus[status])
+      }
+      const multiStatus = queryShelf(shelfBooks, { statuses: ['unread', 'reading'], tags: [], sort: 'importedAt', direction: 'asc' })
+      expect(multiStatus).toHaveLength(plan.truth.byStatus.unread + plan.truth.byStatus.reading)
+
+      const untagged = queryShelf(shelfBooks, { statuses: [], tags: 'untagged', sort: 'title', direction: 'asc' })
+      expect(untagged).toHaveLength(plan.truth.untaggedActiveCount)
+
+      for (const tag of plan.tags) {
+        const tagged = queryShelf(shelfBooks, { statuses: [], tags: [tag.id], sort: 'percentage', direction: 'desc' })
+        expect(tagged).toHaveLength(plan.truth.byTag.get(tag.id)!)
+      }
+
+      const [tagA, tagB] = [plan.tags[0]!.id, plan.tags[1]!.id]
+      const expectedIntersection = plan.books.filter(
+        b => b.deletedAt === null && b.tagIds.includes(tagA) && b.tagIds.includes(tagB),
+      ).length
+      const intersected = queryShelf(shelfBooks, { statuses: [], tags: [tagA, tagB], sort: 'lastReadAt', direction: 'desc' })
+      expect(intersected).toHaveLength(expectedIntersection)
+
+      const expectedReadingTagA = plan.books.filter(
+        b => b.deletedAt === null && b.status === 'reading' && b.tagIds.includes(tagA),
+      ).length
+      const readingTagA = queryShelf(shelfBooks, { statuses: ['reading'], tags: [tagA], sort: 'author', direction: 'asc' })
+      expect(readingTagA).toHaveLength(expectedReadingTagA)
+
+      // 5. 核对排序单调性（percentage 降序 & importedAt 升序）与耗时
+      const sortStarted = performance.now()
+      const byPctDesc = queryShelf(shelfBooks, { statuses: [], tags: [], sort: 'percentage', direction: 'desc' })
+      const byRecentDesc = queryShelf(shelfBooks, { statuses: [], tags: [], sort: 'lastReadAt', direction: 'desc' })
+      const sortElapsedMs = Math.round((performance.now() - sortStarted) * 100) / 100
+      for (let i = 1; i < byPctDesc.length; i += 1) {
+        expect(byPctDesc[i - 1]!.percentage).toBeGreaterThanOrEqual(byPctDesc[i]!.percentage)
+      }
+      for (let i = 1; i < byRecentDesc.length; i += 1) {
+        const prevTs = Date.parse(byRecentDesc[i - 1]!.lastReadAt ?? byRecentDesc[i - 1]!.importedAt)
+        const currTs = Date.parse(byRecentDesc[i]!.lastReadAt ?? byRecentDesc[i]!.importedAt)
+        expect(prevTs).toBeGreaterThanOrEqual(currTs)
+      }
+      expect(sortElapsedMs).toBeLessThan(2_000)
     } finally {
       context.close()
     }

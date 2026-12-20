@@ -26,6 +26,9 @@ export function queryShelf<T extends ShelfBook>(books: readonly T[], query: Shel
   const sign = direction === 'asc' ? 1 : -1
   const selected = books.filter(book => (!statuses.length || statuses.includes(book.status)) &&
     (tags === 'untagged' ? !book.tagIds.length : tags.every(id => book.tagIds.includes(id))))
+  const timestamps = sort === 'importedAt' || sort === 'lastReadAt'
+    ? new Map(selected.map(book => [book.id, Date.parse(sort === 'importedAt' ? book.importedAt : (book.lastReadAt ?? book.importedAt))]))
+    : null
   return selected.sort((a, b) => {
     let primary: number
     switch (sort) {
@@ -35,8 +38,10 @@ export function queryShelf<T extends ShelfBook>(books: readonly T[], query: Shel
         primary = byName.compare(a.author ?? '', b.author ?? '')
         break
       case 'percentage': primary = a.percentage - b.percentage; break
-      case 'importedAt': primary = Date.parse(a.importedAt) - Date.parse(b.importedAt); break
-      case 'lastReadAt': primary = Date.parse(a.lastReadAt ?? a.importedAt) - Date.parse(b.lastReadAt ?? b.importedAt); break
+      case 'importedAt':
+      case 'lastReadAt':
+        primary = timestamps!.get(a.id)! - timestamps!.get(b.id)!
+        break
     }
     return primary * sign || byName.compare(a.title, b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   })

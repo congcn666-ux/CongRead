@@ -72,7 +72,7 @@ function mulberry32(seed: number): () => number {
 
 function deterministicUuid(prefixHex: string, index: number): string {
   const seq = index.toString(16).padStart(12, '0')
-  return `${prefixHex}-4000-8000-${seq.slice(0, 4)}-${seq.slice(4, 12)}`
+  return `${prefixHex}-0000-4000-8000-${seq}`
 }
 
 function deterministicHash(seed: number, index: number): string {
