@@ -6,7 +6,7 @@ import type { FullResult, Reporter, TestResult } from '@playwright/test/reporter
 export default class DesktopReporter implements Reporter {
   private total = 0
   private skipped = 0
-  private failures: { file: string; line: number; status: TestResult['status'] }[] = []
+  private failures: { file: string; line: number; ordinal: number; failedAt?: number; status: TestResult['status'] }[] = []
 
   constructor(private readonly options: { file: string }) {}
 
@@ -14,13 +14,15 @@ export default class DesktopReporter implements Reporter {
 
   onBegin() { this.save('running') }
 
-  onTestEnd(test: { location: { file: string; line: number } }, result: Pick<TestResult, 'status'>) {
+  onTestEnd(test: { location: { file: string; line: number } }, result: Pick<TestResult, 'status' | 'error'>) {
     this.total++
     if (result.status === 'skipped') this.skipped++
     else if (result.status !== 'passed') {
       const file = path.basename(test.location.file)
+      const location = result.error?.location
+      const failedAt = location?.file === test.location.file ? location.line : undefined
       this.failures.push({ file: /^[a-z0-9-]+\.spec\.ts$/.test(file) ? file : 'unknown',
-        line: test.location.line, status: result.status })
+        line: test.location.line, ordinal: this.total, failedAt, status: result.status })
       this.save('running')
     }
   }
