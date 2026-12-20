@@ -172,6 +172,25 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
       .toMatchObject({ ok: true, value: [{ progress: { anchorOffset } }] })
     await open.press('Enter')
     await anchored()
+    await page.screenshot({ path: path.join(root, 'out/q19-03/before.png') })
+    await reader.press('PageDown')
+    await expect(row).toBeVisible()
+    await reader.press('PageUp')
+    await expect.poll(() => row.evaluate((block, word) => {
+      const text = block.firstChild!
+      const start = text.textContent!.indexOf(word)
+      const range = document.createRange()
+      range.setStart(text, start)
+      range.setEnd(text, start + word.length)
+      const box = range.getBoundingClientRect()
+      const view = block.closest('.reader-scroll')!.getBoundingClientRect()
+      if (box.bottom <= view.top || box.top >= view.bottom) return ''
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+      return selection.toString()
+    }, marker)).toBe(marker)
+    await page.screenshot({ path: path.join(root, 'out/q19-03/selected.png') })
   } finally { await app.close() }
 })
 
