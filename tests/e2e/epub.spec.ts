@@ -49,14 +49,31 @@ for (const format of ['txt', 'epub'] as const) {
       const next = page.getByRole('button', { name: '下一页', exact: true })
       const prev = page.getByRole('button', { name: '上一页', exact: true })
       await expect(next).toBeEnabled()
-      for (const [w, h] of [[850, 640], [1040, 780], [900, 650]] as const) {
+      // Post-import chapter analysis and search indexing resize the bottom task panel;
+      // let them finish before recording fixed-viewport page boundaries.
+      const bookId = await page.locator('article[data-book-id]').getAttribute('data-book-id')
+      expect(bookId).toBeTruthy()
+      if (format === 'txt') await expect.poll(() => page.evaluate(id =>
+        window.congRead.chapters.status({ schemaVersion: 1, bookId: id }), bookId!), { timeout: 20_000 })
+        .toMatchObject({ ok: true, value: { facts: { state: 'ready' } } })
+      await expect.poll(() => page.evaluate(id =>
+        window.congRead.search.status({ schemaVersion: 1, bookId: id }), bookId!), { timeout: 20_000 })
+        .toMatchObject({ ok: true, value: { state: 'ready' } })
+      await expect(page.getByRole('region', { name: '后台任务' }).getByText(/项进行中/)).toHaveCount(0)
+      // Stay inside the 1024x768 CI screen so the OS never clamps the window after pagination.
+      for (const [w, h] of [[850, 640], [1000, 740], [900, 650]] as const) {
         await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0]!.setSize(width, height),
           [w, h] as const)
       }
-      await scroll.evaluate(async () => {
+      await expect.poll(() => scroll.evaluate(async el => {
         await document.fonts.ready
-        for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame)
-      })
+        const height = el.clientHeight
+        for (let i = 0; i < 8; i++) {
+          await new Promise(requestAnimationFrame)
+          if (height !== el.clientHeight || height !== parseFloat(el.style.getPropertyValue('--paged-viewport-height'))) return false
+        }
+        return true
+      })).toBe(true)
       await expect(prev).toBeDisabled()
       await expect(next).toBeEnabled()
       const starts: number[] = []
