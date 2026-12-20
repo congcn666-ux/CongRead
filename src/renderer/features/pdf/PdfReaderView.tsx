@@ -160,6 +160,18 @@ function PdfPageSurface<V extends PdfViewportLike>({
 }: PageSurfaceProps<V>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [textExtraction, setTextExtraction] = useState<PdfPageTextExtraction | null>(null)
+  const textLayer = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!textLayer.current || !textExtraction) return
+    // Read natural widths together before fitting the selection layer to PDF advances.
+    const spans = Array.from(textLayer.current.querySelectorAll<HTMLElement>('.pdf-text-run'))
+    const widths = spans.map(span => parseFloat(getComputedStyle(span).width))
+    spans.forEach((span, i) => {
+      const run = textExtraction.runs[i]
+      const scaleX = widths[i] > 0 ? run.width / widths[i] : 1
+      span.style.transform = `rotate(${run.angleDeg}deg) scaleX(${scaleX})`
+    })
+  }, [textExtraction])
   const extractedCallbackRef = useRef(onTextExtracted)
   extractedCallbackRef.current = onTextExtracted
 
@@ -279,6 +291,7 @@ function PdfPageSurface<V extends PdfViewportLike>({
         </div>
       )}
       <div
+        ref={textLayer}
         className="pdf-text-layer"
         data-pdf-text-page={pageIndex}
         aria-label={`第 ${pageIndex + 1} 页文字层`}
@@ -295,10 +308,9 @@ function PdfPageSurface<V extends PdfViewportLike>({
             style={{
               left: `${run.left}px`,
               top: `${run.top}px`,
-              width: `${run.width}px`,
+              width: 'max-content',
               height: `${run.height}px`,
               fontSize: `${run.fontSize}px`,
-              transform: run.angleDeg ? `rotate(${run.angleDeg}deg)` : undefined,
             }}
           >
             {run.text}

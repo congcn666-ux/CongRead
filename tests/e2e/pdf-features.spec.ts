@@ -137,10 +137,12 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
         copied = selected.toString()
       }, { once: true })
       document.execCommand('copy')
-      return { copied, ink }
+      const run = selected.anchorNode!.parentElement!
+      return { copied, ink, widthError: Math.abs(bounds.width - Number(run.dataset.normW) * rect.width) }
     })
     expect(selection.copied).toContain('Page 3')
     expect(selection.ink).toBeGreaterThan(20)
+    expect(selection.widthError).toBeLessThan(1)
     await page.screenshot({ path: path.join(root, 'out/q21-03/selected.png') })
     await toolbar.getByRole('button', { name: '写笔记' }).click()
     const noteDialog = page.getByRole('dialog', { name: '写笔记' })
