@@ -63,7 +63,8 @@ Use **Hide** to remove a false chapter and **Undo hide** immediately. **Manage h
 - Progress, bookmarks, notes, covers, and settings are stored in the current Windows user's app data folder, usually `%APPDATA%\CongRead`.
 - You can export a local backup from the app. Backup files are not encrypted.
 - Uninstall from Windows **Settings → Apps → Installed apps**. Uninstalling does not delete your original books.
-- The app data folder remains after uninstall. Delete it yourself if you no longer need the reading records.
+- The app data folder (`%APPDATA%\CongRead`) remains after uninstall, so reinstalling CongRead resumes your existing library, bookmarks, and reading progress automatically. Delete that folder yourself if you no longer need the reading records.
+- Development runs use the separate window title `CongRead Dev`, a DEV badge icon, and an isolated data folder (`%APPDATA%\CongRead Dev`) with automatic updates disabled by default so they never touch your release library.
 
 ## Limits
 

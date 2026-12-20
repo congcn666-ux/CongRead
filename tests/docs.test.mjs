@@ -51,7 +51,7 @@ const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
 if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
 }
-for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.0.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md']) {
+for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.0.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
   if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
 }
 for (const [file, markers] of [
