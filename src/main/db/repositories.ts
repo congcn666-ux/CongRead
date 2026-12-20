@@ -22,6 +22,12 @@ import {
 import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
 import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, isSourceEncoding, sortBooksByRecent } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
+import {
+  hasBookPreferencesOverride,
+  isBookPreferencesOverride,
+  mergeBookPreferencesOverride,
+  type BookPreferencesOverride,
+} from '../../shared/reader-preferences'
 import type {
   LibraryOrganizationRepositoryContract,
   LibraryRepositoryContract,
@@ -841,6 +847,56 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
       }
       saveSettingsRecord(database, updated)
       return settingsResult
+    })
+  }
+
+  async getBookPreferences(bookId: string): Promise<BookPreferencesOverride | null> {
+    return this.connection.run((database) => {
+      const row = database.prepare(
+        'SELECT bp.preferences_json AS preferencesJson FROM book_preferences bp JOIN books b ON b.id = bp.book_id WHERE bp.book_id = ? AND b.deleted_at IS NULL',
+      ).get(bookId) as { preferencesJson?: unknown } | undefined
+      if (!row) return null
+      if (typeof row.preferencesJson !== 'string') return corrupt()
+      let parsed: unknown
+      try { parsed = JSON.parse(row.preferencesJson) as unknown } catch { return corrupt() }
+      if (!isBookPreferencesOverride(parsed)) return corrupt()
+      return hasBookPreferencesOverride(parsed) ? parsed : null
+    })
+  }
+
+  async updateBookPreferences(bookId: string, patch: BookPreferencesOverride | null): Promise<BookPreferencesOverride | null> {
+    if (patch !== null && !isBookPreferencesOverride(patch)) {
+      throw new AppError('INVALID_REQUEST', '单书阅读偏好无效。')
+    }
+    const timestamp = this.now()
+    if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
+    return this.connection.transaction((database) => {
+      const book = database.prepare('SELECT 1 FROM books WHERE id = ? AND deleted_at IS NULL').get(bookId)
+      if (!book) throw new AppError('BOOK_NOT_FOUND', '这本书已不在书架中。')
+      if (patch === null) {
+        database.prepare('DELETE FROM book_preferences WHERE book_id = ?').run(bookId)
+        return null
+      }
+      const existingRow = database.prepare('SELECT preferences_json AS preferencesJson FROM book_preferences WHERE book_id = ?').get(bookId) as { preferencesJson?: unknown } | undefined
+      let current: BookPreferencesOverride | null = null
+      if (existingRow) {
+        if (typeof existingRow.preferencesJson !== 'string') return corrupt()
+        let parsed: unknown
+        try { parsed = JSON.parse(existingRow.preferencesJson) as unknown } catch { return corrupt() }
+        if (!isBookPreferencesOverride(parsed)) return corrupt()
+        current = parsed
+      }
+      const merged = mergeBookPreferencesOverride(current, patch)
+      if (merged === null) {
+        database.prepare('DELETE FROM book_preferences WHERE book_id = ?').run(bookId)
+        return null
+      }
+      database.prepare(`INSERT INTO book_preferences (book_id, preferences_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(book_id) DO UPDATE SET
+          preferences_json = excluded.preferences_json,
+          updated_at = excluded.updated_at`).run(bookId, JSON.stringify(merged), timestamp)
+      return merged
     })
   }
 }

@@ -3,6 +3,7 @@ import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contrac
 import type { ReaderSettingsUpdate } from '../../shared/models'
 import { MAX_CANONICAL_TEXT_UNITS, MAX_FONT_SIZE, MIN_FONT_SIZE, isReadingMode, isThemeMode } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
+import { isBookPreferencesOverride, type BookPreferencesOverride } from '../../shared/reader-preferences'
 import { isBoundedLocator, validateV1IpcRequest } from '../../shared/validation'
 import { EpubBookStore, PdfBookStore } from '../formats'
 import { extractEpubCover } from '../services/covers/epub-cover'
@@ -10,7 +11,7 @@ import { AppError, asResult } from '../services/errors'
 import { BookImportService } from '../services/book-import-service'
 import { LibraryRepository } from '../services/library-repository'
 import { SettingsRepository } from '../services/settings-repository'
-import type { RepositoryContext } from '../services/repository-contracts'
+import type { RepositoryContext, SettingsRepositoryContract } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 import type { PostImportQueue } from '../services/import/post-processing-queue'
 import type { TaskCoordinator } from '../services/tasks/coordinator'
@@ -85,7 +86,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   runEncodingSwitch?: RunEncodingSwitch, onSearchSourceCommitted?: (bookId: string) => void,
   onTrashed?: (bookId: string) => void, coordinator?: TaskCoordinator, epubStore?: EpubBookStore) {
   const library = repositories?.library ?? new LibraryRepository(userDataPath)
-  const settings = repositories?.settings ?? new SettingsRepository(userDataPath)
+  const settings: SettingsRepositoryContract = repositories?.settings ?? new SettingsRepository(userDataPath)
   const resolvedEpubStore = epubStore ?? new EpubBookStore(userDataPath)
   const resolvedPdfStore = new PdfBookStore(userDataPath)
   const books = new BookImportService(userDataPath, library, postImportQueue, {
@@ -187,6 +188,25 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
       assertSettings(input)
       return settings.update(input)
     }, '阅读设置保存失败。')
+  })
+
+  register(IPC_CHANNELS.getBookPreferences, (event, bookId: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      assertBookId(bookId)
+      return settings.getBookPreferences ? settings.getBookPreferences(bookId) : null
+    }, '无法读取单书阅读偏好。')
+  })
+
+  register(IPC_CHANNELS.updateBookPreferences, (event, bookId: unknown, input: unknown) => {
+    assertTrustedSender(event)
+    return asResult(async () => {
+      assertBookId(bookId)
+      if (input !== null && !isBookPreferencesOverride(input)) {
+        throw new AppError('INVALID_REQUEST', '单书阅读偏好无效。')
+      }
+      return settings.updateBookPreferences ? settings.updateBookPreferences(bookId, input as BookPreferencesOverride | null) : null
+    }, '单书阅读偏好保存失败。')
   })
 
   const annotations = annotationHandlers(userDataPath, repositories?.annotations, () => disposed, onSearchSourceCommitted, resolvedEpubStore, resolvedPdfStore)

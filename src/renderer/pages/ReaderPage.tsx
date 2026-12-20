@@ -10,6 +10,7 @@ import { createTxtLocator, createPdfLocator, type EpubLocator, type Locator, typ
 import type { BookContent, Result, SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize, resolveEffectiveReadingMode } from '../../shared/models'
+import { hasBookPreferencesOverride, resolveEffectiveReaderPreferences } from '../../shared/reader-preferences'
 import { findBlockIndexForOffset, splitTextIntoBlocks } from '../../shared/text'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ThemeButton } from '../components/ThemeDialog'
@@ -82,6 +83,7 @@ function visibleLineOffset(scroll: HTMLElement, index: number): number | null {
 export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpenTheme(): void; ref?: Ref<ReaderViewHandle> }) {
   const {
     selectedBookId,
+    themeMode,
     fontFamily,
     fontSize,
     lineHeight,
@@ -90,10 +92,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     textAlign,
     readingMode,
     savingReadingMode,
+    bookPreferences,
     error,
     setFontSize,
     saveTypography,
     setReadingMode,
+    loadBookPreferences,
+    saveBookPreferences,
     returnToLibrary,
     updateBook,
     setError,
@@ -101,6 +106,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   } = useAppStore(useShallow((state) => ({
     selectedBookId: state.selectedBookId,
     readerReturn: state.readerReturn,
+    themeMode: state.themeMode,
     fontFamily: state.fontFamily,
     fontSize: state.fontSize,
     lineHeight: state.lineHeight,
@@ -109,10 +115,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     textAlign: state.textAlign,
     readingMode: state.readingMode,
     savingReadingMode: state.savingReadingMode,
+    bookPreferences: state.bookPreferences,
     error: state.error,
     setFontSize: state.setFontSize,
     saveTypography: state.saveTypography,
     setReadingMode: state.setReadingMode,
+    loadBookPreferences: state.loadBookPreferences,
+    saveBookPreferences: state.saveBookPreferences,
     returnToLibrary: state.returnToLibrary,
     updateBook: state.updateBook,
     setError: state.setError,
@@ -160,12 +169,38 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const [annotationTarget, setAnnotationTarget] = useState<AnnotationPanelTarget | null>(null)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
+  const [typographyScope, setTypographyScope] = useState<'global' | 'book'>('global')
   const [typographyDraft, setTypographyDraft] = useState<TypographyDraft>({})
   const [typographyPreview, setTypographyPreview] = useState(true)
   const chaptersOpen = panel === 'chapters', searchOpen = panel === 'search', bookmarksOpen = panel === 'bookmarks'
-  const savedTypography = { fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign }
-  const typographyForm = panel === 'typography' ? resolveTypographyDraft(savedTypography, typographyDraft) : null
-  const typography = typographyForm && typographyPreview ? { ...savedTypography, ...typographyForm.changes } : savedTypography
+  const globalTypography = { fontFamily, fontSize, lineHeight, paragraphSpacing, contentWidth, textAlign }
+  const currentBookOverride = selectedBookId ? (bookPreferences[selectedBookId] ?? null) : null
+  const hasBookOverride = hasBookPreferencesOverride(currentBookOverride)
+  const effectivePreferences = resolveEffectiveReaderPreferences(
+    { ...globalTypography, themeMode, readingMode },
+    currentBookOverride,
+  )
+  const effectiveTypography = {
+    fontFamily: effectivePreferences.fontFamily,
+    fontSize: effectivePreferences.fontSize,
+    lineHeight: effectivePreferences.lineHeight,
+    paragraphSpacing: effectivePreferences.paragraphSpacing,
+    contentWidth: effectivePreferences.contentWidth,
+    textAlign: effectivePreferences.textAlign,
+  }
+  const panelSavedTypography = typographyScope === 'book' ? effectiveTypography : globalTypography
+  const panelReadingMode = typographyScope === 'book' ? effectivePreferences.readingMode : readingMode
+  const typographyForm = panel === 'typography' ? resolveTypographyDraft(panelSavedTypography, typographyDraft) : null
+  const typography = typographyForm && typographyPreview
+    ? (typographyScope === 'book'
+      ? { ...effectiveTypography, ...typographyForm.changes }
+      : {
+          ...resolveEffectiveReaderPreferences(
+            { ...globalTypography, ...typographyForm.changes, themeMode, readingMode },
+            currentBookOverride,
+          ),
+        })
+    : effectiveTypography
   const searchSessionRef = useRef(0)
   const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const chapterTriggerRef = useRef<HTMLButtonElement>(null)
@@ -238,7 +273,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     },
   })
   const visibleContent = !loading && content?.book.id === selectedBookId ? content : null
-  const effectiveReadingMode = visibleContent ? resolveEffectiveReadingMode(visibleContent.book.format, readingMode) : 'scroll'
+  const effectiveReadingMode = visibleContent ? resolveEffectiveReadingMode(visibleContent.book.format, effectivePreferences.readingMode) : 'scroll'
   const isPaged = effectiveReadingMode === 'paged'
   const layoutAnchor = useRef<{ content: BookContent; locator: Locator; revision: number; generation?: number } | null>(null)
   const pagination = useReflowPagination({
@@ -352,9 +387,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
 
     const preloaded = isEncodingSwitch ? { content: null, target: null } : useAppStore.getState().consumePreloadedBook(selectedBookId)
     if (preloaded.content) {
-      applyLoaded(preloaded.content, preloaded.target)
+      if (typeof window.congRead.getBookPreferences === 'function') {
+        void loadBookPreferences(selectedBookId).then(() => {
+          if (active) applyLoaded(preloaded.content!, preloaded.target)
+        })
+      } else {
+        applyLoaded(preloaded.content, preloaded.target)
+      }
     } else {
-      void window.congRead.readBook(selectedBookId).then((result) => {
+      void Promise.all([
+        window.congRead.readBook(selectedBookId),
+        loadBookPreferences(selectedBookId),
+      ]).then(([result]) => {
         if (!active) return
         if (!result.ok) {
           setOpenError(result.error)
@@ -372,7 +416,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       publishChapterPosition()
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     }
-  }, [selectedBookId, encodingRevision, progressController, setError, publishChapterPosition, activateResumeMismatch])
+  }, [selectedBookId, encodingRevision, progressController, setError, publishChapterPosition, activateResumeMismatch, loadBookPreferences])
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
@@ -917,6 +961,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       setSearchCanReturn(false)
     }
     if (next === 'typography') {
+      setTypographyScope('global')
       setTypographyDraft({})
       setTypographyPreview(true)
     }
@@ -930,8 +975,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   }
 
   const changeSize = (step: number) => {
-    const next = clampFontSize(fontSize + step)
-    if (!typographyForm && next !== fontSize) void setFontSize(next)
+    const activeFontSize = effectiveTypography.fontSize
+    const next = clampFontSize(activeFontSize + step)
+    if (typographyForm || next === activeFontSize) return
+    if (selectedBookId && currentBookOverride?.fontSize !== undefined) {
+      void saveBookPreferences(selectedBookId, { fontSize: next }).then((err) => {
+        if (err) setError(err)
+      })
+    } else {
+      void setFontSize(next)
+    }
   }
 
   const moveToOffset = (offset: number, textLength: number) => {
@@ -1158,7 +1211,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
               className="toolbar-button font-small"
               type="button"
               aria-label="减小字号"
-              disabled={Boolean(typographyForm) || fontSize <= MIN_FONT_SIZE}
+              disabled={Boolean(typographyForm) || effectiveTypography.fontSize <= MIN_FONT_SIZE}
               onClick={() => changeSize(-2)}
             >A</button>
             <span aria-live="polite">{typography.fontSize}</span>
@@ -1166,7 +1219,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
               className="toolbar-button font-large"
               type="button"
               aria-label="增大字号"
-              disabled={Boolean(typographyForm) || fontSize >= MAX_FONT_SIZE}
+              disabled={Boolean(typographyForm) || effectiveTypography.fontSize >= MAX_FONT_SIZE}
               onClick={() => changeSize(2)}
             >A</button>
           </div>
@@ -1267,13 +1320,37 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
                 void navigatePdfLocator(locator)
               }
             : undefined} />}
-      {typographyForm && <TypographyPanel book={content.book} saved={savedTypography} draft={typographyDraft} resolved={typographyForm}
-        readingMode={readingMode} savingReadingMode={savingReadingMode} onChangeReadingMode={(mode) => {
+      {typographyForm && <TypographyPanel book={content.book} saved={panelSavedTypography} draft={typographyDraft} resolved={typographyForm}
+        readingMode={panelReadingMode} savingReadingMode={savingReadingMode}
+        scope={typographyScope}
+        hasBookOverride={hasBookOverride}
+        onScopeChange={(nextScope) => {
+          setTypographyScope(nextScope)
+          setTypographyDraft({})
+          setTypographyPreview(true)
+        }}
+        onResetBookOverride={async () => {
           captureModeAnchor()
-          return setReadingMode(mode)
+          const err = await saveBookPreferences(content.book.id, null)
+          if (err === null) {
+            setTypographyDraft({})
+            setTypographyPreview(true)
+          }
+          return err
+        }}
+        onChangeReadingMode={(mode) => {
+          captureModeAnchor()
+          return typographyScope === 'book'
+            ? saveBookPreferences(content.book.id, { readingMode: mode })
+            : setReadingMode(mode)
         }}
         onSwitchEncoding={changeEncoding}
-        onChange={setTypographyDraft} onPreview={setTypographyPreview} onSave={saveTypography} onClose={closeTypography} />}
+        onChange={setTypographyDraft}
+        onPreview={setTypographyPreview}
+        onSave={(changes) => typographyScope === 'book'
+          ? saveBookPreferences(content.book.id, changes)
+          : saveTypography(changes)}
+        onClose={closeTypography} />}
       <div className="reader-stage" ref={stageRef}>
       {content.pdf ? (
         <PdfBookView

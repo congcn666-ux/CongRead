@@ -364,6 +364,42 @@ describe('SQLite Repository V2', () => {
     await expect(context.books.updateProgress(old.id, invalidEpub, 10)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
   })
 
+  it('Q25-03 单书阅读偏好支持独立覆盖、合并更新、重置继承与删书级联清理', async () => {
+    const { context, fixture } = setup()
+    const bookA = legacyBook({ id: '11111111-1111-4111-8111-111111111111', contentHash: '1'.repeat(64) })
+    const bookB = legacyBook({ id: '22222222-2222-4222-8222-222222222222', contentHash: '2'.repeat(64) })
+    await context.library.add(bookA)
+    await context.library.add(bookB)
+
+    expect(await context.readerSettings.getBookPreferences(bookA.id)).toBeNull()
+    expect(await context.readerSettings.updateBookPreferences(bookA.id, { fontFamily: '楷体', readingMode: 'paged' }))
+      .toEqual({ fontFamily: '楷体', readingMode: 'paged' })
+    expect(await context.readerSettings.updateBookPreferences(bookA.id, { fontSize: 26 }))
+      .toEqual({ fontFamily: '楷体', readingMode: 'paged', fontSize: 26 })
+    expect(await context.readerSettings.getBookPreferences(bookA.id))
+      .toEqual({ fontFamily: '楷体', readingMode: 'paged', fontSize: 26 })
+    // 不影响其他书
+    expect(await context.readerSettings.getBookPreferences(bookB.id)).toBeNull()
+
+    // 拒绝非法值与不存在的书
+    await expect(context.readerSettings.updateBookPreferences(bookA.id, { fontSize: 99 }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(context.readerSettings.updateBookPreferences('33333333-3333-4333-8333-333333333333', { fontSize: 22 }))
+      .rejects.toMatchObject({ code: 'BOOK_NOT_FOUND' })
+
+    // 重置单书后删除覆盖记录
+    expect(await context.readerSettings.updateBookPreferences(bookA.id, null)).toBeNull()
+    expect(await context.readerSettings.getBookPreferences(bookA.id)).toBeNull()
+    expect(fixture.connection.database.prepare('SELECT count(*) AS c FROM book_preferences WHERE book_id = ?').get(bookA.id))
+      .toEqual({ c: 0 })
+
+    // 永久删除书籍时外键级联清理单书覆盖
+    await context.readerSettings.updateBookPreferences(bookB.id, { fontFamily: '仿宋' })
+    await context.library.remove(bookB.id)
+    expect(fixture.connection.database.prepare('SELECT count(*) AS c FROM book_preferences WHERE book_id = ?').get(bookB.id))
+      .toEqual({ c: 0 })
+  })
+
   it('进度 upsert 与 last_read_at 同事务，写入故障完整回滚', async () => {
     const { context, fixture } = setup()
     const old = legacyBook()

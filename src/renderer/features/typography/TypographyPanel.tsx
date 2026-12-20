@@ -19,6 +19,10 @@ interface TypographyPanelProps {
   resolved: ReturnType<typeof resolveTypographyDraft>
   readingMode?: ReadingMode
   savingReadingMode?: boolean
+  scope?: 'global' | 'book'
+  hasBookOverride?: boolean
+  onScopeChange?(scope: 'global' | 'book'): void
+  onResetBookOverride?(): Promise<string | null>
   onChangeReadingMode?(mode: ReadingMode): Promise<string | null>
   onChange(draft: TypographyDraft): void
   onPreview(enabled: boolean): void
@@ -28,6 +32,7 @@ interface TypographyPanelProps {
 
 export function TypographyPanel({
   book, saved, draft, resolved, readingMode = 'scroll', savingReadingMode = false,
+  scope = 'global', hasBookOverride = false, onScopeChange, onResetBookOverride,
   onChangeReadingMode, onChange, onPreview, onSave, onClose, onSwitchEncoding,
 }: TypographyPanelProps) {
   const fontInput = useRef<HTMLInputElement>(null)
@@ -72,6 +77,53 @@ export function TypographyPanel({
       {book.format !== 'epub' && <EncodingPicker key={book.id} book={book} disabled={saving} onSwitch={onSwitchEncoding} />}
       <button className="toolbar-button" type="button" aria-label="关闭排版设置" onClick={onClose}>×</button>
     </div>
+    {onScopeChange && (
+      <div className="typography-scope">
+        <div className="reading-mode-row">
+          <span className="reading-mode-label" id="typography-scope-heading">作用范围</span>
+          <div className="reading-mode-group" role="radiogroup" aria-labelledby="typography-scope-heading">
+            {([
+              ['global', '全局默认'],
+              ['book', '仅本书'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={scope === value}
+                disabled={saving || savingReadingMode}
+                onClick={() => {
+                  if (scope === value) return
+                  setSaveError(null)
+                  setModeError(null)
+                  onScopeChange(value)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {hasBookOverride && onResetBookOverride && (
+          <div className="typography-override-bar">
+            <span role="status">本书已使用独立偏好，优先于全局默认。</span>
+            <button
+              type="button"
+              className="toolbar-button"
+              disabled={saving || savingReadingMode}
+              onClick={async () => {
+                setSaveError(null)
+                setModeError(null)
+                const nextError = await onResetBookOverride()
+                if (form.current && nextError) setSaveError(nextError)
+              }}
+            >
+              恢复继承全局
+            </button>
+          </div>
+        )}
+      </div>
+    )}
     <form ref={form} className="typography-form" noValidate aria-busy={saving}
       onSubmit={(event) => { event.preventDefault(); void save() }}>
       <fieldset disabled={saving}>

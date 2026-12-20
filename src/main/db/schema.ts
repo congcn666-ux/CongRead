@@ -351,4 +351,15 @@ END;
     name: 'shelf_pagination_indexes',
     sql: 'CREATE INDEX books_deleted_id_idx ON books(deleted_at, id);\n',
   }),
+  Object.freeze({
+    version: 7,
+    name: 'book_preferences_overrides',
+    sql: String.raw`
+CREATE TABLE book_preferences (
+  book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  preferences_json TEXT NOT NULL CHECK(json_valid(preferences_json) AND json_type(preferences_json) = 'object'),
+  updated_at TEXT NOT NULL CHECK(length(updated_at) BETWEEN 20 AND 35)
+) STRICT;
+`,
+  }),
 ])

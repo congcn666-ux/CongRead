@@ -4,6 +4,7 @@ import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRe
 import type { Locator } from '../../shared/locator'
 import type { SearchField } from '../../shared/search'
 import type { ReaderTypography } from '../../shared/reader-typography'
+import type { BookPreferencesOverride } from '../../shared/reader-preferences'
 
 import type { BatchProgress } from '../../shared/ipc-contract'
 import type { RestoreBookRequest } from '../../shared/ipc'
@@ -39,9 +40,12 @@ interface AppState extends ReaderSettings {
   launchTarget: ReaderLaunchTarget | null
   savingTheme: boolean
   savingReadingMode: boolean
+  bookPreferences: Record<string, BookPreferencesOverride | null>
   loading: boolean
   error: string | null
   initialize(): Promise<void>
+  loadBookPreferences(bookId: string): Promise<BookPreferencesOverride | null>
+  saveBookPreferences(bookId: string, patch: BookPreferencesOverride | null): Promise<string | null>
   batch: Batch | null
   importBook(source?: 'folder' | 'drop' | 'sample' | { retryBatchId: string }): Promise<void>
   cancelBatch(): Promise<void>
@@ -99,8 +103,41 @@ export const useAppStore = create<AppState>((set, get) => ({
   themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
   savingTheme: false,
   savingReadingMode: false,
+  bookPreferences: {},
   loading: true,
   error: null,
+
+  async loadBookPreferences(bookId) {
+    if (!window.congRead.getBookPreferences) return null
+    try {
+      const result = await window.congRead.getBookPreferences(bookId)
+      if (!result.ok) return get().bookPreferences[bookId] ?? null
+      set({ bookPreferences: { ...get().bookPreferences, [bookId]: result.value } })
+      return result.value
+    } catch {
+      return get().bookPreferences[bookId] ?? null
+    }
+  },
+
+  async saveBookPreferences(bookId, patch) {
+    if (!window.congRead.updateBookPreferences) return '单书阅读偏好保存失败，请重试。'
+    set({ savingReadingMode: patch === null || patch.readingMode !== undefined ? true : get().savingReadingMode })
+    try {
+      const result = await window.congRead.updateBookPreferences(bookId, patch)
+      if (!result.ok) {
+        set({ savingReadingMode: false })
+        return result.error.message
+      }
+      set({
+        bookPreferences: { ...get().bookPreferences, [bookId]: result.value },
+        savingReadingMode: false,
+      })
+      return null
+    } catch {
+      set({ savingReadingMode: false })
+      return '单书阅读偏好保存失败，请重试。'
+    }
+  },
 
   async initialize() {
     set({ loading: true, error: null })

@@ -1,5 +1,6 @@
 import type { Locator } from '../../shared/locator'
 import type { Book, ReaderSettings, ReaderSettingsUpdate } from '../../shared/models'
+import type { BookPreferencesOverride } from '../../shared/reader-preferences'
 import type { BookMetadata, BookMetadataSnapshot, ShelfBook, Tag, TrashBook } from '../../shared/domain'
 import type { DeleteTagRequest, OrganizeRequest, PageRequest, PageResponse, RestoreBookRequest, SaveTagRequest } from '../../shared/ipc'
 import type { SearchFactSnapshot } from './search/query-book'
@@ -39,6 +40,8 @@ export type BookImportRepositoryContract = Pick<
 export interface SettingsRepositoryContract {
   get(): Promise<ReaderSettings>
   update(settings: ReaderSettingsUpdate): Promise<ReaderSettings>
+  getBookPreferences?(bookId: string): Promise<BookPreferencesOverride | null>
+  updateBookPreferences?(bookId: string, patch: BookPreferencesOverride | null): Promise<BookPreferencesOverride | null>
 }
 
 export interface LibraryOrganizationRepositoryContract {

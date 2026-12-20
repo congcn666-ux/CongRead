@@ -77,6 +77,7 @@ import {
 import { copyTaskSnapshot, isTaskId, type TaskSnapshot } from '../shared/domain'
 import { isUpdatePromptSnapshot, type UpdatePromptSnapshot } from '../shared/updates'
 import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
+import type { BookPreferencesOverride } from '../shared/reader-preferences'
 import {
   isTaskSnapshotsEvent,
   parseSearchIpcRequest,
@@ -341,6 +342,9 @@ const api: CongReadApi = Object.freeze({
   updateProgress: (input: UpdateProgressInput) => ipcRenderer.invoke(IPC_CHANNELS.updateProgress, input),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getSettings),
   updateSettings: (settings: ReaderSettingsUpdate) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),
+  getBookPreferences: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.getBookPreferences, bookId),
+  updateBookPreferences: (bookId: string, override: BookPreferencesOverride | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.updateBookPreferences, bookId, override),
   toggleFullscreen: () => ipcRenderer.send(IPC_CHANNELS.toggleFullscreen),
   exitFullscreen: () => ipcRenderer.send(IPC_CHANNELS.exitFullscreen),
   onFullscreenChanged: (callback: (fullscreen: boolean) => void) => {

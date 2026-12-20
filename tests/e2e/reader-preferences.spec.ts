@@ -122,3 +122,85 @@ test('Q25-02 保存全局主题、六项排版与翻页模式，冷重启后跨�
     await second.app.close()
   }
 })
+
+test('Q25-03 单书翻页模式与字体覆盖仅作用于当前书，不影响其他书且冷重启后保持隔离', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  const fileA = info.outputPath('独立样书甲.txt')
+  const fileB = info.outputPath('独立样书乙.txt')
+  const shotDir = path.join(root, 'out', 'q25-03')
+  await mkdir(info.outputDir, { recursive: true })
+  await mkdir(shotDir, { recursive: true })
+  await writeFile(fileA, `第一章 甲书独立排版\n\n${'海面雾气散去，灯塔在礁石尽头静静伫立。\n\n'.repeat(60)}`, 'utf8')
+  await writeFile(fileB, `第一章 乙书继承全局\n\n${'山谷间松风阵阵，溪水沿着石阶缓步流淌。\n\n'.repeat(60)}`, 'utf8')
+
+  for (const [file, openLabel] of [[fileA, '打开《独立样书甲》'], [fileB, '打开《独立样书乙》']] as const) {
+    const { app, page } = await launchApp(profile, file)
+    try {
+      await page.getByRole('button', { name: /选择电子书|导入电子书/ }).first().click()
+      await page.getByRole('button', { name: openLabel }).waitFor()
+    } finally {
+      await app.close()
+    }
+  }
+
+  // 第一轮：先保存全局默认（字体 Georgia、字号 18、纵向滚动），再为甲书单独覆盖（字体 KaiTi、字号 26、左右分页）
+  const first = await launchApp(profile)
+  try {
+    const { page } = first
+    await page.getByRole('button', { name: '打开《独立样书甲》' }).click()
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    const panel = page.getByRole('region', { name: '正文排版' })
+    await panel.getByLabel('字体').fill('Georgia')
+    await panel.getByLabel('字号').fill('18')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByLabel('字体').fill('KaiTi')
+    await panel.getByLabel('字号').fill('26')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByRole('radio', { name: '左右分页' }).click()
+    await expect(panel.getByText('本书已使用独立偏好，优先于全局默认。')).toBeVisible()
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+    await page.screenshot({ path: path.join(shotDir, 'book-a-override.png') })
+    await page.getByRole('button', { name: '书架', exact: true }).click()
+
+    // 打开乙书核对完全不受甲书单书覆盖影响
+    await page.getByRole('button', { name: '打开《独立样书乙》' }).click()
+    const articleB = page.locator('article.reader-content')
+    await expect(articleB).toBeVisible()
+    expect(await articleB.evaluate(el => el.style.getPropertyValue('--reader-font-family'))).toContain('"Georgia"')
+    expect(await articleB.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('18px')
+    await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
+    await page.screenshot({ path: path.join(shotDir, 'book-b-global.png') })
+  } finally {
+    await first.app.close()
+  }
+
+  // 第二轮冷重启：核对甲书保留单书覆盖、乙书保留全局默认
+  const second = await launchApp(profile)
+  try {
+    const { page } = second
+    await page.getByRole('button', { name: '打开《独立样书甲》' }).click()
+    const articleA = page.locator('article.reader-content')
+    await expect(articleA).toBeVisible()
+    expect(await articleA.evaluate(el => el.style.getPropertyValue('--reader-font-family'))).toContain('"KaiTi"')
+    expect(await articleA.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('26px')
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+    await page.getByRole('button', { name: '书架', exact: true }).click()
+
+    await page.getByRole('button', { name: '打开《独立样书乙》' }).click()
+    const articleB = page.locator('article.reader-content')
+    await expect(articleB).toBeVisible()
+    expect(await articleB.evaluate(el => el.style.getPropertyValue('--reader-font-family'))).toContain('"Georgia"')
+    expect(await articleB.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('18px')
+    await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
+  } finally {
+    await second.app.close()
+  }
+})

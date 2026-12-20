@@ -719,6 +719,9 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 .book-search-snippets mark { color: var(--color-match-text); background: var(--color-match-surface); }
 .typography-panel { overflow: hidden; }
 .typography-panel > .book-search-heading { flex: none; }
+.typography-scope { display: grid; gap: var(--space-6); flex: none; margin: var(--space-8) var(--space-4) var(--space-2); padding-bottom: var(--space-8); border-bottom: 1px solid var(--color-divider); }
+.typography-override-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4) var(--space-8); font-size: var(--font-size-xs); color: var(--color-muted); }
+.typography-override-bar button { padding: var(--space-2) var(--space-6); font-size: var(--font-size-xs); color: var(--color-accent); }
 .book-search-heading .encoding-trigger { width: auto; margin-left: auto; font-size: var(--font-size-sm); }
 .encoding-dialog { width: min(480px, calc(100% - 32px)); }
 .encoding-dialog p { color: var(--color-muted); font-size: var(--font-size-md); }

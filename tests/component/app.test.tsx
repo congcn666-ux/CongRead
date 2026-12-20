@@ -61,6 +61,8 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
       create: vi.fn().mockResolvedValue(unavailable),
       restore: vi.fn().mockResolvedValue(unavailable),
     },
+    getBookPreferences: vi.fn().mockResolvedValue({ ok: true, value: null }),
+    updateBookPreferences: vi.fn().mockResolvedValue({ ok: true, value: null }),
     updates: {
       check: vi.fn().mockResolvedValue(unavailable),
       prompt: vi.fn().mockResolvedValue({ ok: true, value: {

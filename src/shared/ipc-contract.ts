@@ -1,6 +1,7 @@
 import type { EncodingPreview, EncodingSwitchResult } from './encoding'
 import type { Locator } from './locator'
 import type { Book, BookContent, ReaderSettings, ReaderSettingsUpdate, Result, SourceEncoding } from './models'
+import type { BookPreferencesOverride } from './reader-preferences'
 import type { CongReadV1Api, RestoreBookRequest } from './ipc'
 
 export const IPC_CHANNELS = {
@@ -17,6 +18,8 @@ export const IPC_CHANNELS = {
   updateProgress: 'progress:update',
   getSettings: 'settings:get',
   updateSettings: 'settings:update',
+  getBookPreferences: 'settings:get-book',
+  updateBookPreferences: 'settings:update-book',
   toggleFullscreen: 'window:toggle-fullscreen',
   exitFullscreen: 'window:exit-fullscreen',
   requestFullscreenState: 'window:request-fullscreen-state',
@@ -54,6 +57,8 @@ export interface CongReadApi extends CongReadV1Api {
   updateProgress(input: UpdateProgressInput): Promise<Result<Book>>
   getSettings(): Promise<Result<ReaderSettings>>
   updateSettings(settings: ReaderSettingsUpdate): Promise<Result<ReaderSettings>>
+  getBookPreferences(bookId: string): Promise<Result<BookPreferencesOverride | null>>
+  updateBookPreferences(bookId: string, override: BookPreferencesOverride | null): Promise<Result<BookPreferencesOverride | null>>
   toggleFullscreen(): void
   exitFullscreen(): void
   onFullscreenChanged(callback: (fullscreen: boolean) => void): () => void

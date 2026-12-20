@@ -181,6 +181,8 @@ describe('Q07-01 其余 17 条 IPC 通道真实来源校验矩阵（不 mock ass
         [V1_IPC_CHANNELS.reader.updateProgress, [{ bookId: VALID_BOOK_ID, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }]],
         [IPC_CHANNELS.getSettings, []],
         [IPC_CHANNELS.updateSettings, [{ fontSize: 18 }]],
+        [IPC_CHANNELS.getBookPreferences, [VALID_BOOK_ID]],
+        [IPC_CHANNELS.updateBookPreferences, [VALID_BOOK_ID, { fontSize: 22 }]],
         [V1_IPC_CHANNELS.updates.check, [{ initiatedBy: 'user' }]],
         [V1_IPC_CHANNELS.updates.prompt, [{}]],
         [V1_IPC_CHANNELS.updates.decide, [{ action: 'cancel' }]],
@@ -247,7 +249,7 @@ describe('Q07-01 参数校验、异步复查与原型/稀疏数组边界', () =>
       updateProgress: vi.fn(),
       discardImport: vi.fn(),
     }
-    const settings = { get: vi.fn(), update: vi.fn() }
+    const settings = { get: vi.fn(), update: vi.fn(), getBookPreferences: vi.fn(), updateBookPreferences: vi.fn() }
     const repositories = {
       library,
       settings,
