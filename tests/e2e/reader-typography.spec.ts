@@ -368,6 +368,30 @@ test('Q14 中文标点、引号和长英文混排保留原文', async ({}, info)
       expect(spacing[0].indent).toBeCloseTo(2, 1)
       expect(spacing[2].indent).toBe(0)
       expect(spacing.map(row => row.gap)).toEqual([1, 0, 1, 0, 0])
+      // Capture Chromium's copy selection without changing the user's clipboard.
+      const copied = await blocks.first().evaluate((block, width) => {
+        const node = block.firstChild!
+        const selection = window.getSelection()!
+        if (width === 1180) {
+          const range = document.createRange()
+          range.setStart(node, 2)
+          range.setEnd(node, node.textContent!.length - 1)
+          selection.removeAllRanges()
+          selection.addRange(range)
+        }
+        let text = ''
+        const capture = (event: ClipboardEvent) => {
+          event.preventDefault()
+          text = selection.toString()
+        }
+        document.addEventListener('copy', capture, { once: true })
+        document.execCommand('copy')
+        document.removeEventListener('copy', capture)
+        const result = { text, start: selection.anchorOffset, end: selection.focusOffset }
+        if (width === 760) selection.removeAllRanges()
+        return result
+      }, width)
+      expect(copied).toEqual({ text: paragraphs[0].slice(2), start: 2, end: paragraphs[0].length })
       await page.screenshot({ path: path.join(root, 'out/q14-01', width + '.png') })
     }
   } finally {
