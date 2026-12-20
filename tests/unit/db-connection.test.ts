@@ -104,4 +104,23 @@ describe('数据库连接', () => {
     expect(connection.database.prepare('SELECT id, payload FROM sample ORDER BY id').all()).toEqual([{ id: 1, payload: '已保存内容' }])
     expect(connection.database.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
   })
+  it('损坏数据库头部或数据页时映射为 CORRUPT 且不修改损坏副本原字节', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER PRIMARY KEY, payload TEXT)')
+    connection.transaction(db => {
+      for (let i = 1; i <= 50; i++) db.prepare('INSERT INTO sample VALUES (?, ?)').run(i, '正文'.repeat(120))
+    })
+    connection.close()
+
+    const fs = require('node:fs') as typeof import('node:fs')
+    const raw = fs.readFileSync(connection.filename)
+    const brokenHeader = Buffer.from(raw)
+    brokenHeader.write('NOT-A-VALID-SQLITE-HEADER!!', 0, 'utf8')
+    fs.writeFileSync(connection.filename, brokenHeader)
+
+    expect(() => new DatabaseConnection(connection.filename).open()).toThrowError(
+      expect.objectContaining({ code: 'STORAGE_FAILED', reason: 'CORRUPT' }),
+    )
+    expect(fs.readFileSync(connection.filename).equals(brokenHeader)).toBe(true)
+  })
 })
