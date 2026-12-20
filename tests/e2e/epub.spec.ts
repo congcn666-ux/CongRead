@@ -691,3 +691,36 @@ test('6 类非法与异常 EPUB 样本矩阵全部被拒绝且不留下半导入
     expect((await readFile(filePath)).equals(expectedBytes)).toBe(true)
   }
 })
+
+test('Q20 跨章节脚注往返定位原句', async ({}, info) => {
+  const source = info.outputPath('脚注.epub')
+  await mkdir(info.outputDir, { recursive: true })
+  const filler = '<p>潮水沿着岸线退去，渡船慢慢靠近石阶。</p>'.repeat(30)
+  await writeFile(source, fixtureZip(epubEntries('epub3').map(([name, data]) => {
+    if (name === 'OPS/text/a.xhtml') return [name, String(data).replace('</body>',
+      '<p id="sentence">那是潮间带。<a epub:type="noteref" href="b.xhtml#note">注一</a></p>' + filler + '</body>')] as const
+    if (name === 'OPS/text/b.xhtml') return [name, String(data).replace('</body>',
+      filler + '<p id="note" epub:type="footnote">潮间带指涨潮和退潮之间的地带。<a href="a.xhtml#sentence">返回原句</a></p>' + filler + '</body>')] as const
+    return [name, data] as const
+  })))
+  const { app, page } = await launchApp(info.outputPath('profile'), source)
+  try {
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+    await page.getByRole('button', { name: '打开《潮声手记》' }).press('Enter')
+    const ref = page.getByRole('link', { name: '注一' })
+    const back = page.getByRole('link', { name: '返回原句' })
+    await expect(ref).toBeInViewport()
+    await expect(back).not.toBeInViewport()
+    await page.screenshot({ path: path.join(root, 'out/q20-03/before.png') })
+    await ref.press('Enter')
+    await expect(back).toBeInViewport()
+    await expect(ref).not.toBeInViewport()
+    await page.screenshot({ path: path.join(root, 'out/q20-03/note.png') })
+    await back.press('Enter')
+    await expect(ref).toBeInViewport()
+    await expect(page.getByText('那是潮间带。')).toBeInViewport()
+    await page.screenshot({ path: path.join(root, 'out/q20-03/returned.png') })
+  } finally {
+    await app.close()
+  }
+})
