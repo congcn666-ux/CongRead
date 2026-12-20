@@ -271,7 +271,7 @@ describe('TaskStatusPanel', () => {
     expect(css).toMatch(/forced-colors:\s*active/)
     expect(css).toMatch(/max-width:\s*820px/)
     expect(css).toMatch(/task-cancel-button[^}]*min-height:\s*44px/s)
-    expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*3px solid var\(--color-focus\)/)
+    expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*var\(--focus-width\) solid var\(--color-focus\)/)
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/)
     expect(css).toMatch(/prefers-reduced-motion:[\s\S]*task-progress-indeterminate span[^}]*animation:\s*none/)
   })
