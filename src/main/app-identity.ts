@@ -7,6 +7,7 @@ export interface AppIdentity {
   readonly channel: AppChannel
   readonly appName: 'CongRead Dev' | 'CongRead'
   readonly windowTitle: 'CongRead Dev' | 'CongRead'
+  readonly userDataDirName: 'CongRead Dev' | 'CongRead'
   readonly appUserModelId: 'com.congread.dev' | 'com.squirrel.CongRead.CongRead'
   readonly iconFileName: 'icon-dev.ico' | 'icon.ico'
 }
@@ -21,6 +22,7 @@ const DEV_IDENTITY: AppIdentity = Object.freeze({
   channel: 'dev',
   appName: 'CongRead Dev',
   windowTitle: 'CongRead Dev',
+  userDataDirName: 'CongRead Dev',
   appUserModelId: 'com.congread.dev',
   iconFileName: 'icon-dev.ico',
 })
@@ -29,16 +31,44 @@ const RELEASE_IDENTITY: AppIdentity = Object.freeze({
   channel: 'release',
   appName: 'CongRead',
   windowTitle: 'CongRead',
+  userDataDirName: 'CongRead',
   appUserModelId: 'com.squirrel.CongRead.CongRead',
   iconFileName: 'icon.ico',
 })
 
 export function resolveAppIdentity(input: ResolveAppIdentityInput): AppIdentity {
-  const channelOverride = input.env?.CONGREAD_APP_CHANNEL?.trim().toLowerCase()
-  if (!input.isPackaged || Boolean(input.devServerUrl) || channelOverride === 'dev') {
+  const env = input.env ?? {}
+  const channelOverride = env.CONGREAD_APP_CHANNEL?.trim().toLowerCase()
+  if (channelOverride === 'dev') return DEV_IDENTITY
+  // Only allow simulating release channel during isolated E2E runs targeting a temporary appData root.
+  if (
+    env.CONGREAD_E2E_MODE === '1' &&
+    Boolean(env.CONGREAD_E2E_APP_DATA_ROOT?.trim()) &&
+    env.CONGREAD_E2E_CHANNEL?.trim().toLowerCase() === 'release'
+  ) {
+    return RELEASE_IDENTITY
+  }
+  if (!input.isPackaged || Boolean(input.devServerUrl)) {
     return DEV_IDENTITY
   }
   return RELEASE_IDENTITY
+}
+
+export function resolveAppUserDataPath(
+  identity: AppIdentity,
+  options: {
+    readonly defaultAppData: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+  },
+): string {
+  const env = options.env ?? {}
+  if (env.CONGREAD_E2E_MODE === '1') {
+    const explicitUserData = env.CONGREAD_E2E_USER_DATA?.trim()
+    if (explicitUserData) return path.resolve(explicitUserData)
+    const isolatedRoot = env.CONGREAD_E2E_APP_DATA_ROOT?.trim()
+    if (isolatedRoot) return path.join(path.resolve(isolatedRoot), identity.userDataDirName)
+  }
+  return path.join(path.resolve(options.defaultAppData), identity.userDataDirName)
 }
 
 export function resolveAppIconPath(
@@ -58,12 +88,21 @@ export function applyAppIdentity(
   electronApp: {
     setName(name: string): void
     setAppUserModelId(id: string): void
+    getPath(name: 'appData'): string
+    setPath(name: 'userData', value: string): void
   },
   identity: AppIdentity,
+  env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform,
-): void {
+): string {
   electronApp.setName(identity.appName)
+  const userDataPath = resolveAppUserDataPath(identity, {
+    defaultAppData: electronApp.getPath('appData'),
+    env,
+  })
+  electronApp.setPath('userData', userDataPath)
   if (platform === 'win32') {
     electronApp.setAppUserModelId(identity.appUserModelId)
   }
+  return userDataPath
 }

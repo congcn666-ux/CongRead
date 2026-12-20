@@ -50,12 +50,7 @@ const appIdentity = resolveAppIdentity({
   devServerUrl: typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'undefined' ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL,
   env: process.env,
 })
-applyAppIdentity(app, appIdentity)
-
-const e2eUserData = process.env.CONGREAD_E2E_USER_DATA
-if (process.env.CONGREAD_E2E_MODE === '1' && e2eUserData) {
-  app.setPath('userData', path.resolve(e2eUserData))
-}
+applyAppIdentity(app, appIdentity, process.env)
 
 const writeStorageLog = createStorageLogger()
 
