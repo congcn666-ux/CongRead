@@ -560,6 +560,20 @@ describe('应用关键组件流程', () => {
     const css = readFileSync(path.resolve('src/renderer/styles/app.css'), 'utf8')
     expect(css).toMatch(/\.library-shell\s*\{[^}]*height:\s*100%/)
     expect(css).toMatch(/\.library-page\s*\{[^}]*height:\s*100%/)
+    expect(css).toMatch(/@media \(max-width:\s*820px\)[\s\S]*\.task-status-list\s*\{\s*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(180px,\s*1fr\)\)/)
+    expect(css).toMatch(/\.book-card\s*\{[^}]*scroll-margin-block:\s*var\(--space-8\)/)
+  })
+
+  it('键盘焦点进入书籍卡片时把整张卡片滚进书架视口', async () => {
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    window.congRead = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+    render(<App />)
+    const open = await screen.findByRole('button', { name: '打开《测试书》' })
+    open.focus()
+    expect(open).toHaveFocus()
+    expect(scroll).toHaveBeenCalled()
+    expect(scroll.mock.instances.at(-1)).toBe(open.closest('.book-card'))
   })
 
   it('书架删除控件标明删除，避免被看成更多菜单', async () => {

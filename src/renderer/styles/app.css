@@ -449,6 +449,7 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 .book-card {
   position: relative;
   overflow: hidden;
+  scroll-margin-block: var(--space-8);
   border: 1px solid color-mix(in srgb, var(--color-shadow) 10%, transparent);
   border-radius: 16px;
   background: color-mix(in srgb, var(--color-surface) 88%, transparent);
@@ -873,8 +874,8 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
 }
 
 @media (max-width: 820px) {
-  .library-page { padding-inline: var(--space-30); }
-  .library-header { align-items: center; }
+  .library-page { padding: var(--space-24) var(--space-30) var(--space-18); }
+  .library-header { align-items: center; margin-bottom: var(--space-22); }
   .reader-toolbar { column-gap: var(--space-8); padding-inline: var(--space-12); }
   .reader-navigation, .reader-tools { gap: var(--space-2); font-size: var(--font-size-md); }
   .reader-navigation .back-button { padding-inline: var(--space-5); }
@@ -885,7 +886,7 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
   .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: var(--space-5); }
   .reader-content { --reader-horizontal-gutters: 48px; }
   .task-status-panel { padding-inline: var(--space-16); }
-  .task-status-list { grid-template-columns: 1fr; }
+  .task-status-list { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

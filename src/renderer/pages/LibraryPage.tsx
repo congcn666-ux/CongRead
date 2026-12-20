@@ -274,7 +274,10 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
               const record = data?.books.get(book.id)
               const names = record?.tagIds.map(id => data?.tags.get(id)?.name).filter(Boolean).join(' · ')
               return (
-                <article className={selectedIds.includes(book.id) ? 'book-card is-selected' : 'book-card'} key={book.id}>
+                <article className={selectedIds.includes(book.id) ? 'book-card is-selected' : 'book-card'} key={book.id}
+                  onFocus={event => {
+                    event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                  }}>
                   <button
                     className="book-open"
                     type="button"
