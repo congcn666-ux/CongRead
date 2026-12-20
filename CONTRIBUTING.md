@@ -17,15 +17,20 @@ npm start
 
 1. Keep the change focused on one problem.
 2. Add or update tests for the behavior you changed.
-3. Run the full local verification:
+3. Run the checks below and the relevant component or desktop tests. Replace the example test path with the tests for your change.
 
 ```bash
-npm run verify
+npm run typecheck
+npx --no-install vitest run tests/unit/release-ci.test.ts
 npm run test:gitignore
 ```
 
 4. Do not commit certificates, private keys, personal books, user libraries, or build output.
 5. Describe the user-visible effect and the verification you ran.
+
+## Release verification
+
+Ordinary pushes and pull requests do not launch the release workflow. Before each release, maintainers run the CI workflow manually on the candidate branch and verify that the successful run matches the exact release commit. The full local suite is available with `npm run verify`.
 
 ## Reporting bugs
 

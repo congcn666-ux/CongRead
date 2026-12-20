@@ -1,5 +1,9 @@
 # CongRead Windows x64 稳定发布
 
+## 各版本发布前的完整 CI
+
+预览版、候选版和正式版均须在创建标签前，从 GitHub Actions 的 CI 页面选择候选分支，执行 Run workflow。也可执行 `gh workflow run ci.yml --ref main`。通过 `gh run view <运行编号> --json headSha,conclusion` 核对 headSha 与拟发布提交完全相同且 conclusion 为 success。失败、取消、未运行或提交有变化时不得发布。普通 push 和 PR 不触发完整 CI。共享运行器只校验搜索基准记录，实际 300 ms 门槛仍在稳定本机验证。
+
 ## 构建边界
 
 稳定版采用 Electron Forge、Squirrel.Windows 和 Windows Authenticode。普通开发、测试、未配置发布通道的打包不带生产更新策略。`npm run build` 固定注入空策略。发布配置由 [windows-release.ts](../scripts/windows-release.ts) 校验，只有 Forge 主进程构建能读取公开策略。渲染进程、书籍、设置、命令行和安装后的环境变量均不得指定或覆盖更新源。
