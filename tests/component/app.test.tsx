@@ -433,6 +433,7 @@ describe('应用关键组件流程', () => {
     expect(await screen.findByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()
     expect(screen.getAllByRole('article')).toHaveLength(2)
     expect(screen.getByText('末项.txt')).toBeVisible()
+    expect(screen.getByText('文件为空，请选择有正文的文件')).toBeVisible()
     expect(screen.getByText('第二册')).toBeVisible()
   })
 

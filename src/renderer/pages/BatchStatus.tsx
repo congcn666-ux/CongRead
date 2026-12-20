@@ -16,6 +16,20 @@ function itemStatus(code: string | null) {
   return label(code)
 }
 
+function recoveryHint(code: string | null) {
+  switch (code) {
+    case 'FILE_NOT_FOUND': return '找不到文件，请确认文件位置'
+    case 'FILE_NOT_READABLE': return '请检查读取权限后重试'
+    case 'EMPTY_FILE': return '文件为空，请选择有正文的文件'
+    case 'DRM_NOT_SUPPORTED': return '请选择未加密的版本'
+    case 'DECODE_FAILED': return '请检查原文件或重新下载'
+    case 'UNSUPPORTED_FILE': return '请选择 TXT、EPUB 或 PDF'
+    case 'FILE_TOO_LARGE': return '请选择较小的版本'
+    case 'STORAGE_FAILED': return '请检查可用空间和写入权限'
+    default: return label(code) === '失败' ? '请检查文件后重试' : null
+  }
+}
+
 export function BatchStatus() {
   const { batch, cancelBatch, dismissBatch } = useAppStore()
   const [limit, setLimit] = useState(30)
@@ -53,7 +67,7 @@ export function BatchStatus() {
       </div>}
       {items.length > 0 && <ol>
         {items.slice(0, limit).map(({ index, name, code }) =>
-          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}</span><strong>{itemStatus(code)}</strong></li>)}
+          <li key={index}><span>{index + 1}. <span>{name}</span>{code && <small> · {code}</small>}<span className="batch-hint">{recoveryHint(code)}</span></span><strong>{itemStatus(code)}</strong></li>)}
         {items.length > limit && <li><button className="secondary-button" onClick={() => setLimit(limit + 30)}>显示更多结果</button></li>}
       </ol>}
     </section>
