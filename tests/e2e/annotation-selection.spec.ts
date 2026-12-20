@@ -127,6 +127,7 @@ test('阅读选区支持键盘操作并将三种批注写入原文范围', async
     await expect.poll(() => row.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(size)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560))
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(760)
+    await reader.click({ position: { x: 8, y: 8 } })
     await reader.evaluate(el => { el.scrollTop = el.scrollHeight })
     await expect(row).toHaveCount(0)
     await expect.poll(() => page.evaluate(keys => keys.some(key => CSS.highlights.has(key)), names)).toBe(false)

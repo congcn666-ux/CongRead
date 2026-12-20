@@ -123,6 +123,11 @@ test('在统计页切换期间并查看本地阅读汇总，返回书架后恢�
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(760)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(await main.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect.poll(() => trend.evaluate(el => {
+      const bounds = el.getBoundingClientRect()
+      const viewport = el.closest('main')!.getBoundingClientRect()
+      return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+    })).toBe(true)
     await expect(trend).toBeInViewport({ ratio: 1 })
     await page.screenshot({ path: info.outputPath('stats-narrow.png') })
     await recent.press('Enter')
