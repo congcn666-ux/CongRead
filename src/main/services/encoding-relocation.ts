@@ -1,5 +1,5 @@
 import type { EncodingAnchor, EncodingMatch } from '../../shared/encoding'
-import { isTxtLocatorWithinBounds, relocateTextQuote, type TxtLocator } from '../../shared/locator'
+import { createBatchRelocator, isTxtLocatorWithinBounds, relocateTextQuote, type TxtLocator } from '../../shared/locator'
 
 const WINDOW = 16
 
@@ -19,6 +19,7 @@ function pointEnd(text: string, { offset, quote }: TxtLocator): number {
 }
 
 export function relocateEncodingAnchors(before: string, after: string, anchors: readonly EncodingAnchor[]): EncodingMatch[] {
+  const batch = anchors.length >= 8 ? createBatchRelocator(after) : undefined
   const unchanged = before === after
   const splitsPair = (index: number) => /[\uDC00-\uDFFF]/u.test(before.charAt(index))
   return anchors.map(({ id, kind, start, end, orphaned }): EncodingMatch => {
@@ -39,11 +40,12 @@ export function relocateEncodingAnchors(before: string, after: string, anchors: 
     if (splitsPair(to)) to++
     const left = Math.max(0, from - (quote?.prefix?.length ?? WINDOW))
     const right = to + (end ? WINDOW : quote?.suffix?.length ?? WINDOW)
-    const result = relocateTextQuote(after, {
+    const context = {
       exact: before.slice(from, to),
       prefix: before.slice(splitsPair(left) ? left + 1 : left, from),
       suffix: before.slice(to, splitsPair(right) ? right - 1 : right),
-    }, 2)
+    }
+    const result = batch ? batch(context) : relocateTextQuote(after, context, 2)
     const { status, confidence } = result
     if (result.status !== 'found') return { id, kind, status, confidence, start: null, end: null }
     const shift = result.offset - from

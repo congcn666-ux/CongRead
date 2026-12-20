@@ -7,7 +7,9 @@ export { encodingSample }
 if (parentPort) {
   const { before, after, anchors } = workerData as ReturnType<typeof encodingSample>
   const start = performance.now()
-  const matches = relocateEncodingAnchors(before, after, anchors)
+  const matches = workerData.scalar
+    ? anchors.flatMap(anchor => relocateEncodingAnchors(before, after, [anchor]))
+    : relocateEncodingAnchors(before, after, anchors)
   parentPort.postMessage({ matches, matchMs: performance.now() - start })
   parentPort.close()
 }

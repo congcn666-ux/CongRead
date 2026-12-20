@@ -1,10 +1,11 @@
 import type { EncodingAnchor } from '../../src/shared/encoding'
 import { createTxtLocator } from '../../src/shared/locator'
 
-export function encodingSample(count = 128) {
+export function encodingSample(count = 128, shape: 'shared' | 'varied' | 'dense' = 'shared') {
   const filler = '潮声拍岸，风吹帆影。'.repeat(5350)
   const blocks = Array.from({ length: count }, (_, i) =>
-    filler + '🌊航标' + String(i).padStart(5, '0') + '，海风吹过安静的码头。\n')
+    filler + (shape === 'dense' ? '潮声拍岸' : shape === 'varied' ? String(i).padStart(4, '0') : '🌊航标') +
+      String(i).padStart(5, '0') + '，海风吹过安静的码头。\n')
   const before = blocks.join('')
   const prefix = '重解码😀'
   const after = prefix + before

@@ -85,3 +85,18 @@ describe('密集引用候选', () => {
     expect(() => relocateTextQuote('aa', { exact: 'a' }, 1)).toThrow()
   })
 })
+
+it('批量定位与逐项扫描一致，包括重叠、并列、代理对与高频前缀回退', () => {
+  const before = '重复'.repeat(3000) + '🌊海上日出🌊海上日出🌊海上日落' + '重复'.repeat(3000)
+  const after = '开篇😀' + before.replace('日落', '黄昏')
+  const anchors = Array.from({ length: 96 }, (_, i) => {
+    const offset = i < 32 ? 300 + i : 6000 + (i % 18)
+    return anchorForBatch(i, offset)
+  })
+  function anchorForBatch(i: number, offset: number): EncodingAnchor {
+    return { id: String(i), kind: 'note', start: createTxtLocator(offset, before.length),
+      end: createTxtLocator(offset + 4 + i % 5, before.length), orphaned: i % 13 === 0 }
+  }
+  expect(relocateEncodingAnchors(before, after, anchors)).toEqual(
+    anchors.flatMap(item => relocateEncodingAnchors(before, after, [item])))
+})

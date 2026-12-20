@@ -12,14 +12,16 @@ await build({ configFile: false, logLevel: 'silent', build: {
 } })
 const file = path.join(outDir, 'worker.cjs')
 const { encodingSample } = createRequire(import.meta.url)(file)
-const data = encodingSample()
+const shape = process.argv[2] ?? 'shared'
+assert.ok(['shared', 'varied', 'dense'].includes(shape))
+const data = encodingSample(128, shape)
 const expected = data.anchors.map(({ id, kind, start }) => ({
   id, kind, start: start.offset + data.shift, end: null, confidence: 1, status: 'found',
 }))
 
-async function run() {
+async function run(scalar) {
   const start = performance.now()
-  const worker = new Worker(file, { workerData: data })
+  const worker = new Worker(file, { workerData: { ...data, scalar } })
   const created = performance.now()
   let result
   worker.once('message', value => { result = value })
@@ -44,7 +46,9 @@ try {
     const [count] = await once(echo, 'message')
     const echoMs = performance.now() - start
     assert.equal(count, expected.length)
-    const timing = await run()
-    console.log(JSON.stringify({ round, bytes: Buffer.byteLength(data.before), count, echoMs, ...timing }))
+    for (const scalar of round % 2 ? [true, false] : [false, true]) {
+      const timing = await run(scalar)
+      console.log(JSON.stringify({ shape, scalar, round, bytes: Buffer.byteLength(data.before), count, echoMs, ...timing }))
+    }
   }
 } finally { await echo.terminate() }
