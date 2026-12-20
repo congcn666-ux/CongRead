@@ -72,3 +72,5 @@ try {
 Windows x64 使用 MSVC、Rust 1.97.1、Node 24.22.3。在仓库根目录运行 `node scripts/build-encoding-lab.mjs`。脚本使用独立 Cargo.lock 构建 Release 版并在 Worker 中验证加载及跨块定位。构建物仅在 `tests/performance/native/target`。本机 .node 为 650,752 字节，未加入应用、安装包和常规测试依赖。
 
 实验只接收 UTF-16LE 缓冲区，以 Aho-Corasick 搜索重叠引用，忽略奇数字节位置。每步处理 512 KiB，边界前瞻覆盖最长模式，按起点去重。每批最多 4096 项、引用及上下文总计 4 MiB，单字段最多 64 KiB。不同于应用通用输入，超出实验范围时应保留 TypeScript 路径。
+
+运行 `node scripts/check-encoding-lab.mjs`，对照三条路径的整条定位记录。覆盖代理对内部偏移、组合字符、未配对代理、跨块、并列、上下文评分、孤立与越界标记、空文本和未改变文本。实验另检查模块缺失、超限拒绝、在块边界暂停后终止 Worker 和新线程重试。后者验证取消后的可恢复性，未测单次原生调用中途的取消延迟。

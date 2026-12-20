@@ -18,11 +18,13 @@ function pointEnd(text: string, { offset, quote }: TxtLocator): number {
   return offset + (newline < 0 ? sample.length : Math.max(1, newline))
 }
 
-export function relocateEncodingAnchors(before: string, after: string, anchors: readonly EncodingAnchor[]): EncodingMatch[] {
-  const batch = anchors.length >= 8 ? createBatchRelocator(after) : undefined
+export function prepareEncodingAnchors(before: string, after: string) {
   const unchanged = before === after
   const splitsPair = (index: number) => /[\uDC00-\uDFFF]/u.test(before.charAt(index))
-  return anchors.map(({ id, kind, start, end, orphaned }): EncodingMatch => {
+  return ({ id, kind, start, end, orphaned }: EncodingAnchor): EncodingMatch | {
+    from: number
+    context: { exact: string; prefix: string; suffix: string }
+  } => {
     const { offset, quote } = start
     if (orphaned || !matchesSource(before, start) ||
       (end && (!matchesSource(before, end) || end.offset <= offset))) {
@@ -45,6 +47,18 @@ export function relocateEncodingAnchors(before: string, after: string, anchors: 
       prefix: before.slice(splitsPair(left) ? left + 1 : left, from),
       suffix: before.slice(to, splitsPair(right) ? right - 1 : right),
     }
+    return { context, from }
+  }
+}
+
+export function relocateEncodingAnchors(before: string, after: string, anchors: readonly EncodingAnchor[]): EncodingMatch[] {
+  const batch = anchors.length >= 8 ? createBatchRelocator(after) : undefined
+  const prepare = prepareEncodingAnchors(before, after)
+  return anchors.map(anchor => {
+    const prepared = prepare(anchor)
+    if ('status' in prepared) return prepared
+    const { id, kind, start: { offset }, end } = anchor
+    const { context, from } = prepared
     const result = batch ? batch(context) : relocateTextQuote(after, context, 2)
     const { status, confidence } = result
     if (result.status !== 'found') return { id, kind, status, confidence, start: null, end: null }

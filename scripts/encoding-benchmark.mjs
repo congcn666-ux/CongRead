@@ -1,17 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { createRequire } from 'node:module'
-import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'vite'
+import { buildLab } from './encoding-lab.mjs'
 
-const outDir = path.resolve('.vite/encoding-benchmark')
-await build({ configFile: false, logLevel: 'silent', build: {
-  ssr: path.resolve('tests/performance/encoding-benchmark.ts'), outDir, emptyOutDir: true,
-  rollupOptions: { output: { format: 'cjs', entryFileNames: 'worker.cjs' } },
-} })
-const file = path.join(outDir, 'worker.cjs')
-const { encodingSample } = createRequire(import.meta.url)(file)
+const { file, encodingSample } = await buildLab()
 const shape = process.argv[2] ?? 'shared'
 assert.ok(['shared', 'varied', 'dense'].includes(shape))
 const data = encodingSample(128, shape)
@@ -21,7 +13,7 @@ const expected = data.anchors.map(({ id, kind, start }) => ({
 
 async function run(scalar) {
   const start = performance.now()
-  const worker = new Worker(file, { workerData: { ...data, scalar } })
+  const worker = new Worker(file, { workerData: { ...data, engine: scalar ? 'scalar' : 'batch' } })
   const created = performance.now()
   let result
   worker.once('message', value => { result = value })
