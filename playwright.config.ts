@@ -5,6 +5,8 @@ export default defineConfig({
   timeout: 30_000,
   retries: 0,
   workers: 1,
-  reporter: 'list',
+  reporter: process.env.CONGREAD_DESKTOP_REPORT
+    ? [['./tests/e2e/desktop-reporter.ts', { file: process.env.CONGREAD_DESKTOP_REPORT }]]
+    : 'list',
   use: { trace: 'retain-on-failure' },
 })

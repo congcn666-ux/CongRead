@@ -21,4 +21,19 @@ jobs:
       - run: npm test
       - run: npm run test:docs
       - run: npm run test:gitignore
-      - run: npm run test:desktop-smoke
+      - name: Desktop smoke and full regression
+        id: desktop
+        env:
+          CONGREAD_DESKTOP_REPORT: ${{ runner.temp }}/desktop-summary.json
+        run: |
+          npm run test:desktop-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install playwright test
+      - name: Keep sanitized desktop failure summary
+        if: failure() && steps.desktop.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-failure-summary
+          path: ${{ runner.temp }}/desktop-summary.json
+          retention-days: 7
+          if-no-files-found: warn
