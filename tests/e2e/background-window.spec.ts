@@ -2,9 +2,10 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { assertPackagedLaunch, resolveE2eLaunch } from './executable'
 
-const root = path.resolve(__dirname, '../..'), packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
-const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
+const root = path.resolve(__dirname, '../..')
+const launchTarget = resolveE2eLaunch()
 const run = promisify(execFile)
 interface NativeWindowState { readonly foreground: string; readonly nextVisible: string; readonly stable: boolean }
 
@@ -64,10 +65,11 @@ Stop-Process -Id $guards[0].ProcessId -Force -ErrorAction Stop
 test('测试窗不可聚焦并持续位于最底层，保护进程退出后隐藏', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Win32原生z序验证只适用于Windows')
   test.setTimeout(60_000)
-  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
+  const app = await electron.launch({ executablePath: launchTarget.executablePath, args: [...launchTarget.args], env: { ...process.env,
     CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('user-data'),
     CONGREAD_E2E_IMPORT_PATH: path.join(root, 'tests', 'fixtures', '长夜样书.txt') } })
   try {
+    await assertPackagedLaunch(app, launchTarget)
     const page = await app.firstWindow(); await page.waitForLoadState('domcontentloaded')
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0]

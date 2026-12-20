@@ -37,3 +37,19 @@ jobs:
           path: ${{ runner.temp }}/desktop-summary.json
           retention-days: 7
           if-no-files-found: warn
+      - name: Build ZIP and verify unpacked launch
+        id: zip
+        env:
+          CONGREAD_DESKTOP_REPORT: ${{ runner.temp }}/zip-summary.json
+        run: |
+          npm run make -- --targets=@electron-forge/maker-zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:zip-smoke
+      - name: Keep sanitized ZIP failure summary
+        if: failure() && steps.zip.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zip-failure-summary
+          path: ${{ runner.temp }}/zip-summary.json
+          retention-days: 7
+          if-no-files-found: warn

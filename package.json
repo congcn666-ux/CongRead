@@ -25,6 +25,7 @@
     "test:docs": "node tests/docs.test.mjs",
     "test:gitignore": "node tests/gitignore.test.mjs",
     "test:desktop-smoke": "npm run build && playwright test --grep @desktop-smoke && playwright test background-window.spec.ts",
+    "test:zip-smoke": "node scripts/zip-smoke.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:sqlite": "node scripts/sqlite-smoke.mjs",
     "test:search-spike": "node scripts/search-spike.mjs",

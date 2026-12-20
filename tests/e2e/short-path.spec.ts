@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { assertPackagedLaunch, resolveE2eLaunch } from './executable'
 
 test('普通路径导入后从书尾续读', { tag: '@desktop-smoke' }, async ({}, info) => {
   await verifyResume(info.outputPath('profile'), false)
@@ -25,10 +26,10 @@ async function verifyResume(profile: string, useAlias: boolean) {
     test.skip(useAlias && alias.toLowerCase() === filename, '临时目录所在卷未生成 8.3 文件名')
     const short = path.join(dir, alias)
     expect(await realpath(short)).toBe(await realpath(source))
-    const binary = process.env.CONGREAD_E2E_BINARY
+    const target = resolveE2eLaunch()
     const launch = () => electron.launch({
-      executablePath: binary || require('electron') as string,
-      args: binary ? [] : [path.resolve(__dirname, '../..')],
+      executablePath: target.executablePath,
+      args: [...target.args],
       env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile,
         CONGREAD_E2E_IMPORT_PATH: short },
     })
@@ -37,6 +38,7 @@ async function verifyResume(profile: string, useAlias: boolean) {
       let closed = false
       app.once('close', () => { closed = true })
       try {
+        await assertPackagedLaunch(app, target)
         const page = await app.firstWindow()
         if (!restart) await page.getByRole('button', { name: '选择电子书' }).press('Enter')
         const open = page.getByRole('button', { name: '打开《navigation-journal》' })
