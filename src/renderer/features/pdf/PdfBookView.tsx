@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import type { PdfLocator } from '../../../shared/locator'
 import { pdfError, readPdfSummary, type PdfError, type PdfSummary } from '../../../shared/pdf/inspection'
-import { PdfReaderView, type PdfReaderViewHandle, type PdfSearchHighlight } from './PdfReaderView'
+import { PdfReaderView, type PdfReaderViewHandle, type PdfResumeMismatch, type PdfSearchHighlight } from './PdfReaderView'
 import type { PdfDocumentLike } from './renderer'
 import './pdf-view.css'
 
@@ -14,6 +14,7 @@ export interface PdfBookViewProps {
   readonly searchHighlight?: PdfSearchHighlight | null
   readonly initialLocator?: PdfLocator
   readonly onLocatorChange?: (locator: PdfLocator, percentage: number) => void
+  readonly onResumeMismatch?: (mismatch: PdfResumeMismatch) => void
   readonly onPageChange?: (pageIndex: number, pageCount: number) => void
   readonly onDocumentReady?: (document: PdfDocumentLike<any> | null) => void
   readonly onSummaryLoaded?: (summary: PdfSummary) => void
@@ -32,6 +33,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
   searchHighlight,
   initialLocator,
   onLocatorChange,
+  onResumeMismatch,
   onPageChange,
   onDocumentReady,
   onSummaryLoaded,
@@ -117,6 +119,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
       searchHighlight={searchHighlight}
       initialLocator={initialLocator}
       onLocatorChange={onLocatorChange}
+      onResumeMismatch={onResumeMismatch}
       onPageChange={onPageChange}
     />
   )

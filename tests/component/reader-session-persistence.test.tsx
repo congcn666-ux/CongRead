@@ -32,7 +32,12 @@ const pdfViewSpies = vi.hoisted(() => ({
   goToLocator: vi.fn(() => true),
 }))
 
-vi.mock('@tanstack/react-virtual', () => ({ useVirtualizer: () => virtualizer }))
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: (options?: { count?: number }) => ({
+    ...virtualizer,
+    getVirtualItems: () => (options?.count === 0 ? [] : virtualizer.getVirtualItems()),
+  }),
+}))
 
 vi.mock('../../src/renderer/features/epub/EpubReflowView', async () => {
   const React = await import('react')
@@ -596,5 +601,111 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     })
     fireEvent.blur(window)
     expect(api.updateProgress).toHaveBeenCalledTimes(2)
+  })
+
+  it('Q22-04 续读位置失配时显示恢复提示、保留原记录不覆盖，用户确认后恢复正常保存', async () => {
+    const mismatchedBook: Book = {
+      ...BOOK_A,
+      progress: {
+        anchorOffset: 4,
+        percentage: 16.7,
+        updatedAt: '2026-12-20T00:10:00.000Z',
+        locator: createTxtLocator(4, TXT_TEXT.length, { exact: '已失效的旧段落' }),
+      },
+    }
+    const returnToLibrary = vi.fn().mockResolvedValue(undefined)
+    useAppStore.setState({
+      selectedBookId: mismatchedBook.id,
+      books: [mismatchedBook],
+      returnToLibrary,
+    })
+    const api = setupMockApi({
+      readBook: vi.fn().mockResolvedValue({ ok: true, value: { book: mismatchedBook, text: TXT_TEXT } }),
+      chapters: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          value: {
+            items: [{
+              id: 'ch-1',
+              bookId: mismatchedBook.id,
+              title: '第一章 雾中灯塔',
+              orderIndex: 0,
+              start: createTxtLocator(0, TXT_TEXT.length),
+              end: createTxtLocator(TXT_TEXT.length, TXT_TEXT.length),
+              hidden: false,
+            }],
+            revision: 'r1',
+            hiddenCount: 0,
+          },
+        }),
+        status: vi.fn().mockResolvedValue({ ok: true, value: { facts: { state: 'ready', totalCount: 1, visibleCount: 1, hiddenCount: 0 } } }),
+        locate: vi.fn().mockResolvedValue({ ok: true, value: { chapter: null } }),
+        hidden: vi.fn().mockResolvedValue({ ok: true, value: { items: [], revision: 'r1' } }),
+      } as unknown as CongReadApi['chapters'],
+      search: {
+        status: vi.fn().mockResolvedValue({ ok: true, value: { state: 'ready' } }),
+      } as unknown as CongReadApi['search'],
+      tasks: {
+        subscribe: vi.fn(() => () => undefined),
+        list: vi.fn().mockResolvedValue({ ok: true, value: [] }),
+      } as unknown as CongReadApi['tasks'],
+    })
+
+    render(<ReaderPage onOpenTheme={() => undefined} />)
+    await screen.findByRole('heading', { name: mismatchedBook.title })
+
+    const notice = screen.getByTestId('resume-mismatch-banner')
+    expect(notice).toHaveAttribute('role', 'alert')
+    expect(notice).toHaveTextContent('已保留原记录')
+    expect(notice).toHaveTextContent('已失效的旧段落')
+
+    // 滚动、失焦、休眠、关窗刷新和点击返回书架均不得覆盖原记录
+    const reader = screen.getByTestId('reader-scroll')
+    attachScrollGeometry(reader)
+    reader.scrollTop = 800
+    fireEvent.scroll(reader)
+    fireEvent.blur(window)
+    for (const fn of powerListeners) fn('suspend')
+    await act(async () => { await runCloseFlush() })
+    expect(api.updateProgress).not.toHaveBeenCalled()
+
+    // 点击“打开目录”与“搜索正文”可直接进入恢复入口
+    fireEvent.click(within(notice).getByRole('button', { name: '打开目录' }))
+    expect(screen.getByRole('button', { name: '目录' })).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(within(notice).getByRole('button', { name: '搜索正文' }))
+    expect(screen.getByRole('button', { name: '搜索' })).toHaveAttribute('aria-expanded', 'true')
+
+    // 点击“暂不覆盖”收起提示后，返回书架仍保留原记录不被覆盖
+    fireEvent.click(within(notice).getByRole('button', { name: '暂不覆盖' }))
+    expect(screen.queryByTestId('resume-mismatch-banner')).not.toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '书架' })) })
+    expect(returnToLibrary).toHaveBeenCalledTimes(1)
+    expect(api.updateProgress).not.toHaveBeenCalled()
+  })
+
+  it('Q22-04 用户点击“从当前位置继续”后解除保护并持久化当前位置', async () => {
+    const mismatchedBook: Book = {
+      ...BOOK_A,
+      progress: {
+        anchorOffset: 4,
+        percentage: 16.7,
+        updatedAt: '2026-12-20T00:10:00.000Z',
+        locator: createTxtLocator(4, TXT_TEXT.length, { exact: '已失效的旧段落' }),
+      },
+    }
+    useAppStore.setState({ selectedBookId: mismatchedBook.id, books: [mismatchedBook] })
+    const api = setupMockApi({
+      readBook: vi.fn().mockResolvedValue({ ok: true, value: { book: mismatchedBook, text: TXT_TEXT } }),
+    })
+
+    render(<ReaderPage onOpenTheme={() => undefined} />)
+    await screen.findByRole('heading', { name: mismatchedBook.title })
+    const notice = screen.getByTestId('resume-mismatch-banner')
+    await act(async () => {
+      fireEvent.click(within(notice).getByRole('button', { name: '从当前位置继续' }))
+    })
+    expect(screen.queryByTestId('resume-mismatch-banner')).not.toBeInTheDocument()
+    expect(api.updateProgress).toHaveBeenCalledTimes(1)
+    expect(api.updateProgress).toHaveBeenLastCalledWith({ bookId: mismatchedBook.id, anchorOffset: 0 })
   })
 })

@@ -292,6 +292,7 @@ function toLegacyBook(stored: StoredBook): Book {
       anchorOffset: locator?.offset ?? 0,
       percentage: stored.progress?.percentage ?? 0,
       updatedAt: stored.progress?.updatedAt ?? null,
+      ...(locator?.quote ? { locator } : {}),
     },
   }
 }
@@ -726,7 +727,13 @@ export class SqliteLibraryRepository implements LibraryRepositoryContract {
       return toLegacyBook(await this.books.updateProgress(bookId, incomingLocator, pct))
     }
     const safeOffset = Math.min(current.contentLength, Math.max(0, Math.round(anchorOffset)))
-    const locator: Locator = { schemaVersion: LOCATOR_SCHEMA_VERSION, format: 'txt', offset: safeOffset }
+    const quote = incomingLocator?.format === 'txt' ? incomingLocator.quote : undefined
+    const locator: Locator = {
+      schemaVersion: LOCATOR_SCHEMA_VERSION,
+      format: 'txt',
+      offset: safeOffset,
+      ...(quote ? { quote } : {}),
+    }
     return toLegacyBook(await this.books.updateProgress(bookId, locator, calculatePercentage(safeOffset, current.contentLength)))
   }
 }

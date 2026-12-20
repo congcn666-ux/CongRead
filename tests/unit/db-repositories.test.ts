@@ -346,6 +346,19 @@ describe('SQLite Repository V2', () => {
     expect(clamped.progress).toMatchObject({ anchorOffset: 10, percentage: 100, updatedAt: now })
     expect(clamped.lastReadAt).toBe(now)
 
+    const withQuote = await context.library.updateProgress(
+      old.id,
+      3,
+      { schemaVersion: 1, format: 'txt', offset: 3, quote: { exact: '段落摘录' } },
+    )
+    expect(withQuote.progress.locator).toEqual({
+      schemaVersion: 1,
+      format: 'txt',
+      offset: 3,
+      quote: { exact: '段落摘录' },
+    })
+    expect((await context.library.get(old.id)).progress.locator).toEqual(withQuote.progress.locator)
+
     await expect(context.books.updateProgress(old.id, { schemaVersion: 1, format: 'txt', offset: 11 }, 100)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
     const invalidEpub = { schemaVersion: 1, format: 'epub', cfi: '/6/2', spineIndex: 0, pageIndex: 1 } as unknown as Locator
     await expect(context.books.updateProgress(old.id, invalidEpub, 10)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })

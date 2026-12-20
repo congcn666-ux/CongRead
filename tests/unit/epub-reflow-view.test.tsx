@@ -197,4 +197,24 @@ describe('F19-07 EpubReflowView 可重排渲染与安全纵深防御', () => {
     link.dispatchEvent(auxClick)
     expect(auxClick.defaultPrevented).toBe(true)
   })
+
+  it('Q22-04 scrollToLocator 对越界 CFI 路径和失配摘录返回 false 且不触发进度回调', () => {
+    const onVisibleLocatorChange = vi.fn()
+    const payload = samplePayload()
+    const ref = createRef<EpubReflowHandle>()
+    render(
+      <EpubReflowView
+        ref={ref}
+        payload={payload}
+        typography={DEFAULT_READER_TYPOGRAPHY}
+        onVisibleLocatorChange={onVisibleLocatorChange}
+      />,
+    )
+
+    expect(ref.current?.scrollToLocator(createEpubLocator('epubcfi(/6/2!/4/98/4)', 0))).toBe(false)
+    expect(ref.current?.scrollToLocator(
+      createEpubLocator('epubcfi(/6/2!/4/2)', 0, { exact: '完全不存在于本章的摘录' }),
+    )).toBe(false)
+    expect(onVisibleLocatorChange).not.toHaveBeenCalled()
+  })
 })

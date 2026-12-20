@@ -38,12 +38,14 @@ import { resolveTypographyDraft, type TypographyDraft } from '../features/typogr
 import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
 import {
+  createResumeMismatch,
   resolveEpubAnnotationLocator,
   resolvePdfAnnotationLocator,
   resolveReaderLaunchState,
   resolveTxtBookmarkOffset,
   verifyReaderSearchHit,
   type ResolvedEpubLaunch,
+  type ResumeMismatch,
 } from '../features/reading-session/launch-resolution'
 import {
   buildProgressUpdateInput,
@@ -137,6 +139,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const [loading, setLoading] = useState(true)
   const [openError, setOpenError] = useState<{ code: string; message: string } | null>(null)
   const [readingPercentage, setReadingPercentage] = useState(0)
+  const [resumeMismatch, setResumeMismatch] = useState<ResumeMismatch | null>(null)
+  const [resumeBannerVisible, setResumeBannerVisible] = useState(false)
   const [{ immersive, fullscreen }, dispatchDisplay] = useReducer(readerDisplay, initialDisplay)
   useEffect(() => window.congRead.onFullscreenChanged(fullscreen => {
     dispatchDisplay({ type: 'windowFullscreen', fullscreen })
@@ -184,6 +188,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   }
   const progressController = progressControllerRef.current
   progressController.setActiveBook(selectedBookId)
+  const activateResumeMismatch = useCallback((mismatch: ResumeMismatch) => {
+    progressController.setProgressHeld(true)
+    setResumeMismatch(mismatch)
+    setResumeBannerVisible(true)
+  }, [progressController])
+  const releaseResumeMismatch = useCallback(() => {
+    progressController.setProgressHeld(false)
+    setResumeMismatch(null)
+    setResumeBannerVisible(false)
+  }, [progressController])
   const exactAnchorRef = useRef(false)
   const programmaticTopRef = useRef(0)
   const reflowRevisionRef = useRef<number | null>(null)
@@ -286,6 +300,8 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     setContent(null)
     setOpenError(null)
     setAnnotationTarget(null)
+    setResumeMismatch(null)
+    setResumeBannerVisible(false)
     setPdfSummary(null)
     setPdfDocument(null)
     setPdfSearchHighlight(null)
@@ -327,6 +343,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       publishChapterPosition()
       setReadingPercentage(resolved.readingPercentage)
       setAnnotationTarget(resolved.annotationTarget)
+      if (resolved.resumeMismatch) activateResumeMismatch(resolved.resumeMismatch)
       if (resolved.panel) setPanel(resolved.panel)
       if (resolved.notice) setError(resolved.notice)
       setContent(bookContent)
@@ -355,7 +372,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       publishChapterPosition()
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     }
-  }, [selectedBookId, encodingRevision, progressController, setError, publishChapterPosition])
+  }, [selectedBookId, encodingRevision, progressController, setError, publishChapterPosition, activateResumeMismatch])
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
@@ -413,12 +430,24 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       if (scrollRevisionRef.current !== revision || progressController.getActiveBookId() !== content.book.id) return
       if (launch.searchHit) {
         epubViewRef.current?.scrollToSearchHit(launch.searchHit.spineIndex, launch.searchHit.keyword)
-      } else if (launch.locator && (launch.locator.spineIndex > 0 || launch.locator.cfi !== 'epubcfi(/6/2!/4)')) {
-        epubViewRef.current?.scrollToLocator(launch.locator)
+      } else if (launch.locator && (
+        launch.locator.spineIndex > 0 ||
+        launch.locator.cfi !== (content.epub?.chapters[0]?.rootCfi ?? 'epubcfi(/6/2!/4)') ||
+        Boolean(launch.locator.quote)
+      )) {
+        const moved = epubViewRef.current?.scrollToLocator(launch.locator)
+        if (moved === false) {
+          activateResumeMismatch(createResumeMismatch(
+            'epub',
+            launch.locator.quote?.exact ? 'quote-mismatch' : 'cfi-not-found',
+            content.book.progress.percentage,
+            { spineIndex: launch.locator.spineIndex, quote: launch.locator.quote?.exact },
+          ))
+        }
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [content, progressController, selectedBookId])
+  }, [content, progressController, selectedBookId, activateResumeMismatch])
 
   useEffect(() => {
     if (!content || content.epub || content.pdf || blocks.length === 0) return
@@ -703,6 +732,33 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     scrollElementRef.current?.focus({ preventScroll: true })
   }
 
+  const adoptCurrentPosition = () => {
+    const current = contentRef.current
+    releaseResumeMismatch()
+    if (current?.epub) {
+      const pos = epubViewRef.current?.getVisiblePosition()
+      if (pos) {
+        pendingEpubLocatorRef.current = pos.locator
+        pendingEpubPercentageRef.current = pos.percentage
+        setReadingPercentage(pos.percentage)
+        setActiveEpubSpine(pos.spineIndex)
+      }
+      void saveProgress()
+    } else if (current?.pdf) {
+      const locator = pdfViewRef.current?.getCurrentLocator() ?? createPdfLocator(0)
+      const pageCount = pdfViewRef.current?.getPageCount() ?? pdfSummary?.pageCount ?? 1
+      const percentage = calculatePdfReadingPercentage(locator.pageIndex, pageCount, locator.y ?? 0)
+      pendingPdfLocatorRef.current = locator
+      pendingPdfPercentageRef.current = percentage
+      setActivePdfPage(locator.pageIndex)
+      setReadingPercentage(percentage)
+      void saveProgress(locator)
+    } else {
+      void saveProgress()
+    }
+    focusReadingSurface()
+  }
+
   const currentReaderLocator = (): Locator | null => {
     const current = contentRef.current
     if (!current) return null
@@ -879,6 +935,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   }
 
   const moveToOffset = (offset: number, textLength: number) => {
+    if (progressController.isProgressHeld()) releaseResumeMismatch()
     const previousOffset = pendingAnchorRef.current
     pendingAnchorRef.current = offset
     resetReadingPosition(previousOffset)
@@ -891,6 +948,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
 
   const navigateEpubLocator = useCallback((locator: Locator) => {
     if (!content?.epub || locator.format !== 'epub') return Promise.resolve()
+    if (progressController.isProgressHeld()) releaseResumeMismatch()
     const total = Math.max(1, content.epub.chapters.length)
     const percentage = Math.round((locator.spineIndex / total) * 10_000) / 100
     pendingEpubLocatorRef.current = locator
@@ -901,12 +959,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     epubViewRef.current?.scrollToLocator(locator)
     publishChapterPosition()
     return saveProgress()
-  }, [content, publishChapterPosition, saveProgress])
+  }, [content, progressController, publishChapterPosition, releaseResumeMismatch, saveProgress])
 
   const navigatePdfLocator = useCallback((locator: Locator) => {
     if (!content?.pdf || locator.format !== 'pdf') return Promise.resolve()
     const moved = pdfViewRef.current?.goToLocator(locator) ?? false
     if (!moved) return Promise.resolve()
+    if (progressController.isProgressHeld()) releaseResumeMismatch()
     const pageCount = pdfViewRef.current?.getPageCount() ?? pdfSummary?.pageCount ?? 1
     const percentage = calculatePdfReadingPercentage(locator.pageIndex, pageCount, locator.y ?? 0)
     pendingPdfLocatorRef.current = locator
@@ -916,7 +975,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     ++scrollRevisionRef.current
     publishChapterPosition()
     return saveProgress(locator)
-  }, [content, pdfSummary?.pageCount, publishChapterPosition, saveProgress])
+  }, [content, pdfSummary?.pageCount, progressController, publishChapterPosition, releaseResumeMismatch, saveProgress])
 
   const turnPage = (direction: 1 | -1) => {
     if (!pagination.turn(direction)) return false
@@ -1130,6 +1189,26 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       </button>}
       <ShortcutDialog dialogRef={shortcuts} />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      {resumeMismatch && resumeBannerVisible && (
+        <div className="resume-mismatch-banner" data-testid="resume-mismatch-banner" role="alert">
+          <div className="resume-mismatch-copy">
+            <strong>无法回到上次阅读位置，已保留原记录，暂不自动覆盖。</strong>
+            <span>
+              {resumeMismatch.savedSummary}
+              {resumeMismatch.savedQuote ? ` · 原句：“${resumeMismatch.savedQuote}”` : ''}
+            </span>
+          </div>
+          <div className="resume-mismatch-actions">
+            <button type="button" className="secondary-button" onClick={() => openPanel('chapters')}>打开目录</button>
+            <button type="button" className="secondary-button" onClick={() => openPanel('search')}>搜索正文</button>
+            <button type="button" className="primary-button" onClick={adoptCurrentPosition}>从当前位置继续</button>
+            <button type="button" className="toolbar-button" onClick={() => {
+              setResumeBannerVisible(false)
+              focusReadingSurface()
+            }}>暂不覆盖</button>
+          </div>
+        </div>
+      )}
       <div className={`reader-body${chaptersOpen ? ' chapters-open' : ''}`}>
       {chaptersOpen && (content.epub
         ? <EpubChapterPanel items={content.epub.navigation} activeSpineIndex={activeEpubSpine}
@@ -1216,6 +1295,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
             setReadingPercentage(percentage)
             scheduleSave()
             recordPosition()
+          }}
+          onResumeMismatch={(mismatch) => {
+            if (mismatch.reason === 'page-out-of-range') {
+              setActivePdfPage(0)
+              setReadingPercentage(0)
+            }
+            activateResumeMismatch(createResumeMismatch(
+              'pdf',
+              mismatch.reason,
+              content.book.progress.percentage,
+              { pageIndex: mismatch.savedLocator.pageIndex, quote: mismatch.savedLocator.quote?.exact },
+            ))
           }}
           onLoadError={(pdfErr) => setError(pdfErr.message)}
         />

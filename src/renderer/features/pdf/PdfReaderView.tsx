@@ -62,6 +62,12 @@ export interface PdfSearchHighlight {
   readonly matchOffset?: number
 }
 
+export interface PdfResumeMismatch {
+  readonly reason: 'page-out-of-range' | 'quote-mismatch'
+  readonly savedLocator: PdfLocator
+  readonly pageCount: number
+}
+
 export interface PdfReaderViewHandle {
   goToPage(pageIndex: number): boolean
   goToLocator(locator: PdfLocator): boolean
@@ -101,6 +107,7 @@ export interface PdfReaderViewProps<V extends PdfViewportLike = PdfViewportLike>
   readonly defaultViewportHeight?: number
   readonly onPageChange?: (pageIndex: number, pageCount: number) => void
   readonly onLocatorChange?: (locator: PdfLocator, percentage: number) => void
+  readonly onResumeMismatch?: (mismatch: PdfResumeMismatch) => void
   readonly onZoomChange?: (scale: number, zoomMode: PdfZoomMode) => void
   readonly onDisplayModeChange?: (displayMode: PdfDisplayMode) => void
   readonly onTextLayerStateChange?: (state: { readonly pageIndex: number; readonly hasText: boolean; readonly isScanned: boolean }) => void
@@ -367,19 +374,23 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   defaultViewportHeight = 600,
   onPageChange,
   onLocatorChange,
+  onResumeMismatch,
   onZoomChange,
   onDisplayModeChange,
   onTextLayerStateChange,
 }, ref) {
   const pageCount = document && Number.isSafeInteger(document.numPages) && document.numPages > 0 ? document.numPages : 0
   const effectiveDpr = devicePixelRatio ?? (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
-  const resolvedInitialPage = initialLocator ? initialLocator.pageIndex : initialPageIndex
+  const isInitialPageOutOfRange = Boolean(
+    initialLocator && pageCount > 0 && (initialLocator.pageIndex < 0 || initialLocator.pageIndex >= pageCount),
+  )
+  const resolvedInitialPage = isInitialPageOutOfRange ? 0 : (initialLocator ? initialLocator.pageIndex : initialPageIndex)
 
   const [displayMode, setDisplayModeState] = useState<PdfDisplayMode>(initialDisplayMode)
   const [zoomMode, setZoomModeState] = useState<PdfZoomMode>(initialZoomMode)
   const [customScale, setCustomScaleState] = useState<number>(() => clampPdfScale(initialScale))
   const [currentPageIndex, setCurrentPageIndex] = useState<number>(() => clampPdfPageIndex(resolvedInitialPage, pageCount))
-  const [currentNormalizedY, setCurrentNormalizedY] = useState<number>(() => initialLocator?.y ?? 0)
+  const [currentNormalizedY, setCurrentNormalizedY] = useState<number>(() => (isInitialPageOutOfRange ? 0 : (initialLocator?.y ?? 0)))
   const [visibleContinuousPages, setVisibleContinuousPages] = useState<number[]>(() =>
     pageCount > 0 ? [clampPdfPageIndex(resolvedInitialPage, pageCount)] : [],
   )
@@ -407,6 +418,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   const lastReportedLocatorKeyRef = useRef<string | null>(null)
   const initialLocatorRef = useRef<PdfLocator | undefined>(initialLocator)
   initialLocatorRef.current = initialLocator
+  const initialMismatchRef = useRef(isInitialPageOutOfRange)
+  const initialQuoteCheckedRef = useRef(false)
   const previousScaleRef = useRef<number>(0)
 
   const currentPageSize = measuredSizesRef.current.get(currentPageIndex) ?? defaultPageSize
@@ -426,10 +439,33 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   const configRef = useRef({ effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes })
   configRef.current = { effectiveScale, effectiveDpr, overscan, maxCachedPages, maxCachedBytes }
-  const callbacksRef = useRef({ onPageChange, onLocatorChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange })
-  callbacksRef.current = { onPageChange, onLocatorChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
+  const callbacksRef = useRef({ onPageChange, onLocatorChange, onResumeMismatch, onZoomChange, onDisplayModeChange, onTextLayerStateChange })
+  callbacksRef.current = { onPageChange, onLocatorChange, onResumeMismatch, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
 
   const handlePageTextExtracted = useCallback((pageIndex: number, hasText: boolean, text: string) => {
+    const saved = initialLocatorRef.current
+    if (saved && !initialMismatchRef.current && !initialQuoteCheckedRef.current && pageIndex === saved.pageIndex) {
+      initialQuoteCheckedRef.current = true
+      const expected = saved.quote?.exact?.replace(/\s+/gu, ' ').trim()
+      if (hasText && expected) {
+        const actual = text.replace(/\s+/gu, ' ').trim()
+        if (!actual.includes(expected)) {
+          initialMismatchRef.current = true
+          setPageTextPresence(prev => {
+            if (prev.get(pageIndex) === hasText) return prev
+            const next = new Map(prev)
+            next.set(pageIndex, hasText)
+            return next
+          })
+          callbacksRef.current.onResumeMismatch?.({
+            reason: 'quote-mismatch',
+            savedLocator: saved,
+            pageCount,
+          })
+          return
+        }
+      }
+    }
     if (updateBoundedPageTextSample(pageTextSamplesRef.current, pageIndex, text)) {
       setTextSampleVersion(v => v + 1)
     }
@@ -439,19 +475,23 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
       next.set(pageIndex, hasText)
       return next
     })
-  }, [])
+  }, [pageCount])
 
   // Reset per-document state & probe initial page base size for accurate fit-width sizing.
   useEffect(() => {
     measuredSizesRef.current = new Map()
     pageTextSamplesRef.current = new Map()
     lastReportedLocatorKeyRef.current = null
+    initialQuoteCheckedRef.current = false
     setMeasuredVersion(v => v + 1)
     setTextSampleVersion(v => v + 1)
     setPageTextPresence(new Map())
     setDefaultPageSize({ width: PDF_DEFAULT_PAGE_WIDTH, height: PDF_DEFAULT_PAGE_HEIGHT })
-    const startPage = clampPdfPageIndex(resolvedInitialPage, pageCount)
-    const startY = initialLocator?.y ?? 0
+    const savedInitial = initialLocatorRef.current
+    const outOfRange = Boolean(savedInitial && pageCount > 0 && (savedInitial.pageIndex < 0 || savedInitial.pageIndex >= pageCount))
+    initialMismatchRef.current = outOfRange
+    const startPage = outOfRange ? 0 : clampPdfPageIndex(resolvedInitialPage, pageCount)
+    const startY = outOfRange ? 0 : (savedInitial?.y ?? 0)
     setCurrentPageIndex(startPage)
     setCurrentNormalizedY(startY)
     setVisibleContinuousPages(pageCount > 0 ? [startPage] : [])
@@ -460,6 +500,13 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     pendingScrollTargetRef.current = startPage > 0 || startY > 0
       ? buildPdfProgressLocator(startPage, { y: startY > 0 ? startY : undefined })
       : null
+    if (outOfRange && savedInitial) {
+      callbacksRef.current.onResumeMismatch?.({
+        reason: 'page-out-of-range',
+        savedLocator: savedInitial,
+        pageCount,
+      })
+    }
 
     if (!document || pageCount <= 0) {
       setController(null)
@@ -588,7 +635,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   }, [currentPageIndex, currentNormalizedY])
 
   useEffect(() => {
-    if (pageCount <= 0) return
+    if (pageCount <= 0 || initialMismatchRef.current) return
     const locator = buildCurrentLocator(currentPageIndex, currentNormalizedY)
     const percentage = calculatePdfReadingPercentage(currentPageIndex, pageCount, currentNormalizedY)
     const key = `${locator.pageIndex}:${locator.y ?? ''}:${locator.quote?.exact ?? ''}:${percentage}`
@@ -642,6 +689,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     if (pageCount <= 0 || !Number.isSafeInteger(locator.pageIndex) || locator.pageIndex < 0 || locator.pageIndex >= pageCount) {
       return false
     }
+    initialMismatchRef.current = false
     const nextY = locator.y !== undefined && Number.isFinite(locator.y) ? locator.y : 0
     setCurrentPageIndex(locator.pageIndex)
     setCurrentNormalizedY(nextY)
@@ -727,6 +775,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   const handleScroll = useCallback(() => {
     if (displayMode !== 'continuous' || suppressScrollTrackingRef.current || pageCount <= 0) return
+    initialMismatchRef.current = false
     const node = scrollerRef.current
     if (!node) return
     const height = node.clientHeight > 0 ? node.clientHeight : containerSize.height

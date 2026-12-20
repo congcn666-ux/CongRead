@@ -111,8 +111,7 @@ function resolveCfiElement(chapterEl: HTMLElement, cfi: string): HTMLElement | n
   const idMatch = cfi.match(/\[((?:[^\]^]|\^.)+)\](?:\/\d+(?::\d+)?)?\)$/)
   if (idMatch) {
     const id = idMatch[1]!.replace(/\^(.)/g, '$1')
-    const byId = chapterEl.querySelector<HTMLElement>(`[data-epub-id="${cssAttrEscape(id)}"]`)
-    if (byId) return byId
+    return chapterEl.querySelector<HTMLElement>(`[data-epub-id="${cssAttrEscape(id)}"]`)
   }
   const pathMatch = cfi.match(/!\/4((?:\/\d+(?:\[(?:[^\]^]|\^.)+\])?)+)(?::\d+)?\)$/)
   if (!pathMatch) return null
@@ -121,10 +120,14 @@ function resolveCfiElement(chapterEl: HTMLElement, cfi: string): HTMLElement | n
     const step = Number.parseInt(stepMatch[1]!, 10)
     if (step % 2 !== 0) break
     const next = current.children[step / 2 - 1]
-    if (!next) break
+    if (!next) return null
     current = next
   }
   return current instanceof HTMLElement ? current : null
+}
+
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/gu, ' ').trim()
 }
 
 function collectTextNodes(root: HTMLElement): Text[] {
@@ -466,18 +469,41 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
 
   const scrollToLocator = useCallback((locator: EpubLocator): boolean => {
     const chapterEl = chapterRefs.current.get(locator.spineIndex)
-    if (!chapterEl) return false
-    let target: HTMLElement | null = resolveCfiElement(chapterEl, locator.cfi)
-    if (!target && locator.quote?.exact) {
-      const range = findTextRange(chapterEl, locator.quote.exact)
-      const container = range?.startContainer
-      target = container instanceof HTMLElement ? container : container?.parentElement ?? null
+    const chapter = payload.chapters.find(item => item.spineIndex === locator.spineIndex)
+    if (!chapterEl || !chapter) return false
+
+    const isRootCfi = locator.cfi === chapter.rootCfi
+    const cfiElement = isRootCfi ? chapterEl : resolveCfiElement(chapterEl, locator.cfi)
+    const hasTextStep = /\/\d+:\d+\)$/.test(locator.cfi)
+    const cfiTextRange = cfiElement && hasTextStep ? resolveTextPoint(cfiElement, locator.cfi) : null
+    const cfiValid = isRootCfi || (cfiElement !== null && (!hasTextStep || cfiTextRange !== null))
+
+    let target: HTMLElement | null = cfiValid ? (cfiElement ?? chapterEl) : null
+    let alignedRange: Range | null = cfiValid ? cfiTextRange : null
+
+    const exactQuote = locator.quote?.exact
+    if (exactQuote) {
+      const normalizedNeedle = normalizeWhitespace(exactQuote)
+      const targetText = target ? normalizeWhitespace(target.textContent ?? '') : ''
+      const targetMatchesQuote = Boolean(normalizedNeedle) && targetText.includes(normalizedNeedle)
+      if (!targetMatchesQuote) {
+        const quoteRange = findTextRange(chapterEl, exactQuote)
+        if (quoteRange) {
+          const container = quoteRange.startContainer
+          target = container instanceof HTMLElement ? container : container.parentElement
+          alignedRange = quoteRange
+        } else if (!cfiValid || !normalizeWhitespace(chapter.visibleText).includes(normalizedNeedle)) {
+          return false
+        }
+      }
+    } else if (!cfiValid) {
+      return false
     }
-    if (!target || !alignTextRange(chapterEl, resolveTextPoint(target, locator.cfi))) {
+
+    if (!alignedRange || !alignTextRange(chapterEl, alignedRange)) {
       (target ?? chapterEl).scrollIntoView?.({ block: 'start' })
     }
-    const chapter = payload.chapters.find(item => item.spineIndex === locator.spineIndex)
-    if (chapter && onVisibleLocatorChange) {
+    if (onVisibleLocatorChange) {
       const total = Math.max(1, payload.chapters.length)
       const percentage = Math.round((locator.spineIndex / total) * 10_000) / 100
       onVisibleLocatorChange(locator, percentage)

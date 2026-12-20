@@ -301,6 +301,90 @@ describe('ReaderProgressController 单一职责单元测试', () => {
     })
     expect(controller.beginLoad().isEncodingSwitch).toBe(true)
     expect(controller.beginLoad().isEncodingSwitch).toBe(false)
+
+    // 续读失配保护期间禁止 scheduleSave 与 flush 覆写原记录，解除保护后恢复持久化
+    controller.markLoaded(BOOK_TXT.id)
+    controller.setProgressHeld(true)
+    controller.scheduleSave(() => controller.flush(BOOK_TXT.id, () => ({ bookId: BOOK_TXT.id, anchorOffset: 5 })))
+    expect(controller.hasPendingTimer()).toBe(false)
+    await controller.flush(BOOK_TXT.id, () => ({ bookId: BOOK_TXT.id, anchorOffset: 5 }))
+    expect(persist).toHaveBeenCalledTimes(3)
+    controller.setProgressHeld(false)
+    await controller.flush(BOOK_TXT.id, () => ({ bookId: BOOK_TXT.id, anchorOffset: 8 }))
+    expect(persist).toHaveBeenCalledTimes(4)
+    expect(persist).toHaveBeenLastCalledWith({ bookId: BOOK_TXT.id, anchorOffset: 8 })
     controller.dispose()
+  })
+
+  it('resolveReaderLaunchState 检测 TXT 偏移越界/摘录失配与 EPUB 章节越界，支持 TXT 摘录唯一重定位', () => {
+    // TXT 偏移越界
+    const txtOutOfBounds = resolveReaderLaunchState({
+      book: { ...BOOK_TXT, progress: { anchorOffset: 999, percentage: 88, updatedAt: null } },
+      text: TXT_TEXT,
+    }, null)
+    expect(txtOutOfBounds.anchor).toBe(0)
+    expect(txtOutOfBounds.resumeMismatch).toMatchObject({
+      format: 'txt',
+      reason: 'offset-out-of-range',
+      savedPercentage: 88,
+    })
+
+    // TXT 摘录在原偏移不匹配，但全文唯一可重定位时不报失配
+    const alphaOffset = TXT_TEXT.indexOf('Alpha')
+    const txtRelocated = resolveReaderLaunchState({
+      book: {
+        ...BOOK_TXT,
+        progress: {
+          anchorOffset: 0,
+          percentage: 0,
+          updatedAt: null,
+          locator: createTxtLocator(0, TXT_TEXT.length, { exact: 'Alpha' }),
+        },
+      },
+      text: TXT_TEXT,
+    }, null)
+    expect(txtRelocated.anchor).toBe(alphaOffset)
+    expect(txtRelocated.resumeMismatch).toBeNull()
+
+    // TXT 摘录在全文缺失时报失配，不覆写为偏移 0 以外的位置
+    const txtQuoteMissing = resolveReaderLaunchState({
+      book: {
+        ...BOOK_TXT,
+        progress: {
+          anchorOffset: 4,
+          percentage: 16.7,
+          updatedAt: null,
+          locator: createTxtLocator(4, TXT_TEXT.length, { exact: '不存在的旧句子' }),
+        },
+      },
+      text: TXT_TEXT,
+    }, null)
+    expect(txtQuoteMissing.anchor).toBe(0)
+    expect(txtQuoteMissing.resumeMismatch).toMatchObject({
+      format: 'txt',
+      reason: 'quote-mismatch',
+      savedQuote: '不存在的旧句子',
+    })
+
+    // EPUB 章节索引越界时报失配并安全回退第一章展示
+    const epubOutOfBounds = resolveReaderLaunchState({
+      ...EPUB_CONTENT,
+      book: {
+        ...BOOK_EPUB,
+        progress: {
+          anchorOffset: 0,
+          percentage: 75,
+          updatedAt: null,
+          locator: createEpubLocator('epubcfi(/6/20!/4/2)', 9, { exact: '失配章节摘录' }),
+        },
+      },
+    }, null)
+    expect(epubOutOfBounds.epub?.locator).toEqual(createEpubLocator('epubcfi(/6/2!/4)', 0))
+    expect(epubOutOfBounds.resumeMismatch).toMatchObject({
+      format: 'epub',
+      reason: 'spine-out-of-range',
+      savedPercentage: 75,
+      savedQuote: '失配章节摘录',
+    })
   })
 })

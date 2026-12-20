@@ -178,4 +178,83 @@ describe('F21-06 PdfReaderView 适合宽度、自定义缩放、单页/连续与
       expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('第 3 / 3 页')
     })
   })
+
+  it('Q22-04 初始页码越界或文字页摘录失配时触发 onResumeMismatch 且不覆写原记录', async () => {
+    const onLocatorChange = vi.fn()
+    const onResumeMismatch = vi.fn()
+    const { doc } = createMockPdfDoc(3, 400, 600)
+    render(
+      <PdfReaderView
+        document={doc}
+        initialLocator={{
+          schemaVersion: 1,
+          format: 'pdf',
+          pageIndex: 8,
+          y: 0.4,
+          quote: { exact: '旧版第 9 页摘录' },
+        }}
+        defaultViewportWidth={832}
+        defaultViewportHeight={700}
+        onLocatorChange={onLocatorChange}
+        onResumeMismatch={onResumeMismatch}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('第 1 / 3 页')
+      expect(onResumeMismatch).toHaveBeenCalledWith(expect.objectContaining({
+        reason: 'page-out-of-range',
+        pageCount: 3,
+      }))
+    })
+    expect(onLocatorChange).not.toHaveBeenCalled()
+  })
+
+  it('Q22-04 文本型 PDF 当前页文字与已保存摘录不匹配时触发 quote-mismatch 且不覆盖原记录', async () => {
+    const onLocatorChange = vi.fn()
+    const onResumeMismatch = vi.fn()
+    const doc: PdfDocumentLike = {
+      numPages: 3,
+      getPage: vi.fn(async (pageNumber: number): Promise<PdfPageLike> => ({
+        pageNumber,
+        rotate: 0,
+        getViewport: ({ scale }) => ({
+          width: 400 * scale,
+          height: 600 * scale,
+          scale,
+          rotation: 0,
+        }),
+        getTextContent: async () => ({
+          items: [{ str: `Actual Page ${pageNumber} Content`, transform: [12, 0, 0, 12, 10, 500], width: 120, height: 12 }],
+        }),
+        render: () => ({ promise: Promise.resolve(), cancel() {} }),
+        cleanup: () => true,
+      })),
+    }
+
+    render(
+      <PdfReaderView
+        document={doc}
+        initialLocator={{
+          schemaVersion: 1,
+          format: 'pdf',
+          pageIndex: 1,
+          y: 0.25,
+          quote: { exact: '完全不存在的旧版摘录' },
+        }}
+        defaultViewportWidth={832}
+        defaultViewportHeight={700}
+        onLocatorChange={onLocatorChange}
+        onResumeMismatch={onResumeMismatch}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(onResumeMismatch).toHaveBeenCalledWith(expect.objectContaining({
+        reason: 'quote-mismatch',
+        pageCount: 3,
+      }))
+    })
+    expect(onLocatorChange).not.toHaveBeenCalled()
+  })
 })

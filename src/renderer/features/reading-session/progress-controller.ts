@@ -46,11 +46,21 @@ export class ReaderProgressController {
   private sessionRevision = 0
   private saveRevision = 0
   private switchingEncoding = false
+  private progressHeld = false
   private saveTimer: ReturnType<typeof setTimeout> | null = null
   private readonly delayMs: number
 
   constructor(private readonly deps: ReaderProgressControllerDeps) {
     this.delayMs = deps.delayMs ?? SAVE_PROGRESS_DELAY_MS
+  }
+
+  setProgressHeld(held: boolean): void {
+    this.progressHeld = held
+    if (held) this.clearPendingSave()
+  }
+
+  isProgressHeld(): boolean {
+    return this.progressHeld
   }
 
   setActiveBook(bookId: string | null): void {
@@ -84,6 +94,7 @@ export class ReaderProgressController {
   beginLoad(): { readonly session: number; readonly isEncodingSwitch: boolean } {
     this.sessionRevision += 1
     this.loadedBookId = null
+    this.progressHeld = false
     this.clearPendingSave()
     const isEncodingSwitch = this.switchingEncoding
     this.switchingEncoding = false
@@ -107,7 +118,7 @@ export class ReaderProgressController {
   }
 
   scheduleSave(onFire: () => Promise<void>): void {
-    if (this.saveTimer !== null) return
+    if (this.progressHeld || this.saveTimer !== null) return
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
       void onFire()
@@ -115,7 +126,7 @@ export class ReaderProgressController {
   }
 
   async flush(bookId: string | null, resolveInput: () => UpdateProgressInput): Promise<void> {
-    if (this.switchingEncoding || !bookId || this.loadedBookId !== bookId || this.activeBookId !== bookId) {
+    if (this.switchingEncoding || this.progressHeld || !bookId || this.loadedBookId !== bookId || this.activeBookId !== bookId) {
       return
     }
     const session = this.sessionRevision
