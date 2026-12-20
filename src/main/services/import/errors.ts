@@ -6,11 +6,18 @@ export const IMPORT_ERROR_CODES = [
 ] as const
 
 export type ImportErrorCode = (typeof IMPORT_ERROR_CODES)[number]
+export type ImportContentLimit = 'file' | 'resource'
+
+export interface ImportErrorOptions extends ErrorOptions {
+  readonly limit?: ImportContentLimit
+}
 
 export interface ImportFailure {
   readonly code: ImportErrorCode
   readonly message: string
 }
+
+const RESOURCE_LIMIT_MESSAGE = '书内资源超出安全限制，无法导入。'
 
 const MESSAGES: Readonly<Record<ImportErrorCode, string>> = Object.freeze({
   INVALID_REQUEST: '导入请求无效。',
@@ -18,7 +25,7 @@ const MESSAGES: Readonly<Record<ImportErrorCode, string>> = Object.freeze({
   FILE_NOT_FOUND: '找不到所选文件，它可能已被移动或删除。',
   FILE_NOT_READABLE: '无法读取所选文件，请检查访问权限。',
   EMPTY_FILE: '文件中没有可阅读的内容。',
-  CONTENT_TOO_LARGE: '文件超过允许的大小，无法导入。',
+  CONTENT_TOO_LARGE: '单本文件不能超过 20 MiB（20,971,520 字节）。',
   INVALID_CONTENT: '文件内容损坏或与所选格式不符。',
   DECODE_FAILED: '无法识别文本编码，请尝试其他编码。',
   DUPLICATE_BOOK: '这本书已经在书架中了。',
@@ -38,23 +45,36 @@ export function isImportErrorCode(value: unknown): value is ImportErrorCode {
 
 export class ImportError extends Error {
   readonly code: ImportErrorCode
+  readonly limit?: ImportContentLimit
 
-  constructor(code: ImportErrorCode, options?: ErrorOptions) {
+  constructor(code: ImportErrorCode, options?: ImportErrorOptions) {
     const safeCode = isImportErrorCode(code) ? code : 'INTERNAL_ERROR'
-    super(MESSAGES[safeCode], options)
+    const limit = safeCode === 'CONTENT_TOO_LARGE' && options?.limit === 'resource' ? 'resource' : undefined
+    super(limit === 'resource' ? RESOURCE_LIMIT_MESSAGE : MESSAGES[safeCode], options)
     this.name = 'ImportError'
     this.code = safeCode
+    if (limit) this.limit = limit
   }
 }
 
 /** Only stable codes and fixed product messages may cross an IPC boundary. */
 export function toImportFailure(error: unknown): ImportFailure {
   let code: ImportErrorCode = 'INTERNAL_ERROR'
+  let message: string | undefined
   try {
     if (error instanceof ImportError) {
       const candidate = error.code
-      if (isImportErrorCode(candidate)) code = candidate
+      if (isImportErrorCode(candidate)) {
+        code = candidate
+        if (code === 'CONTENT_TOO_LARGE' && error.limit === 'resource') {
+          message = RESOURCE_LIMIT_MESSAGE
+        }
+      }
     }
-  } catch { /* Untrusted exception objects are never inspected further. */ }
-  return Object.freeze({ code, message: MESSAGES[code] })
+  } catch {
+    /* Untrusted exception objects are never inspected further. */
+    code = 'INTERNAL_ERROR'
+    message = undefined
+  }
+  return Object.freeze({ code, message: message ?? MESSAGES[code] })
 }

@@ -61,7 +61,7 @@ for (const format of ['txt', 'epub', 'pdf'] as const) {
         await choose.press('Enter')
         let opened = 0
         if (delta > 0) {
-          await page.getByText(/超过 20 MB|文件过大/).first().waitFor()
+          await page.getByText('单本文件不能超过 20 MiB（20,971,520 字节）。').first().waitFor()
         } else {
           const open = page.getByRole('button', { name: /^打开《/ })
           await open.waitFor()

@@ -41,7 +41,30 @@ describe('产品级导入错误', () => {
       get() { throw new Error('C:/private') },
     })
     const invalid = Object.defineProperty(new ImportError('STORAGE_FAILED'), 'code', { value: 'UNKNOWN' })
+    const poisonedLimit = Object.defineProperty(new ImportError('CONTENT_TOO_LARGE'), 'limit', {
+      get() { throw new Error('C:/private') },
+    })
+    const forgedLimit = Object.defineProperty(new ImportError('CONTENT_TOO_LARGE'), 'limit', { value: 'C:/private' })
     expect(toImportFailure(poisoned).code).toBe('INTERNAL_ERROR')
     expect(toImportFailure(invalid).code).toBe('INTERNAL_ERROR')
+    expect(toImportFailure(poisonedLimit).code).toBe('INTERNAL_ERROR')
+    expect(toImportFailure(forgedLimit)).toEqual({
+      code: 'CONTENT_TOO_LARGE',
+      message: '单本文件不能超过 20 MiB（20,971,520 字节）。',
+    })
+  })
+
+  it('区分 20 MiB 文件上限与书内资源安全上限，同时不透传被篡改的文案', () => {
+    const fileLimit = new ImportError('CONTENT_TOO_LARGE')
+    const resourceLimit = new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
+    resourceLimit.message = 'C:/private/book.epub 正文'
+    expect(toImportFailure(fileLimit)).toEqual({
+      code: 'CONTENT_TOO_LARGE',
+      message: '单本文件不能超过 20 MiB（20,971,520 字节）。',
+    })
+    expect(toImportFailure(resourceLimit)).toEqual({
+      code: 'CONTENT_TOO_LARGE',
+      message: '书内资源超出安全限制，无法导入。',
+    })
   })
 })

@@ -26,7 +26,11 @@ describe('MVP 导入错误兼容桥', () => {
       message: '文件内容损坏或与所选格式不符。',
     })
     expect(toLegacyImportError(new ImportError('CONTENT_TOO_LARGE'))).toMatchObject({ code: 'FILE_TOO_LARGE',
-      message: '文件超过 20 MB，暂时无法导入。' })
+      message: '单本文件不能超过 20 MiB（20,971,520 字节）。' })
+    expect(toLegacyImportError(new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' }))).toMatchObject({
+      code: 'FILE_TOO_LARGE',
+      message: '书内资源超出安全限制，无法导入。',
+    })
     expect(toLegacyImportError(new ImportError('CANCELLED')).code).toBe('CANCELLED')
     expect(toLegacyImportError(new ImportError('DECODE_FAILED')).code).toBe('DECODE_FAILED')
   })

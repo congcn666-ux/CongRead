@@ -65,7 +65,7 @@ describe('F19-09 EPUB 损坏、加密、不兼容与资源缺失状态及零半�
     ['unsupportedSpineMedia', () => fixtureZip(epubEntries('epub3').map(([p, c]) =>
       p === 'OPS/book.opf' ? [p, String(c).replace('id="a" href="text/a.xhtml" media-type="application/xhtml+xml"', 'id="a" href="text/a.xhtml" media-type="image/svg+xml"')] : [p, c])), 'UNSUPPORTED_FILE', '暂不支持此文件格式。'],
     ['traversal', () => epubFixture('traversal'), 'FILE_NOT_READABLE', '所选路径不在允许的导入范围内。'],
-    ['compressed', () => epubFixture('compressed'), 'FILE_TOO_LARGE', '文件超过 20 MB，暂时无法导入。'],
+    ['compressed', () => epubFixture('compressed'), 'FILE_TOO_LARGE', '书内资源超出安全限制，无法导入。'],
     ['emptyFile', () => Buffer.alloc(0), 'EMPTY_FILE', '文件中没有可阅读的内容。'],
   ] as const)('导入异常样本 %s 返回稳定错误 %s 且不留半导入记录', async (name, makeBytes, expectedCode, expectedMessage) => {
     connection = new DatabaseConnection(dbPath).open()

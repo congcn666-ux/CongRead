@@ -8,8 +8,8 @@ export interface XmlElement {
   content: (string | XmlElement)[]
 }
 
-export function ensure(value: unknown, code: ImportErrorCode = 'INVALID_CONTENT'): asserts value {
-  if (!value) throw new ImportError(code)
+export function ensure(value: unknown, code: ImportErrorCode = 'INVALID_CONTENT', limit?: 'resource'): asserts value {
+  if (!value) throw new ImportError(code, limit ? { limit } : undefined)
 }
 
 export function children(node: XmlElement, name?: string) {
@@ -30,14 +30,14 @@ export function textOf(node: XmlElement): string {
 /** No DOM, filesystem or network resolution. Saxes never fetches an external DTD. */
 export function parseXml(bytes: Buffer | undefined, maxBytes = 4 * 1024 * 1024): XmlElement {
   ensure(bytes?.length)
-  ensure(bytes.length <= maxBytes, 'CONTENT_TOO_LARGE')
+  ensure(bytes.length <= maxBytes, 'CONTENT_TOO_LARGE', 'resource')
   const parser = new SaxesParser({ xmlns: true })
   const stack: XmlElement[] = []
   let root: XmlElement | undefined
   let nodes = 0
   parser.on('doctype', value => ensure(!value.includes('[')))
   parser.on('opentag', tag => {
-    ensure(++nodes <= 50000 && stack.length < 96 && Object.keys(tag.attributes).length <= 128, 'CONTENT_TOO_LARGE')
+    ensure(++nodes <= 50000 && stack.length < 96 && Object.keys(tag.attributes).length <= 128, 'CONTENT_TOO_LARGE', 'resource')
     const attrs: Record<string, string> = Object.create(null)
     for (const attr of Object.values(tag.attributes)) {
       if (!attr.prefix) attrs[attr.local] = attr.value

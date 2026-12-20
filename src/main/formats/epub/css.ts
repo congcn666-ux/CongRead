@@ -72,14 +72,14 @@ function isWs(code: number) {
 }
 
 function tokenizeCss(source: string): CssToken[] {
-  if (source.length > MAX_CSS_CHARS) throw new ImportError('CONTENT_TOO_LARGE')
+  if (source.length > MAX_CSS_CHARS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
   const input = source.replace(/\r\n?|\f/g, '\n').replace(/\u0000/g, '\uFFFD')
   const tokens: CssToken[] = []
   let i = 0
   const len = input.length
 
   const push = (token: CssToken) => {
-    if (tokens.length >= MAX_CSS_TOKENS) throw new ImportError('CONTENT_TOO_LARGE')
+    if (tokens.length >= MAX_CSS_TOKENS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
     tokens.push(token)
   }
 

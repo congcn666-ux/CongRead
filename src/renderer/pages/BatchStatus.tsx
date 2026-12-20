@@ -12,7 +12,7 @@ function itemStatus(code: string | null) {
   if (code === 'DRM_NOT_SUPPORTED') return '受 DRM 保护'
   if (code === 'DECODE_FAILED') return '文件已损坏或无法解析'
   if (code === 'UNSUPPORTED_FILE') return '不支持此格式'
-  if (code === 'FILE_TOO_LARGE') return '文件过大'
+  if (code === 'FILE_TOO_LARGE') return '文件或内部资源超限'
   return label(code)
 }
 

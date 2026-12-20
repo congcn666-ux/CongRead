@@ -4,7 +4,7 @@ import { MAX_BOOK_BYTES } from '../models'
 
 const messages = {
   EMPTY_FILE: 'PDF 文件为空。',
-  CONTENT_TOO_LARGE: 'PDF 文件超过允许的大小。',
+  CONTENT_TOO_LARGE: 'PDF 文件不能超过 20 MiB（20,971,520 字节）。',
   INVALID_CONTENT: 'PDF 文件头无效、内容损坏或没有可用页面。',
   PASSWORD_REQUIRED: '此 PDF 需要密码，暂不支持打开。',
   FILE_NOT_READABLE: '无法读取 PDF 文件。',

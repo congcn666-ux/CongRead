@@ -103,7 +103,7 @@ export function parseEpubPackage(files: EpubArchive): EpubPackage {
   const author = dc('creator').map(textOf).filter(Boolean).join('、') || null
   const description = dc('description').map(textOf).find(Boolean) ?? null
   ensure(identifier && textOf(identifier) && title && language)
-  ensure(title.length <= 1000 && (author?.length ?? 0) <= 1000 && (description?.length ?? 0) <= 100000, 'CONTENT_TOO_LARGE')
+  ensure(title.length <= 1000 && (author?.length ?? 0) <= 1000 && (description?.length ?? 0) <= 100000, 'CONTENT_TOO_LARGE', 'resource')
   const manifest = new Map<string, EpubItem>()
   const paths = new Set<string>()
   const missing: string[] = []

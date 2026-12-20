@@ -69,7 +69,7 @@ describe('F19-09 EPUB 异常与资源缺失界面状态', () => {
     expect(screen.getByText('受 DRM 保护')).toBeTruthy()
     expect(screen.getByText('文件已损坏或无法解析')).toBeTruthy()
     expect(screen.getByText('不支持此格式')).toBeTruthy()
-    expect(screen.getByText('文件过大')).toBeTruthy()
+    expect(screen.getByText('文件或内部资源超限')).toBeTruthy()
     expect(screen.getByText('重复')).toBeTruthy()
   })
 

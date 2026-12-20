@@ -87,7 +87,7 @@ function serializeNodes(nodes: readonly SanitizedNode[]): string {
   let total = 0
   const append = (chunk: string) => {
     total += chunk.length
-    if (total > MAX_OUTPUT_HTML_CHARS) throw new ImportError('CONTENT_TOO_LARGE')
+    if (total > MAX_OUTPUT_HTML_CHARS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
     parts.push(chunk)
   }
   const visit = (node: SanitizedNode) => {

@@ -628,7 +628,10 @@ test('6 类非法与异常 EPUB 样本矩阵全部被拒绝且不留下半导入
     await expect(batchRegion.getByText('已导入 1 本，重复 0 本，失败 6 本，取消 0 本。')).toBeVisible({ timeout: 20_000 })
     await expect(batchRegion.getByText('受 DRM 保护')).toBeVisible()
     await expect(batchRegion.getByText('文件已损坏或无法解析').first()).toBeVisible()
-    await expect(batchRegion.getByText('文件过大')).toBeVisible()
+    const limitItem = batchRegion.getByText('文件或内部资源超限')
+    await limitItem.scrollIntoViewIfNeeded()
+    await expect(limitItem).toBeVisible()
+    await page.screenshot({ path: info.outputPath('batch-limit.png') })
 
     // 导出错误码报告
     const reportPath = info.outputPath('epub-matrix-errors.txt')

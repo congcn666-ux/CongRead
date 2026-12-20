@@ -8,8 +8,8 @@ export const EPUB_LIMITS = Object.freeze({
   ratio: 200, nameBytes: 1024,
 })
 
-function requireZip(ok: unknown, code: ImportErrorCode = 'INVALID_CONTENT'): asserts ok {
-  if (!ok) throw new ImportError(code)
+function requireZip(ok: unknown, code: ImportErrorCode = 'INVALID_CONTENT', limit?: 'resource'): asserts ok {
+  if (!ok) throw new ImportError(code, limit ? { limit } : undefined)
 }
 
 export function safeEpubPath(name: string) {
@@ -40,7 +40,7 @@ function directory(bytes: Buffer) {
   requireZip(footer >= first)
   const count = bytes.readUInt16LE(footer + 10)
   const central = bytes.readUInt32LE(footer + 16)
-  requireZip(count <= EPUB_LIMITS.entries, 'CONTENT_TOO_LARGE')
+  requireZip(count <= EPUB_LIMITS.entries, 'CONTENT_TOO_LARGE', 'resource')
   requireZip(count && bytes.readUInt32LE(footer + 4) === 0 && bytes.readUInt16LE(footer + 8) === count &&
     central + bytes.readUInt32LE(footer + 12) === footer)
   const names = new Set<string>()
@@ -71,7 +71,7 @@ function directory(bytes: Buffer) {
     names.add(key)
     expanded += size
     requireZip(size <= EPUB_LIMITS.entryBytes && expanded <= EPUB_LIMITS.expandedBytes &&
-      size <= packed * EPUB_LIMITS.ratio, 'CONTENT_TOO_LARGE')
+      size <= packed * EPUB_LIMITS.ratio, 'CONTENT_TOO_LARGE', 'resource')
     requireZip((!isDir || size === 0) && (method !== 0 || packed === size))
     requireZip(bytes.readUInt32LE(offset) === 0x04034b50 && bytes.readUInt16LE(offset + 6) === flags &&
       bytes.readUInt16LE(offset + 8) === method && bytes.readUInt16LE(offset + 26) === length &&
@@ -109,7 +109,7 @@ async function expand(data: Buffer, size: number, signal: AbortSignal): Promise<
     decoder.end(data)
     for await (const chunk of decoder) {
       requireZip(!signal.aborted, 'CANCELLED')
-      requireZip(offset + chunk.length <= size, 'CONTENT_TOO_LARGE')
+      requireZip(offset + chunk.length <= size, 'CONTENT_TOO_LARGE', 'resource')
       content.set(chunk, offset)
       offset += chunk.length
     }

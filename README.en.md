@@ -68,7 +68,7 @@ Use **Hide** to remove a false chapter and **Undo hide** immediately. **Manage h
 
 ## Limits
 
-- 20 MB maximum per book
+- 20 MiB (20,971,520 bytes) maximum per book; EPUB also enforces internal decompression, CSS, and XML safety limits
 - Duplicate content is not imported twice
 - The library always reads the internal copy created at import
 - Delete, re-encode, and metadata edits affect only in-app data

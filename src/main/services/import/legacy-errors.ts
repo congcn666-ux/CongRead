@@ -13,7 +13,5 @@ const LEGACY_CODES: Readonly<Record<ImportErrorCode, ProductErrorCode>> = Object
 
 export function toLegacyImportError(error: ImportError): AppError {
   const failure = toImportFailure(error)
-  const code = LEGACY_CODES[failure.code]
-  const message = code === 'FILE_TOO_LARGE' ? '文件超过 20 MB，暂时无法导入。' : failure.message
-  return new AppError(code, message, { cause: error })
+  return new AppError(LEGACY_CODES[failure.code], failure.message, { cause: error })
 }

@@ -26,7 +26,7 @@ export async function digestTxtSource(
     try {
       for await (const text of readCanonicalTxt(source, encoding, signal, hooks)) {
         hash.update(text, 'utf8'); contentLength += text.length
-        if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
+        if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
       }
       return Object.freeze({ contentHash: hash.digest('hex'), contentLength, sourceEncoding: encoding })
     } catch (error) {
@@ -49,12 +49,12 @@ export async function digestCanonicalFile(filePath: string, signal: AbortSignal)
     for await (const chunk of createReadStream(filePath, { highWaterMark: 64 * 1024, signal })) {
       checkTxtAbort(signal)
       byteLength += chunk.length
-      if (byteLength > MAX_CANONICAL_TEXT_BYTES) throw new ImportError('CONTENT_TOO_LARGE')
+      if (byteLength > MAX_CANONICAL_TEXT_BYTES) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
       hash.update(chunk); contentLength += decoder.decode(chunk, { stream: true }).length
-      if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
+      if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
     }
     contentLength += decoder.decode().length
-    if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE')
+    if (contentLength > MAX_CANONICAL_TEXT_UNITS) throw new ImportError('CONTENT_TOO_LARGE', { limit: 'resource' })
     checkTxtAbort(signal)
     return Object.freeze({ contentHash: hash.digest('hex'), contentLength })
   } catch (error) {
