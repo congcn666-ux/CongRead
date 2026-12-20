@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
+import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const root = path.resolve(__dirname, '../..')
@@ -50,5 +51,32 @@ test('Q16 空书架只有一个主文件入口', async ({}, info) => {
     await expect.poll(matches, { timeout: 15000 }).toMatchObject({ ok: true, value: { total: 1 } })
   } finally {
     await app.close()
+  }
+})
+
+test('Q16 已有书库启动可直接续读，示例不抢占入口', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  const source = info.outputPath('驿站.txt')
+  await mkdir(profile, { recursive: true })
+  await writeFile(source, '沿着旧道出发。\n\n'.repeat(80) + '抵达最后一座驿站。')
+  for (const fresh of [true, false]) {
+    const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+      ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: profile, CONGREAD_E2E_IMPORT_PATH: source,
+    } })
+    try {
+      const page = await app.firstWindow()
+      if (fresh) await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+      const open = page.getByRole('button', { name: '打开《驿站》' })
+      await expect(open).toBeInViewport()
+      await expect(page.locator('.sample-book')).toHaveCount(0)
+      if (!fresh) await page.screenshot({ path: path.join(root, 'out/q16-04/return.png') })
+      await open.press('Enter')
+      const reader = page.getByTestId('reader-scroll')
+      if (fresh) await reader.press('End')
+      await expect(reader.getByText('抵达最后一座驿站。')).toBeInViewport()
+      await page.screenshot({ path: path.join(root, 'out/q16-04', fresh ? 'before.png' : 'resumed.png') })
+    } finally {
+      await app.close()
+    }
   }
 })
