@@ -224,10 +224,10 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
           <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
           <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
           <UpdateSettingsDialog />
-          <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
+          {books.length > 0 && <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
             {loading ? '处理中…' : '导入电子书'}
-          </button>
+          </button>}
         </div>
       </header>
 
@@ -249,7 +249,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
           <div className="book-mark" aria-hidden="true">读</div>
           <h2>书架还是空的</h2>
           <p>导入本地 TXT、EPUB 或 PDF，安静地开始阅读。</p>
-          <button className="secondary-button" type="button" onClick={() => void importBook()}>
+          <button className="primary-button" type="button" onClick={() => void importBook()}>
             选择电子书
           </button>
         </section>

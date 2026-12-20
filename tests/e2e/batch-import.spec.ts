@@ -33,7 +33,7 @@ test('文件选择器允许多选，取消不导入，重复和缺失项不会�
     }, files)
     const pick = page.getByRole('button', { name: '选择电子书' })
     await pick.press('Enter')
-    await expect(page.getByRole('button', { name: '导入电子书', exact: true })).toBeEnabled()
+    await expect(pick).toBeEnabled()
     await expect(page.getByText('书架还是空的')).toBeVisible()
     await pick.press('Enter')
     await expect(page.getByText('已导入 2 本，重复 1 本，失败 1 本，取消 0 本。')).toBeVisible()

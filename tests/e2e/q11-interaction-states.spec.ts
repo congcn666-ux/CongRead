@@ -78,7 +78,7 @@ test('Q11-05 按钮、菜单与弹窗共用悬停、按下、禁用和展开状�
     expect(tokens.disabled).toBe('default')
     expect(tokens.busy).toBe('wait')
 
-    const importButton = page.getByRole('button', { name: '导入电子书' })
+    const importButton = page.getByRole('button', { name: '选择电子书' })
     await importButton.hover()
     const primaryHover = await sample(importButton)
     expect(primaryHover.background).toBe(accentHover)
