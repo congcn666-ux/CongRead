@@ -44,6 +44,22 @@ afterEach(() => {
 })
 
 describe('分页视图与零页码持久化约束', () => {
+  it('保留小数像素裁切边界，避免显示下一页的开头', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    const el = document.createElement('div')
+    Object.defineProperties(el, { clientHeight: { value: 200 }, scrollHeight: { value: 400 } })
+    const scrollRef = { current: el }
+    const image = document.createElement('img')
+    el.append(image)
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 181.25, 40, 40))
+    const { result } = renderHook(() => useReflowPagination({
+      enabled: true, bookKey: BOOK_ID, isEpub: true, scrollRef,
+      typography: DEFAULT_READER_TYPOGRAPHY, contentVersion: 1,
+    }))
+    act(() => frames.shift()!(0))
+    expect(result.current.bottomClipPx).toBe(18.75)
+  })
   it('F20-06 重排中忽略旧滚动事件和过期帧，只发布最新尺寸的页表', () => {
     const frames: FrameRequestCallback[] = []
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))

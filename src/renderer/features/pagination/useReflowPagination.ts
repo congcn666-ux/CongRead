@@ -244,7 +244,7 @@ export function useReflowPagination({
   ])
 
   const bottomClipPx = enabled && snapshot && viewportHeightPx > 0
-    ? Math.max(0, Math.floor(viewportHeightPx - snapshot.clipHeight))
+    ? Math.max(0, viewportHeightPx - snapshot.clipHeight)
     : 0
 
   return {

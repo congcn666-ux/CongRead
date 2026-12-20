@@ -54,6 +54,7 @@ for (const format of ['txt', 'epub'] as const) {
           [w, h] as const)
       }
       await scroll.evaluate(async () => {
+        await document.fonts.ready
         for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame)
       })
       await expect(prev).toBeDisabled()
