@@ -1,23 +1,30 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract'
+import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import { createWindowCloseCoordinator } from '../../src/main/window-close'
+
+const MAIN_DIR = path.resolve('dist/main')
+const RENDERER_URL = pathToFileURL(path.join(MAIN_DIR, '../renderer/main_window/index.html')).href
 
 function createFakeIpc() {
   const emitter = new EventEmitter()
   return {
     on: (channel: string, listener: (...args: unknown[]) => void) => emitter.on(channel, listener),
     removeListener: (channel: string, listener: (...args: unknown[]) => void) => emitter.removeListener(channel, listener),
-    emitReady: (sender: unknown) => emitter.emit(IPC_CHANNELS.closeReady, { sender }),
+    emitReady: (event: unknown, ...args: unknown[]) => emitter.emit(IPC_CHANNELS.closeReady, event, ...args),
     listenerCount: (channel: string) => emitter.listenerCount(channel),
   }
 }
 
-function createFakeWindow() {
+function createFakeWindow(trusted = true) {
   const win = new EventEmitter()
   const webContents = new EventEmitter()
   let destroyed = false
+  const mainFrame = { url: RENDERER_URL }
   const send = vi.fn()
   const close = vi.fn(() => {
     const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
@@ -29,8 +36,12 @@ function createFakeWindow() {
   })
   const contents = Object.assign(webContents, {
     isDestroyed: () => destroyed,
+    mainFrame,
     send,
   })
+  const revoke = trusted
+    ? trustIpcWebContents(contents as never, { mainBundleDirectory: MAIN_DIR, rendererName: 'main_window' })
+    : () => undefined
   const wrapped = Object.assign(win, {
     isDestroyed: () => destroyed,
     close,
@@ -43,6 +54,9 @@ function createFakeWindow() {
   })
   return {
     win: wrapped as typeof wrapped & { readonly webContents: typeof contents },
+    mainFrame,
+    trustedEvent: () => ({ sender: contents, senderFrame: mainFrame }),
+    revoke,
     send,
     close,
     destroy: () => { destroyed = true; win.emit('closed') },
@@ -54,10 +68,10 @@ afterEach(() => {
 })
 
 describe('窗口关闭与退出前进度落盘协调', () => {
-  it('正常关窗阻止首次关闭、发送 beforeClose、收到 closeReady 后放行关闭并清理监听', () => {
+  it('正常关窗阻止首次关闭、发送 beforeClose、收到可信主帧 closeReady 后放行关闭并清理监听', () => {
     const ipc = createFakeIpc()
     const coordinator = createWindowCloseCoordinator(ipc as never)
-    const { win, send, close } = createFakeWindow()
+    const { win, trustedEvent, send, close } = createFakeWindow()
     const onClosed = vi.fn()
 
     coordinator.register(win as never, onClosed)
@@ -65,7 +79,7 @@ describe('窗口关闭与退出前进度落盘协调', () => {
     expect(send).toHaveBeenCalledWith(IPC_CHANNELS.beforeClose)
     expect(onClosed).not.toHaveBeenCalled()
 
-    ipc.emitReady(win.webContents)
+    ipc.emitReady(trustedEvent())
     expect(onClosed).toHaveBeenCalledOnce()
     expect(ipc.listenerCount(IPC_CHANNELS.closeReady)).toBe(0)
   })
@@ -73,7 +87,7 @@ describe('窗口关闭与退出前进度落盘协调', () => {
   it('应用退出前 flushAllWindows 等待活跃窗口落盘完成，随后关窗直接放行不再二次发送 beforeClose', async () => {
     const ipc = createFakeIpc()
     const coordinator = createWindowCloseCoordinator(ipc as never)
-    const { win, send, close } = createFakeWindow()
+    const { win, trustedEvent, send, close } = createFakeWindow()
     const onClosed = vi.fn()
 
     coordinator.register(win as never, onClosed)
@@ -85,7 +99,7 @@ describe('窗口关闭与退出前进度落盘协调', () => {
     const second = coordinator.flushAllWindows()
     expect(send).toHaveBeenCalledTimes(1)
 
-    ipc.emitReady(win.webContents)
+    ipc.emitReady(trustedEvent())
     await Promise.all([flushing, second])
 
     // Subsequent window close proceeds immediately without re-sending beforeClose.
@@ -113,5 +127,42 @@ describe('窗口关闭与退出前进度落盘协调', () => {
     second.destroy()
     await flushing2
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('Q07-01 拒绝子 iframe、外站页面、撤销信任、带额外参数及提前伪造的 closeReady，且不向失信窗口发送 beforeClose', () => {
+    const ipc = createFakeIpc()
+    const coordinator = createWindowCloseCoordinator(ipc as never)
+    const { win, mainFrame, trustedEvent, revoke, send, close } = createFakeWindow()
+    const other = createFakeWindow()
+    const onClosed = vi.fn()
+
+    coordinator.register(win as never, onClosed)
+
+    // 尚未发起关窗前的提前 closeReady 不可解除后续落盘保护
+    ipc.emitReady(trustedEvent())
+    close()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(onClosed).not.toHaveBeenCalled()
+
+    // 子 iframe、带多余参数、其他窗口、导航到外站、已撤销信任的 closeReady 全部被忽略
+    ipc.emitReady({ sender: win.webContents, senderFrame: { url: RENDERER_URL } })
+    ipc.emitReady(trustedEvent(), 'extra-payload')
+    ipc.emitReady(other.trustedEvent())
+    mainFrame.url = 'https://evil.example/index.html'
+    ipc.emitReady(trustedEvent())
+    expect(onClosed).not.toHaveBeenCalled()
+
+    mainFrame.url = RENDERER_URL
+    revoke()
+    ipc.emitReady(trustedEvent())
+    expect(onClosed).not.toHaveBeenCalled()
+
+    // 未建立信任的窗口关闭时不会收到 beforeClose 推送
+    const untrusted = createFakeWindow(false)
+    const untrustedClosed = vi.fn()
+    coordinator.register(untrusted.win as never, untrustedClosed)
+    untrusted.close()
+    expect(untrusted.send).not.toHaveBeenCalled()
+    expect(untrustedClosed).toHaveBeenCalledOnce()
   })
 })

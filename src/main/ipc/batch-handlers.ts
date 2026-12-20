@@ -3,6 +3,7 @@ import path from 'node:path'
 import { writeExport } from '../services/export/write'
 import { clipboard, dialog, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type BatchProgress } from '../../shared/ipc-contract'
+import { MAX_IMPORT_PATHS } from '../../shared/validation'
 import type { SqliteImportJobs } from '../db/import-jobs'
 import type { BookImportService } from '../services/book-import-service'
 import { AppError, asResult } from '../services/errors'
@@ -10,12 +11,29 @@ import { collectDrop, collectFolder } from '../services/import/scan'
 import { importCandidates, importSelection, type BatchOptions } from '../services/import/selection'
 import { assertTrustedSender } from './trusted-sender'
 
+const MAX_DROP_PATH_LENGTH = 32_767
+
+function parseDroppedPaths(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_PATHS) return undefined
+  const result: string[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index)) return undefined
+    const file = value[index]
+    if (typeof file !== 'string' || file.length === 0 || file.length > MAX_DROP_PATH_LENGTH || file.includes('\0')) {
+      return undefined
+    }
+    result.push(file)
+  }
+  return result
+}
+
 export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs) {
   let active: { id: string; sender: Electron.WebContents; controller: AbortController; done: Promise<unknown> } | undefined
   let closed = false
   let report: { sender: Electron.WebContents; id: string; text: string } | undefined
 
-  async function run({ sender }: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal, dropped?: string[]) {
+  async function run(event: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal, dropped?: string[]) {
+    const { sender } = event
     const testPath = process.env.CONGREAD_E2E_IMPORT_PATH
     if (!dropped && !folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
       return books.import(path.resolve(testPath), { signal })
@@ -31,9 +49,12 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
         { name: 'PDF 文档', extensions: ['pdf'] },
       ],
     })
+    assertTrustedSender(event)
     if (canceled || !filePaths[0] || signal.aborted) return null
     function progress(total: number | null, item?: BatchProgress['item']) {
-      if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.batchProgress, { id, total, item })
+      if (sender.isDestroyed()) return
+      try { assertTrustedSender(event) } catch { return }
+      sender.send(IPC_CHANNELS.batchProgress, { id, total, item })
     }
     if (!dropped && !folder && filePaths.length === 1) return importSelection(books, filePaths, jobs, { signal })
     if (folder || dropped) progress(null)
@@ -59,8 +80,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     choose(event: IpcMainInvokeEvent, source?: unknown, paths?: unknown) {
       assertTrustedSender(event)
       return asResult(async () => {
-        const dropped = source === 'drop' && Array.isArray(paths) && paths.length &&
-          paths.every(file => typeof file === 'string' && file) ? paths as string[] : undefined
+        const dropped = source === 'drop' ? parseDroppedPaths(paths) : undefined
         if (closed || active || (!dropped && source !== undefined && source !== 'folder')) {
           throw new AppError('INVALID_REQUEST', '当前无法发起导入。')
         }

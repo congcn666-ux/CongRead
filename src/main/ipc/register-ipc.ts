@@ -1,10 +1,9 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type UpdateProgressInput } from '../../shared/ipc-contract'
-import { isEpubLocator, isPdfLocator, isTxtLocator } from '../../shared/locator'
 import type { ReaderSettingsUpdate } from '../../shared/models'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE, isReadingMode, isThemeMode } from '../../shared/models'
+import { MAX_CANONICAL_TEXT_UNITS, MAX_FONT_SIZE, MIN_FONT_SIZE, isReadingMode, isThemeMode } from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography } from '../../shared/reader-typography'
-import { validateV1IpcRequest } from '../../shared/validation'
+import { isBoundedLocator, validateV1IpcRequest } from '../../shared/validation'
 import { EpubBookStore, PdfBookStore } from '../formats'
 import { extractEpubCover } from '../services/covers/epub-cover'
 import { AppError, asResult } from '../services/errors'
@@ -31,30 +30,39 @@ import { coverHandler } from './cover-handler'
 import { metadataHandler } from './metadata-handler'
 import { batchHandlers } from './batch-handlers'
 
+const PROGRESS_ALLOWED_KEYS = new Set(['bookId', 'anchorOffset', 'locator', 'percentage'])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 function assertBookId(value: unknown): asserts value is string {
-  if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
     throw new Error('Invalid book id')
   }
 }
 
 function assertProgress(value: unknown): asserts value is UpdateProgressInput {
-  if (!value || typeof value !== 'object') throw new Error('Invalid progress')
-  const progress = value as Record<string, unknown>
-  assertBookId(progress.bookId)
-  if (typeof progress.anchorOffset !== 'number' || !Number.isFinite(progress.anchorOffset)) {
+  if (!isPlainRecord(value)) throw new Error('Invalid progress')
+  if (Object.keys(value).some(key => !PROGRESS_ALLOWED_KEYS.has(key))) throw new Error('Invalid progress')
+  assertBookId(value.bookId)
+  if (typeof value.anchorOffset !== 'number' || !Number.isSafeInteger(value.anchorOffset) ||
+    value.anchorOffset < 0 || value.anchorOffset > MAX_CANONICAL_TEXT_UNITS) {
     throw new Error('Invalid anchor offset')
   }
-  if (progress.locator !== undefined && !isEpubLocator(progress.locator) && !isPdfLocator(progress.locator) && !isTxtLocator(progress.locator)) {
+  if (value.locator !== undefined && !isBoundedLocator(value.locator)) {
     throw new Error('Invalid locator')
   }
-  if (progress.percentage !== undefined &&
-    (typeof progress.percentage !== 'number' || !Number.isFinite(progress.percentage) || progress.percentage < 0 || progress.percentage > 100)) {
+  if (value.percentage !== undefined &&
+    (typeof value.percentage !== 'number' || !Number.isFinite(value.percentage) || value.percentage < 0 || value.percentage > 100)) {
     throw new Error('Invalid percentage')
   }
 }
 
 function assertSettings(value: unknown): asserts value is ReaderSettingsUpdate {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new AppError('INVALID_REQUEST', '阅读设置无效。')
   }
   const { fontSize, themeMode, readingMode, ...typography } = value as Record<string, unknown>

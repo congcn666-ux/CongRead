@@ -65,7 +65,7 @@ export const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024
 export const MAX_EMPTY_TRASH_FAILURES = 100
 const MAX_CURSOR_LENGTH = 512
 const MAX_PATH_LENGTH = 32_768
-const MAX_IMPORT_PATHS = 1_000
+export const MAX_IMPORT_PATHS = 1_000
 const MAX_ERROR_MESSAGE_LENGTH = 1_000
 const MAX_IDENTIFIER_LENGTH = 256
 const MAX_ENCODING_LENGTH = 64
@@ -137,7 +137,16 @@ const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set([
 ])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+function isDenseArray<T>(value: readonly T[], predicate: (item: T) => boolean): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !predicate(value[index]!)) return false
+  }
+  return true
 }
 
 function hasExactKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {
@@ -167,11 +176,13 @@ function isBoundedLocatorQuote(locator: Locator): boolean {
   )
 }
 
-function isLocator(value: unknown): value is Locator {
+export function isBoundedLocator(value: unknown): value is Locator {
   if (!isTxtLocator(value) && !isEpubLocator(value) && !isPdfLocator(value)) return false
   if (!isBoundedLocatorQuote(value)) return false
   return value.format !== 'epub' || isNonEmptyBoundedString(value.cfi, MAX_LOCATOR_CFI_LENGTH)
 }
+
+const isLocator = isBoundedLocator
 
 function isBoundedBookRecord(value: unknown): boolean {
   if (!isBookRecord(value)) return false
@@ -835,7 +846,8 @@ export function validateV1IpcRequest(channel: V1IpcChannel, value: unknown): boo
       if (value.action === 'discard') return hasExactKeys(value, ['action', 'sessionId'])
       if (value.action === 'page') return hasExactKeys(value, ['action', 'sessionId', 'offset']) && restoreIndex(value.offset)
       return value.action === 'confirm' && hasExactKeys(value, ['action', 'sessionId', 'choices']) &&
-        Array.isArray(value.choices) && value.choices.length <= 20000 && value.choices.every(choice =>
+        Array.isArray(value.choices) && value.choices.length <= 20000 &&
+        isDenseArray(value.choices, choice =>
           isRecord(choice) && hasExactKeys(choice, ['index', 'prefer']) && restoreIndex(choice.index) &&
           (choice.prefer === 'incoming' || choice.prefer === 'local'))
     case V1_IPC_CHANNELS.updates.check:

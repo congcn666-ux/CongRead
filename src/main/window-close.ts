@@ -1,9 +1,10 @@
 import type { BrowserWindow, IpcMain, IpcMainEvent } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
+import { assertTrustedSender } from './ipc/trusted-sender'
 
 type CloseIpc = Pick<IpcMain, 'on' | 'removeListener'>
 type ManagedWindow = Pick<BrowserWindow, 'isDestroyed' | 'close' | 'on'> & {
-  readonly webContents: Pick<BrowserWindow['webContents'], 'isDestroyed' | 'send' | 'once' | 'removeListener'>
+  readonly webContents: Pick<BrowserWindow['webContents'], 'isDestroyed' | 'mainFrame' | 'send' | 'once' | 'removeListener'>
 }
 
 interface ManagedEntry {
@@ -47,8 +48,13 @@ export function createWindowCloseCoordinator(ipc: CloseIpc, timeoutMs = 2_000): 
       }
     }
 
-    const handleCloseReady = (event: IpcMainEvent) => {
-      if (event.sender !== contents) return
+    const handleCloseReady = (event: IpcMainEvent, ...args: unknown[]) => {
+      if (event.sender !== contents || args.length !== 0 || !inFlightFlush) return
+      try {
+        assertTrustedSender(event)
+      } catch {
+        return
+      }
       completeFlush()
     }
 
@@ -59,6 +65,12 @@ export function createWindowCloseCoordinator(ipc: CloseIpc, timeoutMs = 2_000): 
     const flush = (): Promise<void> => {
       if (closeAllowed || window.isDestroyed() || contents.isDestroyed()) {
         closeAllowed = true
+        return Promise.resolve()
+      }
+      try {
+        assertTrustedSender({ sender: contents as IpcMainEvent['sender'], senderFrame: contents.mainFrame })
+      } catch {
+        completeFlush()
         return Promise.resolve()
       }
       if (inFlightFlush) return inFlightFlush

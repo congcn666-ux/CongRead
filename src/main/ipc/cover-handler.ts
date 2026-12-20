@@ -36,7 +36,9 @@ export function coverHandler(profile: string, repositories: RepositoryContext | 
         repositories.books.metadata(bookId)
         const selected = await selectCover()
         if (!selected || disposed()) return preview(null)
-        assertTrustedSender(event)
+        try { assertTrustedSender(event) } catch {
+          return { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许访问封面。' } }
+        }
         const cover = prepareCover(selected)
         pending.set(sender, { bookId, cover })
         return preview(cover.thumbnail)
