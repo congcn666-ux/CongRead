@@ -442,7 +442,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         const offset = Math.min(block.text.length, Math.max(0, anchor - block.startOffset))
         if (text) { range.setStart(text, offset); range.setEnd(text, Math.min(block.text.length, offset + 1)) }
         const paragraphRect = paragraph.getBoundingClientRect()
-        const rect = text && typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : paragraphRect
+        const rect = offset > 0 && text && typeof range.getBoundingClientRect === 'function'
+          ? range.getBoundingClientRect()
+          : paragraphRect
         const delta = rect.top - scroll.getBoundingClientRect().top
         // A zero-sized DOM is used in component tests; never manufacture geometry.
         if (index === blocks.length - 1 && anchor === block.endOffset) {

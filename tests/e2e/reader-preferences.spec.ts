@@ -310,25 +310,18 @@ test('Q25-05 连续切换主题、单书字号宽度、左右分页与重置继�
     const anchorRow = scroll.getByText(marker, { exact: true })
     const topOffset = () => anchorRow.evaluate((el) => {
       const container = el.closest('[data-testid="reader-scroll"]')!
-      const textNode = el.firstChild
-      if (textNode instanceof Text && textNode.length > 0) {
-        const range = document.createRange()
-        range.setStart(textNode, 0)
-        range.setEnd(textNode, 1)
-        return Math.abs(range.getBoundingClientRect().top - container.getBoundingClientRect().top)
-      }
       return Math.abs(el.getBoundingClientRect().top - container.getBoundingClientRect().top)
     })
 
     await expect(anchorRow).toBeInViewport({ timeout: 10_000 })
-    await expect.poll(topOffset).toBeLessThan(12)
+    await expect.poll(topOffset).toBeLessThan(4)
 
     // 1. 切换深色主题，原句位置保持不变
     await page.getByRole('button', { name: '主题' }).click()
     await page.getByRole('radio', { name: '深色' }).click()
     await page.getByRole('button', { name: '关闭' }).click()
     await expect(anchorRow).toBeInViewport()
-    await expect.poll(topOffset).toBeLessThan(12)
+    await expect.poll(topOffset).toBeLessThan(4)
 
     // 2. 设置单书覆盖（楷体 / 26px / 560px 宽度），重排后原句首字仍在视口顶部附近
     await page.getByRole('button', { name: '排版', exact: true }).click()
