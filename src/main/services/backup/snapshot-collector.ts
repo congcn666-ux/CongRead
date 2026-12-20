@@ -1,3 +1,4 @@
+import { primaryBookFile } from './book-files'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -196,15 +197,13 @@ async function collectBookFiles(
     checkAbort(signal)
     const bookDir = path.join(booksRoot, book.id)
     const dirExists = rootExists && await assertRegularDirectory(bookDir)
-    if (!dirExists) {
-      if (book.format === 'txt') {
-        throw new AppError('STORAGE_FAILED', '书库正文目录缺失，无法生成完整备份。')
-      }
-      continue
+    const primary = primaryBookFile(book.format)
+    if (!dirExists || !primary) {
+      throw new AppError('STORAGE_FAILED', '书库正文目录缺失或格式不受支持，无法生成完整备份。')
     }
     const entries = (await readdir(bookDir, { withFileTypes: true }))
       .sort((a, b) => compareBinary(a.name, b.name))
-    let hasTxtContent = false
+    let hasContent = false
     for (const dirent of entries) {
       checkAbort(signal)
       if (dirent.name.startsWith('.')) continue
@@ -212,11 +211,11 @@ async function collectBookFiles(
       if (!isSafeBackupEntryPath(entryPath)) continue
       const fullPath = path.join(bookDir, dirent.name)
       await assertRegularFile(fullPath)
-      if (dirent.name === 'content.txt') hasTxtContent = true
+      if (dirent.name === primary) hasContent = true
       const ext = path.extname(dirent.name).toLowerCase()
       collected.push({ entryPath, sourcePath: fullPath, compress: !PRECOMPRESSED_EXTENSIONS.has(ext) })
     }
-    if (book.format === 'txt' && !hasTxtContent) {
+    if (!hasContent) {
       throw new AppError('STORAGE_FAILED', '书籍正文文件缺失，无法生成完整备份。')
     }
   }

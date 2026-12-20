@@ -1,3 +1,4 @@
+import { primaryBookFile } from './book-files'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { confirmMergePlan } from './merge-plan'
@@ -9,18 +10,21 @@ export interface Resource { source: string; target: string }
 export function planResources(source: DatabaseSync, decisions: Decisions, checksums: Readonly<Record<string, string>>) {
   const files: Resource[] = []
   const covers = new Map<string, string>()
-  const cover = source.prepare('SELECT cover_asset_id FROM books WHERE id=?')
+  const book = source.prepare('SELECT format, cover_asset_id FROM books WHERE id=?')
   const assets = source.prepare('SELECT * FROM assets WHERE book_id=? AND id IN (?,?)')
   for (const { item, prefer } of decisions) {
     const id = item.incoming.id
+    const row = book.get(id)!
     if (item.kind === 'new') {
-      for (const file of ['content.txt', 'source.bin']) {
+      const primary = primaryBookFile(row.format)
+      if (!primary) throw new Error('书籍格式不受支持。')
+      for (const file of row.format === 'txt' ? [primary, 'source.bin'] : [primary]) {
         const name = 'books/' + id + '/' + file
         if (checksums[name]) files.push({ source: name, target: 'books/' + item.targetId + '/' + file })
       }
     }
     if (prefer !== 'incoming') continue
-    const old = cover.get(id)?.cover_asset_id
+    const old = row.cover_asset_id
     if (!old) continue
     const next = randomUUID()
     const pair = assets.all(id, old, old + '-thumb')

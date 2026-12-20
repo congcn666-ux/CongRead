@@ -1,3 +1,4 @@
+import { primaryBookFile } from './book-files'
 import type { DatabaseSync } from 'node:sqlite'
 import { DatabaseConnection } from '../../db/connection'
 import { migrateDatabase } from '../../db/migrations'
@@ -43,7 +44,8 @@ function checkResources(db: DatabaseSync, archive: VerifiedArchive) {
   const books = new Set<string>()
   for (const row of db.prepare('SELECT id, format, content_hash FROM books').iterate()) {
     const id = String(row.id)
-    if (row.format !== 'txt' || id.includes('/') || files['books/' + id + '/content.txt'] !== row.content_hash) {
+    const primary = primaryBookFile(row.format)
+    if (!primary || id.includes('/') || files['books/' + id + '/' + primary] !== row.content_hash) {
       throw new Error('书籍格式不受支持或正文摘要与数据库不一致。')
     }
     books.add(id)
