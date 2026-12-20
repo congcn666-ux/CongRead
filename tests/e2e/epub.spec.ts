@@ -251,6 +251,8 @@ for (const format of ['txt', 'epub'] as const) {
       await expect(page.getByTestId('reader-page-footer')).toBeVisible()
       await check('冷重启')
       if (format === 'epub') {
+        // Exercise side-panel width reflow (matching CI's 1024x768 screen) across mode switch.
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1000, 700))
         await away()
         const paragraph = reader().locator('[data-spine-index="1"] p').last()
         const offset = await paragraph.evaluate(p => {

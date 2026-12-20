@@ -502,9 +502,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const lastLayout = useRef({ content: visibleContent, isPaged })
   const captureModeAnchor = () => {
     if (!visibleContent) return
-    const locator = visibleContent.epub
-      ? (exactAnchorRef.current ? pendingEpubLocatorRef.current : epubViewRef.current?.getCurrentLocator()) ?? pendingEpubLocatorRef.current
-      : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
+    const previous = layoutAnchor.current
+    const locator = previous?.content === visibleContent && previous.revision === scrollRevisionRef.current
+      ? previous.locator
+      : visibleContent.epub
+        ? (exactAnchorRef.current ? pendingEpubLocatorRef.current : epubViewRef.current?.getCurrentLocator()) ?? pendingEpubLocatorRef.current
+        : createTxtLocator(pendingAnchorRef.current, visibleContent.text.length)
     if (locator) layoutAnchor.current = { content: visibleContent, locator, revision: scrollRevisionRef.current }
   }
 
@@ -557,12 +560,37 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const article = scrollElementRef.current?.querySelector('article')
     if (!visibleContent || !article) return
     if (visibleContent.epub) {
-      if (!isPaged && !initial && pendingEpubLocatorRef.current) {
+      let frame: number | null = null
+      const restore = () => {
+        if (isPaged || !pendingEpubLocatorRef.current) return
         const targetLocator = pendingEpubLocatorRef.current
-        const frame = requestAnimationFrame(() => { epubViewRef.current?.scrollToLocator(targetLocator) })
-        return () => cancelAnimationFrame(frame)
+        const revision = scrollRevisionRef.current
+        exactAnchorRef.current = true
+        reflowRevisionRef.current = revision
+        if (frame !== null) cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => {
+          frame = null
+          if (scrollRevisionRef.current === revision) {
+            epubViewRef.current?.scrollToLocator(targetLocator)
+            reflowRevisionRef.current = null
+          }
+        })
       }
-      return
+      if (!initial) restore()
+      let width = article.clientWidth
+      const resize = !isPaged && typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+        if (width === article.clientWidth) return
+        width = article.clientWidth
+        restore()
+      }) : null
+      resize?.observe(article)
+      return () => {
+        resize?.disconnect()
+        if (frame !== null) {
+          cancelAnimationFrame(frame)
+          reflowRevisionRef.current = null
+        }
+      }
     }
     let frame: number | null = null
     const reflow = () => {
@@ -642,9 +670,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (layoutAnchor.current?.revision === scrollRevisionRef.current) return
     if (isPaged) pagination.syncToScrollTop(scrollElement.scrollTop)
     if (content?.epub) {
-      // A page can start in the preceding chapter. Keep the requested CFI until
-      // the reader actually moves, including scroll events caused by snapping.
-      if (exactAnchorRef.current && Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1) return
+      // A page can start in the preceding chapter, and layout widening can clamp
+      // scrollTop before reflow finishes. Keep the requested CFI until real input.
+      if (exactAnchorRef.current && (reflowRevisionRef.current === scrollRevisionRef.current ||
+        Math.abs(scrollElement.scrollTop - programmaticTopRef.current) < 1)) return
       exactAnchorRef.current = false
       const position = epubViewRef.current?.getVisiblePosition()
       if (position) {
