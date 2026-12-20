@@ -327,6 +327,32 @@ test('Q14 中文标点、引号和长英文混排保留原文', async ({}, info)
       await expect(blocks).toHaveCount(5)
       expect((await blocks.allTextContents()).join('')).toBe(paragraphs.join('\n\n'))
       expect(await reader.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      const lines = await blocks.evaluateAll(nodes => nodes.flatMap(block => {
+        const node = block.firstChild!
+        const range = document.createRange()
+        const rows = new Map<number, string>()
+        for (let i = 0; i < node.textContent!.length; i++) {
+          range.setStart(node, i)
+          range.setEnd(node, i + 1)
+          const y = range.getBoundingClientRect().top
+          rows.set(y, (rows.get(y) ?? '') + node.textContent![i])
+        }
+        return [...rows.values()].map(line => line.trim()).filter(Boolean)
+      }))
+      for (const line of lines) {
+        expect(line).not.toMatch(/^[，。？！：；、）》”]|[（《“]$/)
+      }
+      if (width === 760) {
+        const session = await page.context().newCDPSession(page)
+        await session.send('DOM.enable')
+        await session.send('CSS.enable')
+        const { root: documentNode } = await session.send('DOM.getDocument')
+        const { nodeId } = await session.send('DOM.querySelector', { nodeId: documentNode.nodeId, selector: '.text-block' })
+        const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId })
+        await session.detach()
+        await writeFile(path.join(root, 'out/q14-01/fonts.json'), JSON.stringify({ fonts, lines }, null, 2))
+        expect(fonts.filter(font => font.glyphCount > 0).length).toBeGreaterThan(1)
+      }
       await page.screenshot({ path: path.join(root, 'out/q14-01', width + '.png') })
     }
   } finally {
