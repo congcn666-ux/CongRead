@@ -15,6 +15,21 @@ function launchPdfApp(info: TestInfo) {
   })
 }
 
+test('损坏 PDF 加载失败后无需等待阅读页卸载即可释放工作线程', async ({}, info) => {
+  const app = await launchPdfApp(info)
+  try {
+    const page = await app.firstWindow()
+    const result = await page.evaluate(async source => {
+      const url = new URL('./pdf-engine.js', location.href)
+      const engine: typeof import('../../src/renderer/features/pdf/engine') = await import(url.href)
+      const session = engine.openPdf(new TextEncoder().encode(source))
+      return session.ready.then(() => 'unexpected', error => error.code)
+    }, pdfFixture('damaged'))
+    expect(result).toBe('INVALID_CONTENT')
+    await expect.poll(() => page.workers().filter(w => w.url().includes('pdf.worker')).length).toBe(0)
+  } finally { await app.close() }
+})
+
 test('PDF.js 在独立本地 worker 解析文字并渲染画布，关闭后释放线程', async ({}, info) => {
   const app = await launchPdfApp(info)
   try {

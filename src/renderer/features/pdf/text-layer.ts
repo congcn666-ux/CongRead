@@ -215,12 +215,18 @@ export async function indexPdfDocumentText<V extends PdfViewportLike>(
       if (signal?.aborted) throw new PdfError('CANCELLED')
       const page = await doc.getPage(pageIndex + 1)
       const shouldCleanup = cleanupEachPage && !preservePages?.has(pageIndex)
-      if (signal?.aborted) {
-        if (shouldCleanup) page.cleanup?.(true)
-        throw new PdfError('CANCELLED')
+      let extracted: PdfPageTextExtraction | undefined
+      try {
+        if (signal?.aborted) throw new PdfError('CANCELLED')
+        extracted = await extractPdfPageText(page, pageIndex, 1)
+        if (signal?.aborted) throw new PdfError('CANCELLED')
+      } finally {
+        if (shouldCleanup) {
+          try { page.cleanup?.(true) } catch (error) {
+            if (extracted) throw error
+          }
+        }
       }
-      const extracted = await extractPdfPageText(page, pageIndex, 1)
-      if (shouldCleanup) page.cleanup?.(true)
       if (extracted.hasText) {
         textPageCount += 1
         totalCharacters += extracted.characterCount

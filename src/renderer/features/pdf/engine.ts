@@ -13,13 +13,13 @@ export const pdfEngineVersion = version
 export function openPdf(bytes: Uint8Array) {
   assertPdfHeader(bytes)
   const port = new Worker(workerUrl, { type: 'module', name: 'congread-pdf' })
-  const worker = PDFWorker.create({ port })
-  let closed = false
+  let worker: PDFWorker | undefined
   const release = () => {
-    worker.destroy()
-    port.terminate()
+    port.onerror = null
+    try { worker?.destroy() } finally { port.terminate() }
   }
   try {
+    worker = PDFWorker.create({ port })
     const task = getDocument({
       data: new Uint8Array(bytes), worker, enableXfa: false, useWasm: false,
       useWorkerFetch: false, maxImageSize: 32_000_000,
@@ -27,14 +27,14 @@ export function openPdf(bytes: Uint8Array) {
     const failure = new Promise<never>((_, reject) => {
       port.onerror = () => reject(new Error('PDF 工作线程无法启动'))
     })
-    return {
-      ready: Promise.race([task.promise, failure]).catch(error => { throw pdfError(error) }),
-      async close() {
-        if (closed) return
-        closed = true
-        try { await task.destroy() } finally { release() }
-      },
-    }
+    let closing: Promise<void> | undefined
+    const close = () => closing ??= Promise.resolve().then(() => task.destroy()).finally(release)
+    const ready = Promise.race([task.promise, failure]).catch(error => {
+      // A rejected session may stay mounted on the error screen.
+      void close().catch(() => undefined)
+      throw pdfError(error)
+    })
+    return { ready, close }
   } catch (error) {
     release()
     throw pdfError(error)

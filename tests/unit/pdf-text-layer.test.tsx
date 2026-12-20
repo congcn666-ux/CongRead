@@ -94,6 +94,26 @@ describe('F21-07 逐页文本提取、坐标投影与扫描型判定', () => {
     expect(blank.characterCount).toBe(0)
   })
 
+  it.each(['error', 'cancel', 'preserved', 'disabled'] as const)('末页提取中断时尊重页面所有权并停止上报 %s', async mode => {
+    const { doc, cleaned } = createTextMockDoc([[]])
+    const page = await doc.getPage(1)
+    const controller = new AbortController()
+    const progress = vi.fn()
+    vi.mocked(doc.getPage).mockResolvedValue(page)
+    vi.spyOn(page, 'getTextContent').mockImplementation(async () => {
+      if (mode !== 'cancel') throw { name: 'FormatError' }
+      controller.abort()
+      return { items: [] }
+    })
+    await expect(indexPdfDocumentText(doc, {
+      signal: controller.signal, onProgress: progress,
+      preservePages: mode === 'preserved' ? new Set([0]) : undefined,
+      cleanupEachPage: mode !== 'disabled',
+    })).rejects.toMatchObject({ code: mode === 'cancel' ? 'CANCELLED' : 'INVALID_CONTENT' })
+    expect(cleaned).toEqual(mode === 'error' || mode === 'cancel' ? [1] : [])
+    expect(progress).not.toHaveBeenCalled()
+  })
+
   it('逐页索引文本并释放单页资源，全无文字层时标记扫描型且不提供 OCR，支持取消', async () => {
     const progress: Array<[number, number]> = []
     const textDoc = createTextMockDoc([
