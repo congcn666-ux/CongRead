@@ -89,6 +89,9 @@ describe('F19-08 EPUB 全栈导入、搜索索引、书签批注与重启续读�
       description: '两段海岸笔记。',
     })
     expect(imported.progress.locator).toEqual(createEpubLocator('epubcfi(/6/2!/4)', 0))
+    const cached = await epubStore.open(imported.id)
+    await expect(epubStore.open(imported.id, AbortSignal.abort())).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(await epubStore.open(imported.id)).toBe(cached)
     // 原始文件不被修改
     expect((await files.readFile(sourceFile)).equals(originalBytes)).toBe(true)
 

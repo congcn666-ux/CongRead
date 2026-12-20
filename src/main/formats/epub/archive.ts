@@ -1,4 +1,4 @@
-import { crc32, inflateRaw } from 'node:zlib'
+import { crc32, createInflateRaw } from 'node:zlib'
 import { MAX_BOOK_BYTES, MAX_CANONICAL_TEXT_BYTES } from '../../../shared/models'
 import { ImportError, type ImportErrorCode } from '../../services/import/errors'
 import type { ImportSource } from '../contracts'
@@ -98,19 +98,27 @@ function directory(bytes: Buffer) {
   return entries
 }
 
-function expand(data: Buffer, size: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    inflateRaw(data, { maxOutputLength: Math.max(1, size), info: true }, (error, output) => {
-      if (error) reject(new ImportError((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE'
-        ? 'CONTENT_TOO_LARGE' : 'INVALID_CONTENT'))
-      else {
-        // Node returns both the buffer and the decoder when info is enabled.
-        const result = output as unknown as { buffer: Buffer; engine: { bytesWritten: number } }
-        if (result.engine.bytesWritten !== data.length) reject(new ImportError('INVALID_CONTENT'))
-        else resolve(result.buffer)
-      }
-    })
-  })
+async function expand(data: Buffer, size: number, signal: AbortSignal): Promise<Buffer> {
+  // Directory validation has already capped individual and aggregate sizes.
+  const content = Buffer.alloc(size)
+  const decoder = createInflateRaw({ chunkSize: 64 * 1024 })
+  let offset = 0
+  const cancel = () => decoder.destroy(new ImportError('CANCELLED'))
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    decoder.end(data)
+    for await (const chunk of decoder) {
+      requireZip(!signal.aborted, 'CANCELLED')
+      requireZip(offset + chunk.length <= size, 'CONTENT_TOO_LARGE')
+      content.set(chunk, offset)
+      offset += chunk.length
+    }
+    requireZip(offset === size && decoder.bytesWritten === data.length)
+    return content
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    decoder.destroy()
+  }
 }
 
 export type EpubArchive = ReadonlyMap<string, Buffer>
@@ -118,28 +126,31 @@ export type EpubArchive = ReadonlyMap<string, Buffer>
 export async function readEpubArchive(source: ImportSource, signal: AbortSignal): Promise<EpubArchive> {
   requireZip(source.readChunks && Number.isSafeInteger(source.byteLength) && source.byteLength > 0, 'INVALID_REQUEST')
   requireZip(source.byteLength <= MAX_BOOK_BYTES, 'CONTENT_TOO_LARGE')
+  requireZip(!signal.aborted, 'CANCELLED')
   const bytes = Buffer.alloc(source.byteLength)
   let offset = 0
-  requireZip(!signal.aborted, 'CANCELLED')
   for await (const chunk of source.readChunks(signal)) {
     requireZip(!signal.aborted, 'CANCELLED')
     requireZip(offset + chunk.byteLength <= bytes.length)
     bytes.set(chunk, offset)
     offset += chunk.byteLength
   }
+  requireZip(!signal.aborted, 'CANCELLED')
   requireZip(offset === bytes.length)
   try {
     const files = new Map<string, Buffer>()
     for (const entry of directory(bytes)) {
       requireZip(!signal.aborted, 'CANCELLED')
       const packed = bytes.subarray(entry.start, entry.end)
-      const content = entry.method === 0 ? packed : await expand(packed, entry.size)
+      const content = entry.method === 0 ? packed : await expand(packed, entry.size, signal)
+      requireZip(!signal.aborted, 'CANCELLED')
       requireZip(content.length === entry.size && crc32(content) === entry.crc)
       if (!entry.directory) files.set(entry.name, content)
     }
     requireZip(!signal.aborted, 'CANCELLED')
     return files
   } catch (error) {
+    requireZip(!signal.aborted, 'CANCELLED')
     if (error instanceof ImportError) throw error
     throw new ImportError('INVALID_CONTENT')
   }

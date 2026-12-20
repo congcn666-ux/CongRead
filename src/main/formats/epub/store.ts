@@ -51,6 +51,7 @@ export class EpubBookStore {
 
   async open(bookId: string, signal: AbortSignal = new AbortController().signal): Promise<LoadedEpubBook> {
     if (!IMPORT_DIRECTORY_ID.test(bookId)) throw new ImportError('INVALID_REQUEST')
+    if (signal.aborted) throw new ImportError('CANCELLED')
     const cached = this.cache.get(bookId)
     if (cached) {
       this.cache.delete(bookId)
@@ -71,6 +72,7 @@ export class EpubBookStore {
       await source.close().catch(() => undefined)
     }
 
+    if (signal.aborted) throw new ImportError('CANCELLED')
     const pkg = parseEpubPackage(files)
     const sanitized = pkg.spine.map((item, spineIndex) => sanitizeEpubChapter(files, pkg, item, {
       scopeSelector: `${DEFAULT_EPUB_CSS_SCOPE}[data-spine-index="${spineIndex}"]`,

@@ -89,3 +89,29 @@ it('拒绝以压缩流末尾填充字节稀释压缩比的条目', async () => {
   })
   await expect(read(bytes)).rejects.toMatchObject({ code: 'INVALID_CONTENT' })
 })
+
+it('解压 20 MiB 边界资源时可取消，不让稍后的 CRC 错误覆盖取消，之后仍可重试', async () => {
+  const payload = Buffer.alloc(EPUB_LIMITS.entryBytes)
+  randomBytes(160 * 1024).copy(payload)
+  const bytes = fixtureZip([epubEntries()[0]!, ['OPS/large.bin', payload]])
+  const broken = Buffer.from(bytes)
+  patch(broken, 1, (central, local) => {
+    const crc = (broken.readUInt32LE(central + 16) ^ 1) >>> 0
+    broken.writeUInt32LE(crc, central + 16)
+    broken.writeUInt32LE(crc, local + 14)
+  })
+  const controller = new AbortController()
+  const pending = read(broken, controller.signal)
+  setImmediate(() => controller.abort())
+  await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' })
+  expect((await read(bytes)).get('OPS/large.bin')?.equals(payload)).toBe(true)
+})
+
+it('读取最后一块后取消，优先于损坏的目录检查', async () => {
+  const bytes = epubFixture('truncated')
+  const controller = new AbortController()
+  await expect(readEpubArchive({
+    fileName: 'sample.epub', filePath: 'unused', header: bytes.subarray(0, 256), byteLength: bytes.length,
+    async *readChunks() { yield bytes; controller.abort() },
+  }, controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
+})
