@@ -390,3 +390,31 @@ test('Q15 阅读主题菜单显隐不移动正文', async ({ readerApp: { page }
   expect(await first.boundingBox()).toEqual(bounds)
   await page.screenshot({ path: path.join(root, 'out/q15-01/restored.png') })
 })
+
+test('Q15 连续滚动时进度条不排队过渡', async ({ readerApp: { page } }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const reader = page.getByTestId('reader-scroll')
+  await expect(reader).toBeVisible()
+  const result = await reader.evaluate(async el => {
+    const bar = document.querySelector('.reading-progress-track span')!
+    const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve))
+    const intervals = []
+    let previous = await frame()
+    for (let i = 1; i <= 20; i++) {
+      el.scrollTop = i * 100
+      const now = await frame()
+      intervals.push(now - previous)
+      previous = now
+    }
+    await frame()
+    return { intervals, transition: getComputedStyle(bar).transitionDuration,
+      animations: bar.getAnimations().length, width: bar.getBoundingClientRect().width }
+  })
+  const dir = path.join(root, 'out/q15-02')
+  await mkdir(dir, { recursive: true })
+  await writeFile(path.join(dir, 'frames.json'), JSON.stringify(result))
+  await page.screenshot({ path: path.join(dir, 'scroll.png') })
+  expect(result.width).toBeGreaterThan(0)
+  expect(result.transition).toBe('0s')
+  expect(result.animations).toBe(0)
+})
