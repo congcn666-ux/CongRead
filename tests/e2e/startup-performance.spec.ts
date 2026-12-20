@@ -2,11 +2,9 @@ import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { assertPackagedLaunch, resolveE2eLaunch } from './executable'
+import { first, text } from './performance-sample'
 
 const target = resolveE2eLaunch()
-const first = '天光落在安静的海湾，渔船沿堤岸缓缓驶入港口。'
-const text = first + '\n' + Array.from({ length: 16000 }, (_, i) =>
-  `第${i + 1}段。海风翻动书页，远处的灯塔在暮色中亮起。`).join('\n')
 
 test('空白配置启动、已有书库重启与首次和重复开书均能显示样书正文', async ({}, info) => {
   const profile = info.outputPath('profile')
