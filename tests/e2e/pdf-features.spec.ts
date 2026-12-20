@@ -106,6 +106,7 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
 
     // 4. 选区批注：在第 3 页文字层选中文字创建高亮与笔记
     await expect(page.locator('[data-pdf-text-page="2"] [data-pdf-run-index="0"]')).toContainText('Page 3')
+    await page.screenshot({ path: path.join(root, 'out/q21-03/before.png') })
     await page.evaluate(() => {
       const run = document.querySelector<HTMLElement>('[data-pdf-text-page="2"] [data-pdf-run-index="0"]')
       if (!run?.firstChild) throw new Error('missing text run')
@@ -118,6 +119,29 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
     })
     const toolbar = page.getByRole('group', { name: '选区批注' })
     await expect(toolbar).toBeVisible()
+    const selection = await page.evaluate(() => {
+      const selected = window.getSelection()!
+      const bounds = selected.getRangeAt(0).getBoundingClientRect()
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-page-index="2"] canvas')!
+      const rect = canvas.getBoundingClientRect()
+      const sx = canvas.width / rect.width, sy = canvas.height / rect.height
+      const pixels = canvas.getContext('2d')!.getImageData((bounds.left - rect.left) * sx,
+        (bounds.top - rect.top) * sy, bounds.width * sx, bounds.height * sy)
+      let ink = 0
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        if (pixels.data[i + 3] > 128 && pixels.data[i] < 100) ink++
+      }
+      let copied = ''
+      document.addEventListener('copy', event => {
+        event.preventDefault()
+        copied = selected.toString()
+      }, { once: true })
+      document.execCommand('copy')
+      return { copied, ink }
+    })
+    expect(selection.copied).toContain('Page 3')
+    expect(selection.ink).toBeGreaterThan(20)
+    await page.screenshot({ path: path.join(root, 'out/q21-03/selected.png') })
     await toolbar.getByRole('button', { name: '写笔记' }).click()
     const noteDialog = page.getByRole('dialog', { name: '写笔记' })
     await expect(noteDialog).toBeVisible()
