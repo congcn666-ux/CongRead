@@ -583,6 +583,18 @@ test('危险样本与资源缺失样本在真实 Electron 沙箱下零脚本执�
     expect(mainExternalRequests).toEqual([])
     expect(rendererExternalRequests).toEqual([])
 
+    await page.screenshot({ path: path.join(root, 'out/q20-02/before.png') })
+    await epubView.locator('img').first().evaluate((img: HTMLImageElement) => {
+      img.src = new URL('unavailable.png', img.src).href
+    })
+    const fallback = epubView.getByRole('img', { name: '海岸' })
+    await expect(fallback).toHaveClass(/epub-missing-image/)
+    await expect(fallback).toHaveText('海岸')
+    await expect(epubView.locator('.epub-resource-notice')).toBeVisible()
+    await page.screenshot({ path: path.join(root, 'out/q20-02/fallback.png') })
+    await epubView.getByRole('button', { name: '知道了' }).press('Enter')
+    await expect(epubView.locator('.epub-resource-notice')).toHaveCount(0)
+    await expect(epubView).toContainText('潮水在石阶上写了一行字。')
     // 2. 返回书架打开缺图样本，验证缺失提示横幅与占位替代，正文可读
     await page.getByRole('button', { name: /书架/ }).click()
     await page.getByRole('button', { name: '打开《缺图样书》' }).click()
