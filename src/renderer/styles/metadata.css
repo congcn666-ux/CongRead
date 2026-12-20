@@ -2,21 +2,21 @@
   box-sizing: border-box;
   width: min(500px, calc(100% - 24px));
   max-height: calc(100% - 24px);
-  padding: clamp(14px, 4vw, 22px);
+  padding: clamp(var(--space-14), 4vw, var(--space-22));
   border: 1px solid var(--color-border);
   border-radius: 16px;
   overflow: auto;
-  font-size: 14px;
+  font-size: var(--font-size-md);
 }
 
 .metadata-dialog h2 {
-  margin: 0 0 16px;
-  font-size: 19px;
+  margin: 0 0 var(--space-16);
+  font-size: var(--font-size-2xl);
 }
 
 .metadata-dialog fieldset {
   display: grid;
-  gap: 12px;
+  gap: var(--space-12);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -25,7 +25,7 @@
 
 .metadata-dialog label {
   display: grid;
-  gap: 5px;
+  gap: var(--space-5);
   min-width: 0;
 }
 
@@ -33,7 +33,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 8px 10px;
+  padding: var(--space-8) var(--space-10);
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-surface);
@@ -54,7 +54,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
 }
 
 .metadata-cover-preview {
@@ -68,11 +68,11 @@
 
 .metadata-cover-actions {
   flex: 1 1 132px;
-  padding-left: 4px;
+  padding-left: var(--space-4);
 }
 
 .metadata-actions {
-  margin-top: 16px;
+  margin-top: var(--space-16);
 }
 
 .metadata-actions > div {
@@ -80,7 +80,7 @@
 }
 
 .metadata-dialog :is(.primary-button, .secondary-button) {
-  padding: 8px 12px;
+  padding: var(--space-8) var(--space-12);
 }
 
 .metadata-dialog button:disabled {
@@ -89,7 +89,7 @@
 }
 
 .metadata-dialog [role='alert'] {
-  margin: 10px 0 0;
+  margin: var(--space-10) 0 0;
   color: var(--color-error);
   overflow-wrap: anywhere;
 }
