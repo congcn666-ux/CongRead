@@ -343,17 +343,23 @@ function sanitizeSingleSelector(tokens: CssToken[], scope: string): string | nul
 
   const parts: string[] = []
   let rootOnly = false
+  let atRoot = false
   let pendingSpace = false
 
   while (i < end) {
     const tok = tokens[i]
     if (tok.type === 'ws') {
-      pendingSpace = parts.length > 0
+      pendingSpace = parts.length > 0 || rootOnly
       i++
       continue
     }
     if (tok.type === 'delim' && (tok.value === '>' || tok.value === '+' || tok.value === '~')) {
-      if (!parts.length && !rootOnly) return null
+      if (tok.value === '>') {
+        if (!parts.length && !rootOnly) return null
+        atRoot = false
+      } else if (!parts.length || atRoot) {
+        return null
+      }
       pendingSpace = false
       parts.push(` ${tok.value} `)
       i++
@@ -361,15 +367,18 @@ function sanitizeSingleSelector(tokens: CssToken[], scope: string): string | nul
       continue
     }
     if (pendingSpace) {
-      parts.push(' ')
+      if (parts.length > 0) parts.push(' ')
+      atRoot = false
       pendingSpace = false
     }
     if (tok.type === 'ident') {
       const tag = tok.value.toLowerCase()
       if (!ALLOWED_SELECTOR_TAGS.has(tag)) return null
       if (tag === 'html' || tag === 'body') {
-        if (!parts.length) rootOnly = true
-        else return null
+        if (!parts.length && !rootOnly) {
+          rootOnly = true
+          atRoot = true
+        } else return null
       } else {
         parts.push(tag)
       }
@@ -444,7 +453,7 @@ function sanitizeSingleSelector(tokens: CssToken[], scope: string): string | nul
   const body = parts.join('').trim()
   if (!body) return rootOnly ? scope : null
   if (/^[>+~]\s*$/.test(body) || /[>+~]\s*$/.test(body)) return null
-  if (rootOnly && /^[.:[]/.test(body)) return `${scope}${body}`
+  if (rootOnly && /^[.:[]/.test(body) && !parts[0]?.startsWith(' ')) return `${scope}${body}`
   return `${scope} ${body}`
 }
 

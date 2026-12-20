@@ -206,4 +206,21 @@ describe('F19-05 EPUB HTML/CSS 安全净化', () => {
   it('拒绝超长 CSS 防止内存与解析耗尽', () => {
     expect(() => sanitizeEpubCss('p{color:red}'.repeat(200_000))).toThrow(expect.objectContaining({ code: 'CONTENT_TOO_LARGE' }))
   })
+
+  it('Q07-02 阻断 body/html 兄弟选择器逃出章节作用域，保留章节内部合法组合选择器', () => {
+    const css = `
+      body ~ section { display: none; }
+      body + section { display: none; }
+      html ~ div { display: none; }
+      body.chapter ~ section { display: none; }
+      body[lang="zh"] + div { display: none; }
+      body > p + p { margin-top: 1em; }
+      body.chapter p ~ span { color: #333; }
+    `
+    const result = sanitizeEpubCss(css, '.congread-epub-content[data-spine-index="0"]')
+    expect(result.css).not.toMatch(/display:\s*none/i)
+    expect(result.css).not.toMatch(/\[data-spine-index="0"\][^ {]*\s*[+~]/i)
+    expect(result.css).toContain('.congread-epub-content[data-spine-index="0"] > p + p { margin-top: 1em; }')
+    expect(result.css).toContain('.congread-epub-content[data-spine-index="0"].chapter p ~ span { color: #333; }')
+  })
 })

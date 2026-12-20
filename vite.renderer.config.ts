@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { defineConfig } from 'vite'
+import { hardenProductionCsp } from './src/main/security/window-guards'
 
 export default defineConfig({
   root: path.resolve(__dirname, 'src/renderer'),
@@ -14,6 +15,12 @@ export default defineConfig({
         type: 'asset', fileName: 'licenses/pdfjs-dist.txt',
         source: readFileSync(path.resolve(__dirname, 'node_modules/pdfjs-dist/LICENSE')),
       })
+    },
+  }, {
+    name: 'congread-production-csp',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return hardenProductionCsp(html)
     },
   }],
   // Forge's default relative outDir is resolved against this overridden renderer root.

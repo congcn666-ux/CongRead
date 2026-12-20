@@ -246,10 +246,12 @@ function findTextRange(
 }
 
 const EpubChapterBlock = memo(function EpubChapterBlock({
+  bookId,
   chapter,
   registerRef,
   onImageError,
 }: {
+  readonly bookId: string
   readonly chapter: EpubRenderedChapter
   readonly registerRef: (spineIndex: number, element: HTMLElement | null) => void
   readonly onImageError: (resourcePath: string) => void
@@ -265,7 +267,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
     const host = hostRef.current
     if (!host) return
     const doc = host.ownerDocument
-    const fragment = buildSafeEpubFragment(chapter.html, doc)
+    const fragment = buildSafeEpubFragment(chapter.html, doc, bookId)
     host.replaceChildren(fragment)
     for (const placeholder of host.querySelectorAll<HTMLElement>('[data-epub-missing-src]')) {
       if (!placeholder.textContent?.trim()) {
@@ -295,7 +297,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
       for (const cleanup of cleanups) cleanup()
       host.replaceChildren()
     }
-  }, [chapter.html, chapter.spineIndex, onImageError])
+  }, [bookId, chapter.html, chapter.spineIndex, onImageError])
 
   return (
     <section
@@ -534,6 +536,11 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
     '--epub-text-align': typography.textAlign,
   }) as CSSProperties, [typography])
 
+  const handleAuxClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const anchor = (event.target as Element | null)?.closest?.('a')
+    if (anchor) event.preventDefault()
+  }, [])
+
   return (
     <div
       ref={rootRef}
@@ -542,6 +549,7 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       data-epub-book-id={payload.bookId}
       style={style}
       onClick={handleClick}
+      onAuxClick={handleAuxClick}
     >
       {combinedCss ? <style data-epub-scoped-css="true">{combinedCss}</style> : null}
       {totalMissingCount > 0 && !noticeDismissed ? (
@@ -553,6 +561,7 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       {payload.chapters.map(chapter => (
         <EpubChapterBlock
           key={chapter.spineIndex}
+          bookId={payload.bookId}
           chapter={chapter}
           registerRef={registerChapterRef}
           onImageError={handleImageError}

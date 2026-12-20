@@ -158,4 +158,43 @@ describe('F19-07 EpubReflowView 可重排渲染与安全纵深防御', () => {
     fireEvent.click(screen.getByRole('button', { name: '知道了' }))
     expect(screen.queryByRole('status')).toBeNull()
   })
+
+  it('Q07-02 Renderer 二次防御拒绝跨书、穿越、查询串、哈希与容器路径的 congread-epub 资源，并拦截中键外跳', () => {
+    const otherBookId = '22222222-2222-4222-8222-222222222222'
+    const payload = samplePayload({
+      chapters: [{
+        spineIndex: 0,
+        path: 'OPS/text/a.xhtml',
+        lang: 'zh-CN',
+        html: `<p>正文保留</p>
+          <img src="congread-epub://book/${BOOK_ID}/OPS/images/cover.png" alt="本书合法图" />
+          <img src="congread-epub://book/${otherBookId}/OPS/images/cover.png" alt="他书越权图" />
+          <img src="congread-epub://book/${BOOK_ID}/../outside.png" alt="路径穿越图" />
+          <img src="congread-epub://book/${BOOK_ID}/%2e%2e/outside.png" alt="编码穿越图" />
+          <img src="congread-epub://book/${BOOK_ID}/OPS/images/cover.png?q=1" alt="带查询图" />
+          <img src="congread-epub://book/${BOOK_ID}/OPS/images/cover.png#h" alt="带哈希图" />
+          <img src="congread-epub://book/${BOOK_ID}/META-INF/container.xml" alt="容器元文件" />
+          <a href="#epub-ref" data-epub-spine="1" data-epub-fragment="lamp">去往灯塔</a>`,
+        css: '',
+        visibleText: '正文保留',
+        textOffset: 0,
+        rootCfi: 'epubcfi(/6/2!/4)',
+        missingResources: [],
+        blockedCount: 0,
+      }],
+    })
+
+    const { container } = render(
+      <EpubReflowView payload={payload} typography={DEFAULT_READER_TYPOGRAPHY} />,
+    )
+
+    const images = Array.from(container.querySelectorAll('img'))
+    expect(images).toHaveLength(1)
+    expect(images[0]?.getAttribute('alt')).toBe('本书合法图')
+
+    const link = screen.getByText('去往灯塔')
+    const auxClick = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+    link.dispatchEvent(auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
+  })
 })

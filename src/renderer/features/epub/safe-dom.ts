@@ -23,7 +23,7 @@ const UNSAFE_STYLE_FRAGMENT = /url\s*\(|@import|expression\s*\(|javascript:|http
  * Renderer-side defense-in-depth: parses already-sanitized EPUB HTML inside an inert DOMParser
  * document and copies only allowlisted nodes and bounded asset URLs into a DocumentFragment.
  */
-export function buildSafeEpubFragment(html: string, targetDocument: Document): DocumentFragment {
+export function buildSafeEpubFragment(html: string, targetDocument: Document, expectedBookId?: string): DocumentFragment {
   const parser = new DOMParser()
   const inert = parser.parseFromString(html, 'text/html')
   const fragment = targetDocument.createDocumentFragment()
@@ -42,7 +42,7 @@ export function buildSafeEpubFragment(html: string, targetDocument: Document): D
       const name = attr.name.toLowerCase()
       if (name.startsWith('on')) continue
       if (tag === 'img' && name === 'src') {
-        if (isEpubAssetUrl(attr.value)) {
+        if (isEpubAssetUrl(attr.value, expectedBookId)) {
           clean.setAttribute('src', attr.value)
           clean.setAttribute('loading', 'lazy')
           clean.setAttribute('decoding', 'async')

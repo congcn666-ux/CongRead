@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
@@ -33,6 +33,7 @@ import { installUpdateChecks, scheduleStartupUpdateCheck } from './services/upda
 import { DEFAULT_UPDATE_SETTINGS } from '../shared/updates'
 import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
 import { applyAppIdentity, resolveAppIconPath, resolveAppIdentity } from './app-identity'
+import { installSessionSecurity, installWebContentsSecurity } from './security/window-guards'
 import { createWindowCloseCoordinator } from './window-close'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
@@ -54,6 +55,17 @@ applyAppIdentity(app, appIdentity, process.env)
 
 const writeStorageLog = createStorageLogger()
 const windowCloseCoordinator = createWindowCloseCoordinator(ipcMain)
+const trustedRendererLocation = {
+  mainBundleDirectory: __dirname,
+  rendererName: MAIN_WINDOW_VITE_NAME,
+  ...(typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'undefined'
+    ? {}
+    : { devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL }),
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  installWebContentsSecurity(contents, trustedRendererLocation)
+})
 
 function resolveAppIcon(): string | undefined {
   return resolveAppIconPath(appIdentity, {
@@ -86,23 +98,14 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      webviewTag: false,
     },
   })
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
-  const revokeTrustedIpc = trustIpcWebContents(mainWindow.webContents, {
-    mainBundleDirectory: __dirname,
-    rendererName: MAIN_WINDOW_VITE_NAME,
-    ...(MAIN_WINDOW_VITE_DEV_SERVER_URL === undefined
-      ? {}
-      : { devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL }),
-  })
+  const revokeTrustedIpc = trustIpcWebContents(mainWindow.webContents, trustedRendererLocation)
 
   registerFullscreenIpc(mainWindow)
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  installWebContentsSecurity(mainWindow.webContents, trustedRendererLocation)
 
   windowCloseCoordinator.register(mainWindow, () => {
     revokeTrustedIpc()
@@ -126,6 +129,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
 }
 
 app.whenReady().then(async () => {
+  installSessionSecurity(session.defaultSession)
   const searchSpikeToken = process.env.CONGREAD_SEARCH_SPIKE_TOKEN
   if (process.env.CONGREAD_E2E_MODE === '1' && searchSpikeToken) {
     try {

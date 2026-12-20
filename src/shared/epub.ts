@@ -44,6 +44,36 @@ export interface EpubRenderPayload {
   readonly blockedCount: number
 }
 
-export function isEpubAssetUrl(value: string): boolean {
-  return value.startsWith(`${EPUB_ASSET_SCHEME}://${EPUB_ASSET_HOST}/`)
+const EPUB_BOOK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const FORBIDDEN_ASSET_CHARS = /[\\:\u0000-\u001f\u007f?#]|%(?:2e|2f|5c|00|25|3a)/i
+
+export function isEpubAssetUrl(value: string, expectedBookId?: string): boolean {
+  if (!value.startsWith(`${EPUB_ASSET_SCHEME}://${EPUB_ASSET_HOST}/`)) return false
+  const rawTail = value.slice(`${EPUB_ASSET_SCHEME}://${EPUB_ASSET_HOST}/`.length)
+  if (!rawTail || FORBIDDEN_ASSET_CHARS.test(rawTail)) return false
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return false
+  }
+  if (
+    parsed.protocol !== `${EPUB_ASSET_SCHEME}:` ||
+    parsed.hostname !== EPUB_ASSET_HOST ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
+    return false
+  }
+  const rawSegments = rawTail.split('/')
+  if (rawSegments.length < 2) return false
+  const [bookId, ...rest] = rawSegments
+  if (!EPUB_BOOK_ID_PATTERN.test(bookId!)) return false
+  if (expectedBookId !== undefined && bookId !== expectedBookId) return false
+  const firstResource = rest[0]?.toLowerCase()
+  if (firstResource === 'meta-inf' || (rest.length === 1 && firstResource === 'mimetype')) return false
+  return rest.every(segment => segment.length > 0 && segment !== '.' && segment !== '..')
 }
