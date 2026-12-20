@@ -204,3 +204,79 @@ test('Q25-03 单书翻页模式与字体覆盖仅作用于当前书，不影响�
     await second.app.close()
   }
 })
+
+test('Q25-04 重置单书偏好后立即恢复继承全局，且后续全局变更与冷重启持续同步跟随', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  const file = info.outputPath('重置继承样书.txt')
+  const shotDir = path.join(root, 'out', 'q25-04')
+  await mkdir(info.outputDir, { recursive: true })
+  await mkdir(shotDir, { recursive: true })
+  await writeFile(file, `第一章 归航\n\n${'长堤风静，远处灯塔照亮归港航道。\n\n'.repeat(60)}`, 'utf8')
+
+  const first = await launchApp(profile, file)
+  try {
+    const { page } = first
+    await page.getByRole('button', { name: '选择电子书' }).click()
+    await page.getByRole('button', { name: '打开《重置继承样书》' }).click()
+
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok || !books.value.length) throw new Error('导入失败')
+    const bookId = books.value[0]!.id
+
+    // 1. 设置全局默认 Georgia / 19px / 纵向滚动，再设置单书覆盖 KaiTi / 28px / 左右分页
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    const panel = page.getByRole('region', { name: '正文排版' })
+    await panel.getByLabel('字体').fill('Georgia')
+    await panel.getByLabel('字号').fill('19')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByLabel('字体').fill('KaiTi')
+    await panel.getByLabel('字号').fill('28')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '仅本书' }).click()
+    await panel.getByRole('radio', { name: '左右分页' }).click()
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+
+    // 2. 点击“恢复继承全局”：单书覆盖清空，立即恢复 Georgia / 19px / 纵向滚动
+    await panel.getByRole('button', { name: '恢复继承全局', exact: true }).click()
+    await expect(panel.getByText('本书已使用独立偏好，优先于全局默认。')).toHaveCount(0)
+    const article = page.locator('article.reader-content')
+    await expect.poll(() => article.evaluate(el => el.style.getPropertyValue('--reader-font-family'))).toContain('"Georgia"')
+    await expect.poll(() => article.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('19px')
+    await expect(page.getByTestId('reader-page-footer')).toHaveCount(0)
+    expect(await page.evaluate(id => window.congRead.getBookPreferences(id), bookId)).toEqual({ ok: true, value: null })
+    await page.screenshot({ path: path.join(shotDir, 'after-reset.png') })
+
+    // 3. 修改全局默认为 22px + 左右分页，验证该书持续同步继承
+    await panel.getByRole('radio', { name: '全局默认' }).click()
+    await panel.getByLabel('字号').fill('22')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toBeHidden()
+    await page.getByRole('button', { name: '排版', exact: true }).click()
+    await panel.getByRole('radio', { name: '左右分页' }).click()
+    await expect.poll(() => article.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('22px')
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+  } finally {
+    await first.app.close()
+  }
+
+  // 4. 冷重启后依然保持继承新全局（22px + 左右分页，无单书覆盖）
+  const second = await launchApp(profile)
+  try {
+    const { page } = second
+    await page.getByRole('button', { name: '打开《重置继承样书》' }).click()
+    const article = page.locator('article.reader-content')
+    await expect(article).toBeVisible()
+    expect(await article.evaluate(el => el.style.getPropertyValue('--reader-font-family'))).toContain('"Georgia"')
+    expect(await article.evaluate(el => el.style.getPropertyValue('--reader-font-size'))).toBe('22px')
+    await expect(page.getByTestId('reader-page-footer')).toBeVisible()
+  } finally {
+    await second.app.close()
+  }
+})
