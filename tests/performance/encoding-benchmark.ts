@@ -48,6 +48,6 @@ if (parentPort) {
   const matches = workerData.engine === 'rust' ? nativeMatches(workerData)
     : workerData.engine === 'scalar' ? anchors.flatMap(anchor => relocateEncodingAnchors(before, after, [anchor]))
     : relocateEncodingAnchors(before, after, anchors)
-  parentPort.postMessage({ matches, matchMs: performance.now() - start })
+  parentPort.postMessage(workerData.desktop ? matches : { matches, matchMs: performance.now() - start })
   parentPort.close()
 }

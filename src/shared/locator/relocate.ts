@@ -19,30 +19,28 @@ export function relocateTextQuote(text: string, quote: TextQuote, maxOffsets = I
   return locate(text, quote, maxOffsets)
 }
 
-// Scope candidate lists to one batch. Index only recurring prefixes and fall
-// back to native indexOf for dense prefixes instead of retaining the full text index.
+// A pair anywhere in the quote supplies candidate starts. Skip dense pairs,
+// and keep both the number of indexes and their lifetimes bounded.
 export function createBatchRelocator(text: string) {
-  const prefixes = new Map<string, number[] | null>()
-  const seen = new Set<string>()
+  const pairs = new Map<string, number[] | null>()
   return (quote: TextQuote): TextRelocationResult => {
-    const prefix = quote.exact.slice(0, 4)
-    if (prefix.length < 4) return locate(text, quote, 2)
-    if (!seen.has(prefix)) {
-      if (seen.size < 256) seen.add(prefix)
-      return locate(text, quote, 2)
-    }
-    if (!prefixes.has(prefix) && prefixes.size < 32) {
-      const starts: number[] = []
-      for (let pos = text.indexOf(prefix); pos !== -1 && starts.length <= 1024; pos = text.indexOf(prefix, pos + 1)) {
-        starts.push(pos)
+    for (let i = 0; i + 1 < Math.min(quote.exact.length, 16); i += 2) {
+      const pair = quote.exact.slice(i, i + 2)
+      if (!pairs.has(pair) && pairs.size < 32) {
+        const positions: number[] = []
+        for (let pos = text.indexOf(pair); pos !== -1 && positions.length <= 1024; pos = text.indexOf(pair, pos + 1)) {
+          positions.push(pos)
+        }
+        pairs.set(pair, positions.length > 1024 ? null : positions)
       }
-      prefixes.set(prefix, starts.length > 1024 ? null : starts)
+      const positions = pairs.get(pair)
+      if (positions) return locate(text, quote, 2, positions, i)
     }
-    return locate(text, quote, 2, prefixes.get(prefix) ?? undefined)
+    return locate(text, quote, 2)
   }
 }
 
-function locate(text: string, quote: TextQuote, maxOffsets: number, candidates?: readonly number[]): TextRelocationResult {
+function locate(text: string, quote: TextQuote, maxOffsets: number, candidates?: readonly number[], pairIndex = 0): TextRelocationResult {
   if (!isTextQuote(quote)) throw new LocatorValidationError('Invalid text quote')
   if (maxOffsets !== Infinity && (!Number.isSafeInteger(maxOffsets) || maxOffsets < 2)) {
     throw new LocatorValidationError('Invalid offset limit')
@@ -53,9 +51,10 @@ function locate(text: string, quote: TextQuote, maxOffsets: number, candidates?:
   let confidence = 0
   let searchFrom = 0, candidate = 0
   while (searchFrom <= text.length - quote.exact.length) {
-    const offset = candidates ? candidates[candidate++] ?? -1 : text.indexOf(quote.exact, searchFrom)
-    if (offset === -1) break
-    if (candidates && !text.startsWith(quote.exact, offset)) continue
+    const position = candidates ? candidates[candidate++] : text.indexOf(quote.exact, searchFrom)
+    if (position === undefined || position === -1) break
+    const offset = position - pairIndex
+    if (candidates && (offset < 0 || !text.startsWith(quote.exact, offset))) continue
     const score = scoreOffset(text, quote, offset)
     if (score > confidence) {
       confidence = score

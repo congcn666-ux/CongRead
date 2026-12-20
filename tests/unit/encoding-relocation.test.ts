@@ -100,3 +100,14 @@ it('批量定位与逐项扫描一致，包括重叠、并列、代理对与高�
   expect(relocateEncodingAnchors(before, after, anchors)).toEqual(
     anchors.flatMap(item => relocateEncodingAnchors(before, after, [item])))
 })
+
+it('候选片段不在开头时排除负起点，保持上下文评分和重叠命中顺序', () => {
+  const before = '甲乙'.repeat(3000) + '甲乙甲乙🌊唯一。甲乙甲乙🌊唯一。'
+  const after = '🌊唯一。' + before
+  const entries: EncodingAnchor[] = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i), kind: 'bookmark', orphaned: false, end: null,
+    start: createTxtLocator(6000 + i % 2 * 9, before.length, { exact: '甲乙甲乙🌊唯一' }),
+  }))
+  expect(relocateEncodingAnchors(before, after, entries)).toEqual(
+    entries.flatMap(item => relocateEncodingAnchors(before, after, [item])))
+})
