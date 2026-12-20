@@ -10,6 +10,8 @@ import { ImportError } from './errors'
 import { inspectImportPath, normalizeImportPath, openImportSource } from './source'
 import { IMPORT_DIRECTORY_ID, ImportWorkspace } from './workspace'
 
+export const MAX_RECOVERY_SCAN_ENTRIES = 100_000
+
 const TXT_ASSETS: readonly ImportedAsset[] = Object.freeze([
   { role: 'source', relativePath: 'source.bin', mimeType: 'application/octet-stream' },
   { role: 'content', relativePath: 'content.txt', mimeType: 'text/plain; charset=utf-8' },
@@ -55,7 +57,7 @@ export async function recoverImports(userDataPath: string, library: BookImportRe
   let recovered = 0, cleaned = 0, visited = 0
   const directory = await opendir(booksRoot)
   for await (const entry of directory) {
-    if (++visited > 10000) throw new ImportError('RESOURCE_EXHAUSTED')
+    if (++visited > MAX_RECOVERY_SCAN_ENTRIES) throw new ImportError('RESOURCE_EXHAUSTED')
     const published = !entry.name.endsWith('.tmp'), id = published ? entry.name : entry.name.slice(0, -4)
     if (!IMPORT_DIRECTORY_ID.test(id)) continue
     const workspace = await ImportWorkspace.resume(userDataPath, id, published, library.importBackend)
