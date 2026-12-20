@@ -135,3 +135,41 @@ test('Q10-04 导入、续读、搜索回跳的焦点与操作对照', async ({},
     await app.close()
   }
 })
+
+test('Q18 只用键盘导入、阅读并返回原书', async ({}, info) => {
+  const { txt, launch } = await setup(info)
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, txt)
+    const tabTo = async (name: string, key = 'Tab') => {
+      const button = page.getByRole('button', { name, exact: true })
+      await expect(button).toBeVisible()
+      for (let i = 0; i < 24; i++) {
+        if (await button.evaluate(el => el === document.activeElement)) break
+        await page.keyboard.press(key)
+      }
+      await expect(button).toBeFocused()
+      await expect(button).toBeInViewport()
+    }
+    await tabTo('选择电子书')
+    await page.screenshot({ path: path.join(root, 'out/q18-01/picker.png') })
+    await page.keyboard.press('Enter')
+    const card = page.getByRole('button', { name: '打开《山海旧录》' })
+    await expect(card).toBeFocused()
+    await page.keyboard.press('Enter')
+    const reader = page.getByTestId('reader-scroll')
+    await expect(reader).toBeFocused()
+    await page.keyboard.press('PageDown')
+    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await page.screenshot({ path: path.join(root, 'out/q18-01/reading.png') })
+    await tabTo('书架', 'Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(card).toBeFocused()
+    await page.screenshot({ path: path.join(root, 'out/q18-01/returned.png') })
+  } finally {
+    await app.close()
+  }
+})
