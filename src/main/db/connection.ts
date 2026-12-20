@@ -4,17 +4,32 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { AppError } from '../services/errors'
 
-export type DatabaseErrorReason = 'BUSY' | 'CLOSED' | 'CORRUPT' | 'FAILED'
+export type DatabaseErrorReason = 'BUSY' | 'CLOSED' | 'CORRUPT' | 'FULL' | 'FAILED'
 export class StorageError extends AppError {
   constructor(public readonly reason: DatabaseErrorReason) {
-    super('STORAGE_FAILED', reason === 'BUSY' ? '书库正在使用中，请稍后重试。' : '无法访问书库，请检查存储后重试。')
+    super(
+      'STORAGE_FAILED',
+      reason === 'BUSY'
+        ? '书库正在使用中，请稍后重试。'
+        : reason === 'FULL'
+          ? '磁盘空间不足，请清理空间后重试。'
+          : '无法访问书库，请检查存储后重试。',
+    )
   }
 }
 export function mapDatabaseError(error: unknown): AppError {
   if (error instanceof AppError) return error
   const code = (error as { errcode?: number; code?: string })?.errcode
   const primary = typeof code === 'number' ? code & 255 : 0
-  return new StorageError(primary === 5 || primary === 6 ? 'BUSY' : primary === 11 || primary === 26 ? 'CORRUPT' : 'FAILED')
+  return new StorageError(
+    primary === 5 || primary === 6
+      ? 'BUSY'
+      : primary === 11 || primary === 26
+        ? 'CORRUPT'
+        : primary === 13
+          ? 'FULL'
+          : 'FAILED',
+  )
 }
 
 export class DatabaseConnection {

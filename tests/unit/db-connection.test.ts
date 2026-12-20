@@ -79,4 +79,29 @@ describe('数据库连接', () => {
     connection.close(); connection.open()
     expect(connection.database.prepare('SELECT id FROM sample').all()).toEqual([{ id: 1 }])
   })
+  it('真实 SQLITE_FULL 写满映射为 FULL 错误、回滚事务并保留原数据', () => {
+    const { connection } = fixture()
+    connection.database.exec('CREATE TABLE sample(id INTEGER PRIMARY KEY, payload TEXT)')
+    connection.transaction(db => {
+      db.prepare('INSERT INTO sample VALUES (1, ?)').run('已保存内容')
+    })
+    const currentPages = (connection.database.prepare('PRAGMA page_count').get() as { page_count: number }).page_count
+    connection.database.exec(`PRAGMA max_page_count = ${currentPages}`)
+    let caught: unknown
+    try {
+      connection.transaction(db => {
+        db.prepare('INSERT INTO sample VALUES (2, ?)').run('新内容')
+        for (let i = 3; i < 60; i++) {
+          db.prepare('INSERT INTO sample VALUES (?, ?)').run(i, '写'.repeat(4096))
+        }
+      })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ code: 'STORAGE_FAILED', reason: 'FULL' })
+    expect((caught as Error).message).toContain('磁盘空间不足')
+    expect((caught as Error).message).not.toContain(connection.filename)
+    expect(connection.database.prepare('SELECT id, payload FROM sample ORDER BY id').all()).toEqual([{ id: 1, payload: '已保存内容' }])
+    expect(connection.database.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+  })
 })
