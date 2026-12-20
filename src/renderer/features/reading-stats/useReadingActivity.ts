@@ -80,10 +80,15 @@ export function useReadingActivity(bookId: string | null, anchor: RefObject<numb
 
     void report('start')
     if (document.visibilityState !== 'visible') reportVisibility()
+    const disposePower = window.congRead.onPowerStateChanged?.(() => {
+      cancelPositionTimer()
+      lastInteraction = -Infinity
+    })
     document.addEventListener('visibilitychange', reportVisibility)
     window.addEventListener('blur', blur)
     window.addEventListener('beforeunload', unload)
     return () => {
+      disposePower?.()
       document.removeEventListener('visibilitychange', reportVisibility)
       window.removeEventListener('blur', blur)
       window.removeEventListener('beforeunload', unload)

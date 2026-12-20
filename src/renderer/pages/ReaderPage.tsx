@@ -641,11 +641,20 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
 
   useEffect(() => {
     const flush = () => void saveProgress()
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    const disposePower = window.congRead.onPowerStateChanged?.((state) => {
+      if (state === 'suspend') flush()
+    })
     window.addEventListener('blur', flush)
     window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
+      disposePower?.()
       window.removeEventListener('blur', flush)
       window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null

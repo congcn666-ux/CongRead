@@ -29,6 +29,8 @@ afterEach(() => {
   vi.useRealTimers()
   expect(window.listenerCount('blur')).toBe(0)
   expect(power.listenerCount('suspend')).toBe(0)
+  expect(power.listenerCount('lock-screen')).toBe(0)
+  expect(power.listenerCount('unlock-screen')).toBe(0)
 })
 
 async function setup() {
@@ -263,10 +265,42 @@ it('Q08-03 窗口已销毁时触发 destroyed 或 dispose 不抛错，且仍彻�
     expect(() => sender.emit('destroyed')).not.toThrow()
     expect(power.listenerCount('suspend')).toBe(0)
     expect(power.listenerCount('resume')).toBe(0)
+    expect(power.listenerCount('lock-screen')).toBe(0)
+    expect(power.listenerCount('unlock-screen')).toBe(0)
   } finally {
     window.off = originalOff
     window.isDestroyed = originalIsDestroyed
     window.removeAllListeners('focus')
     window.removeAllListeners('blur')
   }
+})
+
+it('Q08-04 锁屏与休眠交错时暂停计时且不提前恢复，3 小时不计入时长，解锁唤醒后首次交互恢复计时', async () => {
+  const { send, rows } = await setup()
+  send('start')
+  send('interact', 10)
+  vi.advanceTimersByTime(5000)
+
+  // 锁屏立即结算 5s，锁屏期间的 3 小时不计入阅读时长
+  power.emit('lock-screen')
+  expect(power.listenerCount('lock-screen')).toBe(1)
+  expect(rows()).toMatchObject([{ active_seconds: 5 }])
+  vi.advanceTimersByTime(3 * 3600 * 1000)
+
+  // 锁屏叠加休眠后，若仅解锁尚未 resume 不可提前恢复计时
+  power.emit('suspend')
+  power.emit('unlock-screen')
+  send('interact', 20)
+  vi.advanceTimersByTime(10000)
+  expect(rows()).toHaveLength(1)
+
+  // resume 后首次交互恢复计时
+  power.emit('resume')
+  send('interact', 20)
+  vi.advanceTimersByTime(6000)
+  send('end', 45)
+  expect(rows()).toMatchObject([
+    { active_seconds: 5 },
+    { active_seconds: 6, estimated_characters: 25 },
+  ])
 })

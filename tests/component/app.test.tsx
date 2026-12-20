@@ -106,6 +106,7 @@ function mockApi(overrides: Partial<CongReadApi> = {}): CongReadApi {
     exitFullscreen: vi.fn(),
     onFullscreenChanged: vi.fn(() => () => undefined),
     onBeforeClose: vi.fn(() => () => undefined),
+    onPowerStateChanged: vi.fn(() => () => undefined),
     confirmClose: vi.fn(),
     ...overrides,
   }

@@ -48,7 +48,7 @@ describe('Preload 白名单契约', () => {
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'batchReport', 'cancelBatch', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
-      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'previewEncoding', 'readBook', 'reader',
+      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'onPowerStateChanged', 'previewEncoding', 'readBook', 'reader',
       'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'emptyTrash', 'emptyTrashStatus', 'importFiles', 'list', 'metadata', 'organize', 'purgeBook', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
@@ -312,6 +312,20 @@ describe('Preload 白名单契约', () => {
     listener({}, true)
     listener({}, false)
     expect(callback.mock.calls).toEqual([[true], [false]])
+    unsubscribe()
+    expect(electronMock.removeListener).toHaveBeenCalledWith(channel, listener)
+  })
+
+  it('onPowerStateChanged 仅转发 suspend/resume 枚举并按原监听器退订', () => {
+    const callback = vi.fn()
+    const unsubscribe = exposedApi().onPowerStateChanged(callback)
+    const [channel, listener] = electronMock.on.mock.calls[0]!
+    expect(channel).toBe(IPC_CHANNELS.powerStateChanged)
+    listener({}, 'sleep')
+    listener({}, null)
+    listener({}, 'suspend')
+    listener({}, 'resume')
+    expect(callback.mock.calls).toEqual([['suspend'], ['resume']])
     unsubscribe()
     expect(electronMock.removeListener).toHaveBeenCalledWith(channel, listener)
   })

@@ -117,6 +117,7 @@ function makeMockApi(
     exitFullscreen: vi.fn(),
     onFullscreenChanged: vi.fn(() => vi.fn()),
     onBeforeClose: vi.fn(() => vi.fn()),
+    onPowerStateChanged: vi.fn(() => vi.fn()),
     confirmClose: vi.fn(),
   }
 }

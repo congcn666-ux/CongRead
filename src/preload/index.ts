@@ -354,6 +354,14 @@ const api: CongReadApi = Object.freeze({
     ipcRenderer.on(IPC_CHANNELS.beforeClose, listener)
     return () => ipcRenderer.removeListener(IPC_CHANNELS.beforeClose, listener)
   },
+  onPowerStateChanged: (callback: (state: 'suspend' | 'resume') => void) => {
+    if (typeof callback !== 'function') throw new TypeError('Invalid power state listener')
+    const listener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+      if (state === 'suspend' || state === 'resume') callback(state)
+    }
+    ipcRenderer.on(IPC_CHANNELS.powerStateChanged, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.powerStateChanged, listener)
+  },
   confirmClose: () => ipcRenderer.send(IPC_CHANNELS.closeReady),
 })
 

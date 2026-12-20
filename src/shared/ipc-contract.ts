@@ -23,6 +23,7 @@ export const IPC_CHANNELS = {
   fullscreenChanged: 'window:fullscreen-changed',
   beforeClose: 'app:before-close',
   closeReady: 'app:close-ready',
+  powerStateChanged: 'app:power-state-changed',
 } as const
 
 export interface UpdateProgressInput {
@@ -57,5 +58,6 @@ export interface CongReadApi extends CongReadV1Api {
   exitFullscreen(): void
   onFullscreenChanged(callback: (fullscreen: boolean) => void): () => void
   onBeforeClose(callback: () => void): () => void
+  onPowerStateChanged(callback: (state: 'suspend' | 'resume') => void): () => void
   confirmClose(): void
 }

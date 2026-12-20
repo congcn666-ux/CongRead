@@ -17,6 +17,7 @@ export const STABILITY_CONFIG = Object.freeze({
 export interface StabilitySample {
   readonly timestampMs: number
   readonly workingSetKiB: number
+  readonly workingSetByTypeKiB: Readonly<Record<string, number>>
   readonly processCount: number
   readonly mainRssKiB: number
   readonly mainHeapUsedKiB: number
@@ -69,12 +70,17 @@ export async function captureMainSample(app: ElectronApplication): Promise<Stabi
   return app.evaluate(({ app: electronApp, BrowserWindow, powerMonitor }) => {
     const metrics = electronApp.getAppMetrics()
     const workingSetKiB = metrics.reduce((sum, entry) => sum + entry.memory.workingSetSize, 0)
+    const workingSetByTypeKiB: Record<string, number> = {}
+    for (const entry of metrics) {
+      workingSetByTypeKiB[entry.type] = (workingSetByTypeKiB[entry.type] ?? 0) + entry.memory.workingSetSize
+    }
     const mem = process.memoryUsage()
     const windows = BrowserWindow.getAllWindows()
     const primary = windows[0]
     return {
       timestampMs: Date.now(),
       workingSetKiB,
+      workingSetByTypeKiB,
       processCount: metrics.length,
       mainRssKiB: Math.round(mem.rss / 1024),
       mainHeapUsedKiB: Math.round(mem.heapUsed / 1024),
@@ -96,12 +102,17 @@ export async function startMainSampler(app: ElectronApplication, intervalMs: num
     const collect = () => {
       const metrics = electronApp.getAppMetrics()
       const workingSetKiB = metrics.reduce((sum, entry) => sum + entry.memory.workingSetSize, 0)
+      const workingSetByTypeKiB: Record<string, number> = {}
+      for (const entry of metrics) {
+        workingSetByTypeKiB[entry.type] = (workingSetByTypeKiB[entry.type] ?? 0) + entry.memory.workingSetSize
+      }
       const mem = process.memoryUsage()
       const windows = BrowserWindow.getAllWindows()
       const primary = windows[0]
       samples.push({
         timestampMs: Date.now(),
         workingSetKiB,
+        workingSetByTypeKiB,
         processCount: metrics.length,
         mainRssKiB: Math.round(mem.rss / 1024),
         mainHeapUsedKiB: Math.round(mem.heapUsed / 1024),

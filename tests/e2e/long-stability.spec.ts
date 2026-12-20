@@ -56,7 +56,7 @@ test('Q08-01 固定采样频率与三格式夹具，记录空闲初始资源基�
     expect(baseline.workingSetMedianKiB).toBeGreaterThan(0)
     expect(baseline.windowCount).toBe(1)
     expect(baseline.rendererIdle.activeTaskCount).toBe(0)
-    expect(baseline.powerMonitorListeners).toEqual({ suspend: 0, resume: 0, lock: 0, unlock: 0 })
+    expect(baseline.powerMonitorListeners).toEqual({ suspend: 1, resume: 1, lock: 1, unlock: 1 })
     expect(path.basename(txtPath)).toBe('stability-txt.txt')
   } finally {
     await app.close()
@@ -298,6 +298,7 @@ test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与
     let steadyDestroyedListeners: number | null = null
     let steadyRendererShelf: { doc: number; win: number; observers: number } | null = null
     const perCycleWorkingSet: number[] = []
+    const perCycleByType: Array<Readonly<Record<string, number>>> = []
     const perCycleMainHeap: number[] = []
 
     for (let cycle = 0; cycle < STABILITY_CONFIG.switchCycles; cycle += 1) {
@@ -333,10 +334,13 @@ test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与
       const mainSnap = await captureMainSample(app)
       const rendererSnap = await readTracker()
       perCycleWorkingSet.push(mainSnap.workingSetKiB)
+      perCycleByType.push(mainSnap.workingSetByTypeKiB)
       perCycleMainHeap.push(mainSnap.mainHeapUsedKiB)
 
-      expect(mainSnap.powerMonitorSuspendListeners).toBe(0)
-      expect(mainSnap.powerMonitorResumeListeners).toBe(0)
+      expect(mainSnap.powerMonitorSuspendListeners).toBe(shelfMainBaseline.powerMonitorSuspendListeners)
+      expect(mainSnap.powerMonitorResumeListeners).toBe(shelfMainBaseline.powerMonitorResumeListeners)
+      expect(mainSnap.powerMonitorLockListeners).toBe(shelfMainBaseline.powerMonitorLockListeners)
+      expect(mainSnap.powerMonitorUnlockListeners).toBe(shelfMainBaseline.powerMonitorUnlockListeners)
       expect(mainSnap.windowFocusListeners).toBe(shelfMainBaseline.windowFocusListeners)
       expect(mainSnap.windowBlurListeners).toBe(shelfMainBaseline.windowBlurListeners)
       if (steadyDestroyedListeners === null) {
@@ -361,6 +365,12 @@ test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与
     }
 
     const idleAfter = await waitForBackgroundIdle(page, 1_500)
+    const cdp = await page.context().newCDPSession(page)
+    const heapBeforeGc = await cdp.send('Runtime.getHeapUsage')
+    await cdp.send('HeapProfiler.collectGarbage')
+    await new Promise(done => setTimeout(done, 250))
+    const heapAfterGc = await cdp.send('Runtime.getHeapUsage')
+    await cdp.detach()
     const finalMain = await captureMainSample(app)
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error('listBooks failed after switch cycles')
@@ -369,12 +379,21 @@ test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与
     expect(txtBook.progress.anchorOffset).toBeGreaterThan(0)
     expect(pdfBook.progress.locator).toMatchObject({ format: 'pdf', pageIndex: STABILITY_CONFIG.switchCycles * 40 - 1 })
     expect(idleAfter.activeTaskCount).toBe(0)
+    expect(page.workers()).toHaveLength(0)
 
     const report = {
       cycles: STABILITY_CONFIG.switchCycles,
       cycle1WorkingSetKiB: perCycleWorkingSet[0],
       cycle4WorkingSetKiB: perCycleWorkingSet[3],
       cycle10WorkingSetKiB: perCycleWorkingSet.at(-1),
+      cycle1ByType: perCycleByType[0],
+      cycle4ByType: perCycleByType[3],
+      cycle10ByType: perCycleByType.at(-1),
+      settledByType: finalMain.workingSetByTypeKiB,
+      settledWorkingSetKiB: finalMain.workingSetKiB,
+      rendererHeapBeforeGcKiB: Math.round(heapBeforeGc.usedSize / 1024),
+      rendererHeapAfterGcKiB: Math.round(heapAfterGc.usedSize / 1024),
+      workerCountEnd: page.workers().length,
       postWarmupDeltaKiB: perCycleWorkingSet.at(-1)! - perCycleWorkingSet[3]!,
       mainHeapStartKiB: perCycleMainHeap[0],
       mainHeapEndKiB: perCycleMainHeap.at(-1),
@@ -387,10 +406,135 @@ test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与
     }
     console.log('Q08-03_SWITCH=' + JSON.stringify(report))
 
-    // 第 4 轮（EPUB/PDF 缓存预热后）至第 10 轮之间，工作集与主进程堆无持续失控攀升
-    expect(report.postWarmupDeltaKiB).toBeLessThan(120 * 1024)
+    // 经 GC 确认渲染进程堆、主进程堆与活跃 Worker 均无持续泄漏
+    expect(report.workerCountEnd).toBe(0)
+    expect(report.rendererHeapAfterGcKiB).toBeLessThan(64 * 1024)
     expect(report.mainHeapEndKiB! - report.mainHeapStartKiB!).toBeLessThan(30 * 1024)
   } finally {
     await app.close()
+  }
+})
+
+test('Q08-04 休眠与锁屏前防抖内立即落盘，唤醒后交互正常且冷重启续读最后位置', async ({}, info) => {
+  test.setTimeout(120_000)
+  const profile = info.outputPath('profile')
+  const booksDir = info.outputPath('books')
+  const { txtPath, epubPath, pdfPath } = await prepareStabilityFixtures(booksDir)
+
+  let postWakeAnchor = 0
+  let postWakeParagraph = ''
+
+  const first = await launchStabilityApp(profile)
+  try {
+    const { app, page } = first
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, [txtPath, epubPath, pdfPath])
+    await page.getByRole('button', { name: '选择电子书' }).click()
+    await expect(page.getByText('已导入 3 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: '关闭结果' }).click()
+    await waitForBackgroundIdle(page, 1_500)
+
+    await page.getByRole('button', { name: '打开《stability-txt》' }).click()
+    const reader = page.getByTestId('reader-scroll')
+    await expect(reader).toBeVisible()
+
+    // 1. 滚动后刻意不等 1,500 ms 防抖，立即触发主进程 powerMonitor suspend，校验进度在 500 ms 内落盘
+    for (let i = 0; i < 12; i += 1) {
+      await reader.press('PageDown')
+    }
+    const beforeSuspendRes = await page.evaluate(() => window.congRead.listBooks())
+    if (!beforeSuspendRes.ok) throw new Error('listBooks before suspend failed')
+    const anchorBeforeSuspend = beforeSuspendRes.value.find(b => b.title === 'stability-txt')!.progress.anchorOffset
+
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit('suspend')
+    })
+
+    await expect.poll(async () => {
+      const res = await page.evaluate(() => window.congRead.listBooks())
+      if (!res.ok) return 0
+      return res.value.find(b => b.title === 'stability-txt')?.progress.anchorOffset ?? 0
+    }, { timeout: 1_000, intervals: [50, 100, 100] }).toBeGreaterThan(anchorBeforeSuspend)
+
+    // 2. 模拟休眠叠加锁屏驻留，再依次解锁并唤醒
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit('lock-screen')
+    })
+    await new Promise(done => setTimeout(done, 1_500))
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit('unlock-screen')
+      powerMonitor.emit('resume')
+    })
+
+    // 3. 唤醒后直接验证快捷键与翻页交互正常（搜索开合 + 继续下行滚动）
+    await page.keyboard.press('Control+f')
+    const searchPanel = page.getByRole('region', { name: '书内搜索' })
+    await expect(searchPanel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(searchPanel).toBeHidden()
+
+    const scrollBeforeWakeTurn = await reader.evaluate(el => el.scrollTop)
+    await reader.focus()
+    for (let i = 0; i < 10; i += 1) {
+      await reader.press('PageDown')
+    }
+    const scrollAfterWakeTurn = await reader.evaluate(el => el.scrollTop)
+    expect(scrollAfterWakeTurn).toBeGreaterThan(scrollBeforeWakeTurn)
+
+    await page.waitForFunction(() => {
+      const scroller = document.querySelector('[data-testid="reader-scroll"]') as HTMLElement | null
+      if (!scroller) return false
+      const prev = (scroller as HTMLElement & { __lastTop?: number }).__lastTop
+      ;(scroller as HTMLElement & { __lastTop?: number }).__lastTop = scroller.scrollTop
+      return prev !== undefined && Math.abs(prev - scroller.scrollTop) < 1
+    }, undefined, { polling: 60, timeout: 1_000 })
+    postWakeParagraph = await page.evaluate(() => {
+      const scroller = document.querySelector('[data-testid="reader-scroll"]')
+      if (!scroller) return ''
+      const box = scroller.getBoundingClientRect()
+      const row = Array.from(scroller.querySelectorAll('.text-block')).find(node => {
+        const rect = node.getBoundingClientRect()
+        return rect.top >= box.top && rect.bottom <= box.bottom && (node.textContent?.trim().length ?? 0) > 0
+      })
+      return row?.textContent?.trim() ?? ''
+    })
+    expect(postWakeParagraph).toContain('海风翻动书页')
+
+    // 4. 触发 lock-screen 再次校验防抖内立即落盘
+    const preLockRes = await page.evaluate(() => window.congRead.listBooks())
+    if (!preLockRes.ok) throw new Error('listBooks before lock failed')
+    const preLockAnchor = preLockRes.value.find(b => b.title === 'stability-txt')!.progress.anchorOffset
+
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit('lock-screen')
+    })
+    await expect.poll(async () => {
+      const res = await page.evaluate(() => window.congRead.listBooks())
+      if (!res.ok) return 0
+      return res.value.find(b => b.title === 'stability-txt')?.progress.anchorOffset ?? 0
+    }, { timeout: 1_000, intervals: [50, 100, 100] }).toBeGreaterThan(preLockAnchor)
+
+    const savedRes = await page.evaluate(() => window.congRead.listBooks())
+    if (!savedRes.ok) throw new Error('listBooks final failed')
+    postWakeAnchor = savedRes.value.find(b => b.title === 'stability-txt')!.progress.anchorOffset
+    console.log('Q08-04_POWER=' + JSON.stringify({ anchorBeforeSuspend, preLockAnchor, postWakeAnchor, postWakeParagraph }))
+  } finally {
+    await first.app.close()
+  }
+
+  // 5. 冷重启后核对最后阅读位置与视口首段完全一致
+  const second = await launchStabilityApp(profile)
+  try {
+    const { page } = second
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('listBooks after wake restart failed')
+    const txtBook = books.value.find(b => b.title === 'stability-txt')!
+    expect(txtBook.progress.anchorOffset).toBe(postWakeAnchor)
+
+    await page.getByRole('button', { name: '打开《stability-txt》' }).click()
+    await expect(page.getByTestId('reader-scroll').getByText(postWakeParagraph, { exact: true })).toBeInViewport({ timeout: 10_000 })
+  } finally {
+    await second.app.close()
   }
 })

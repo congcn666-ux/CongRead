@@ -147,7 +147,12 @@ TXT 由多段英文组成。EPUB 添加未压缩的附加资源，PDF 在交叉�
 
 ### 跨格式反复切书 10 轮资源释放
 
-- 在 `long-stability.spec.ts` 中连续执行 10 轮「TXT 打开+发起搜索立即返回 → EPUB 打开返回 → 千页 PDF 跳页返回」（共 30 次开书/回架，7.8 s 内完成）：
-  - 主进程 `powerMonitor` 监听每轮回到书架均归零（`suspend: 0`、`resume: 0`）；窗口 `focus`/`blur` 监听保持基线；`webContents` `destroyed` 监听首轮建立单例 `SearchQuerySessions` Owner 后恒定为 3，零递增。
-  - 渲染层 `document` 监听归零、`window` 监听保持书架基线 1、`ResizeObserver` 活跃观察目标归零、`CSS.highlights` 归零、DOM 节点恒定为 164、活跃后台任务归零。
-  - 主进程 `heapUsed` 由 17,551 KiB 增至 24,871 KiB（+7.1 MiB）；极快连续切书期间 Electron 合计工作集由第 1 轮 552,908 KiB、第 4 轮 629,264 KiB 升至第 10 轮 731,696 KiB（含短时间内反复创建/销毁 PDF Worker 与渲染进程暂未触发闲时 GC 的工作集滞留）。
+- 在 `long-stability.spec.ts` 中连续执行 10 轮「TXT 打开+发起搜索立即返回 → EPUB 打开返回 → 千页 PDF 跳页返回」（共 30 次开书/回架，8.2 s 内完成）：
+  - 主进程 `powerMonitor` 监听每轮回到书架均回到应用级常驻基线（`suspend/resume/lock-screen/unlock-screen` 各 1 条，会话级监听归零）；窗口 `focus`/`blur` 监听保持基线；`webContents` `destroyed` 监听首轮建立单例 `SearchQuerySessions` Owner 后恒定为 3，零递增。
+  - 渲染层 `document` 监听归零、`window` 监听保持书架基线 1、`ResizeObserver` 活跃观察目标归零、`CSS.highlights` 归零、DOM 节点恒定为 164、活跃后台任务与 Web Worker 均归零。
+  - 按进程分项与 CDP GC 实测：极速连续切书末轮 `Tab` 瞬时工作集 343,852 KiB，触发 `HeapProfiler.collectGarbage` 后立即回落至 210,288 KiB（相对首轮 198,060 KiB 仅 +12 MiB），渲染进程活堆 26,230 KiB，主进程 `heapUsed` 25,039 KiB，确认无持续堆或 Worker 泄漏。
+
+### 休眠、锁屏与唤醒恢复
+
+- 主进程监听 `powerMonitor` 的 `suspend`/`lock-screen`/`resume`/`unlock-screen`，休眠与锁屏均向受信任主帧广播 `app:power-state-changed` 并暂停阅读时长统计（休眠与锁屏标志解耦，叠加时不提前恢复）。阅读页同步监听 `document.visibilitychange`（隐藏时落盘）与 `onPowerStateChanged`，唤醒时重置交互节流。
+- 在 `long-stability.spec.ts`（Electron 自动化 `powerMonitor` 事件注入）中验证：滚动后在 1,500 ms 防抖窗口内触发 `suspend`，进度在 500 ms 内由 `0` 落盘至 `2264`；叠加 `lock-screen` 驻留并依次 `unlock-screen`/`resume` 后，`Ctrl+F` 搜索开合与 `PageDown` 翻页正常，再触发 `lock-screen` 立即由 `2264` 落盘至 `4829`；冷重启后进度与第 190 段视口首段精准恢复。注：本项为 Electron `powerMonitor` 事件注入验收，未另做 OS 物理睡眠硬件断电实测。

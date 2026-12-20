@@ -39,10 +39,26 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
     if (book.deletedAt || offset > book.contentLength) return { ok: true, value: false }
     reader?.close()
     const session = new ReadingSession(bookId, window.isVisible(), window.isFocused(), point => store.save(point))
+    let suspended = false
+    let locked = false
     const focus = () => session.signal('focus')
     const blur = () => session.signal('blur')
-    const suspend = () => session.signal('suspend')
-    const resume = () => session.signal('resume')
+    const onSuspend = () => {
+      suspended = true
+      session.signal('suspend')
+    }
+    const onResume = () => {
+      suspended = false
+      if (!locked) session.signal('resume')
+    }
+    const onLock = () => {
+      locked = true
+      session.signal('suspend')
+    }
+    const onUnlock = () => {
+      locked = false
+      if (!suspended) session.signal('resume')
+    }
     let closed = false
     const unload = () => close()
     const close = (offset?: number) => {
@@ -50,7 +66,11 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
       closed = true
       session.signal('end', offset)
       readers.delete(sender)
-      powerMonitor.off('suspend', suspend).off('resume', resume)
+      powerMonitor
+        .off('suspend', onSuspend)
+        .off('resume', onResume)
+        .off('lock-screen', onLock)
+        .off('unlock-screen', onUnlock)
       try {
         if (!window.isDestroyed()) window.off('focus', focus).off('blur', blur)
       } catch { /* Window may already be destroyed during crash or forced close. */ }
@@ -61,7 +81,11 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
       } catch { /* WebContents may already be destroyed. */ }
     }
     window.on('focus', focus).on('blur', blur)
-    powerMonitor.on('suspend', suspend).on('resume', resume)
+    powerMonitor
+      .on('suspend', onSuspend)
+      .on('resume', onResume)
+      .on('lock-screen', onLock)
+      .on('unlock-screen', onUnlock)
     sender.on('destroyed', unload).on('render-process-gone', unload).on('did-start-loading', unload)
     readers.set(sender, { session, bookId, length: book.contentLength, close })
     return { ok: true, value: true }

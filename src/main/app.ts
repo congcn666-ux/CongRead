@@ -1,14 +1,15 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor, protocol, session } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
+import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerFullscreenIpc } from './ipc/register-fullscreen-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
 import { registerSearchIpc } from './ipc/register-search-ipc'
 import { registerChapterIpc } from './ipc/register-chapter-ipc'
-import { trustIpcWebContents } from './ipc/trusted-sender'
+import { assertTrustedSender, trustIpcWebContents } from './ipc/trusted-sender'
 import { TaskCoordinator } from './services/tasks/coordinator'
 import { installTaskShutdownLifecycle } from './services/tasks/shutdown-lifecycle'
 import { writeSqliteSmokeResult } from './db/sqlite-smoke'
@@ -288,7 +289,33 @@ app.whenReady().then(async () => {
       ? settings => storage.saveUpdateSettings(settings)
       : () => Promise.reject(new AppError('STORAGE_FAILED', '当前书库无法保存更新设置。')))
   const closeReader = closeSearch
-  closeSearch = () => { updates.dispose(); closeReader() }
+  const notifyPowerState = (state: 'suspend' | 'resume') => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      const contents = win.webContents
+      if (contents.isDestroyed()) continue
+      try {
+        assertTrustedSender({ sender: contents, senderFrame: contents.mainFrame })
+        contents.send(IPC_CHANNELS.powerStateChanged, state)
+      } catch { /* Ignore untrusted or closing frames. */ }
+    }
+  }
+  const onPowerSuspend = () => notifyPowerState('suspend')
+  const onPowerResume = () => notifyPowerState('resume')
+  powerMonitor
+    .on('suspend', onPowerSuspend)
+    .on('lock-screen', onPowerSuspend)
+    .on('resume', onPowerResume)
+    .on('unlock-screen', onPowerResume)
+  closeSearch = () => {
+    powerMonitor
+      .off('suspend', onPowerSuspend)
+      .off('lock-screen', onPowerSuspend)
+      .off('resume', onPowerResume)
+      .off('unlock-screen', onPowerResume)
+    updates.dispose()
+    closeReader()
+  }
   installTaskShutdownLifecycle(app, {
     beginShutdown: async () => {
       const pendingEncoding = disposeRepositories.quiesceEncoding()
