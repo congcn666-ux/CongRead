@@ -189,3 +189,42 @@ test('导入 PDF、翻页保存包含页码与 quote 的 PdfLocator，重启应�
 
   expect(await readFile(sourcePdf, 'utf8')).toBe(originalContent)
 })
+
+test('Q22 连续模式冷重启恢复第二页内的相对位置', async ({}, info) => {
+  const profile = info.outputPath('profile')
+  const file = info.outputPath('长页.pdf')
+  // Keep the encoded byte length unchanged so the cross-reference table stays valid.
+  await writeFile(file, pdfFixture('outline').replaceAll('180 100]', '180 900]').replaceAll('12 50 Td', '9 540 Td'))
+  for (const fresh of [true, false]) {
+    const app = await launchApp(profile, fresh ? file : undefined)
+    try {
+      const page = await app.firstWindow()
+      if (fresh) await page.getByRole('button', { name: '选择电子书' }).click()
+      await page.getByRole('button', { name: '打开《长页》' }).click()
+      const viewport = page.getByRole('region', { name: 'PDF 页面视图' })
+      if (fresh) await page.getByRole('button', { name: '下一页', exact: true }).click()
+      const frame = viewport.locator('[data-page-index="1"]')
+      await expect(frame).toHaveAttribute('data-render-status', 'rendered')
+      const viewportHandle = await viewport.elementHandle()
+      if (!viewportHandle) throw Error('未找到 PDF 视图')
+      const position = () => frame.evaluate((el, scroll) => {
+        const rect = el.getBoundingClientRect()
+        return (scroll.getBoundingClientRect().top - rect.top) / rect.height
+      }, viewportHandle)
+      if (fresh) await frame.evaluate((el, scroll) => {
+        const rect = el.getBoundingClientRect()
+        scroll.scrollTop += rect.top - scroll.getBoundingClientRect().top + rect.height * 0.35
+      }, viewportHandle)
+      await expect.poll(position).toBeCloseTo(0.35, 2)
+      await expect(page.getByTestId('pdf-page-indicator')).toHaveText('第 2 / 3 页')
+      await expect(frame.getByText('Page 2')).toBeInViewport()
+      await page.screenshot({ path: path.join(root, 'out/q22-03', fresh ? 'before.png' : 'after.png') })
+      await page.getByRole('button', { name: '书架', exact: true }).click()
+      await expect.poll(() => page.evaluate(() => window.congRead.listBooks())).toMatchObject({
+        ok: true, value: [{ progress: { locator: { pageIndex: 1, y: expect.closeTo(0.35, 2) } } }],
+      })
+    } finally {
+      await app.close()
+    }
+  }
+})
