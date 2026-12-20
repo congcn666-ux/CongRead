@@ -193,12 +193,16 @@ test('文字型 PDF 支持目录跳转、书内搜索高亮、书签与选区批
     await page.getByRole('button', { name: '打开《harbor-scan》' }).click()
     await expect(page.getByTestId('pdf-page-indicator')).toHaveText('第 1 / 1 页')
     await expect(page.getByTestId('pdf-scanned-notice')).toContainText('不提供 OCR')
+    await expect(page.locator('[data-page-index="0"]')).toHaveAttribute('data-has-text', 'false')
+    await expect(page.locator('.pdf-text-run')).toHaveCount(0)
+    await page.screenshot({ path: path.join(root, 'out/q21-04/scan.png') })
 
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     const searchPanel = page.getByRole('region', { name: '书内搜索' })
     await expect(searchPanel.getByRole('status', { name: '搜索状态' })).toContainText('扫描件')
     await expect(searchPanel.getByRole('status', { name: '搜索状态' })).toContainText('不提供 OCR')
     await expect(searchPanel.getByLabel('搜索正文')).toHaveCount(0)
+    await page.screenshot({ path: path.join(root, 'out/q21-04/search.png') })
 
     await page.getByRole('button', { name: /书架/ }).click()
     await expect.poll(() => page.workers().some(worker => worker.url().includes('pdf.worker'))).toBe(false)
