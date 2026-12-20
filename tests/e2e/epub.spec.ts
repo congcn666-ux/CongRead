@@ -280,6 +280,9 @@ for (const format of ['txt', 'epub'] as const) {
           return -1
         })
         expect(offset).toBeGreaterThan(100)
+        const original = (await paragraph.innerText()).slice(offset, offset + 24)
+        expect(original).toHaveLength(24)
+        await page.screenshot({ path: path.join(root, 'out/q22-02/paged.png') })
         await mode('纵向滚动')
         await expect.poll(() => paragraph.evaluate((p, index) => {
           const range = document.createRange()
@@ -287,6 +290,9 @@ for (const format of ['txt', 'epub'] as const) {
           range.setEnd(p.firstChild!, index + 1)
           return Math.abs(range.getBoundingClientRect().top - p.closest('.reader-scroll')!.getBoundingClientRect().top)
         }, offset)).toBeLessThan(3)
+        expect((await paragraph.innerText()).slice(offset, offset + 24)).toBe(original)
+        await expect(reader().locator('[data-spine-index="1"] h2')).toHaveText('灯塔')
+        await page.screenshot({ path: path.join(root, 'out/q22-02/scroll.png') })
       }
     } finally { await app.close() }
   })
