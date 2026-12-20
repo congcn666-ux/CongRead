@@ -433,3 +433,24 @@ test('Q15 减少动态效果时书架卡片即时切换', async ({ readerApp: { 
   expect(await card.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
   await page.screenshot({ path: path.join(root, 'out/q15-03/reduced.png') })
 })
+
+test('Q15 连续分页即时到达目标页且没有动画积压', async ({ readerApp: { page } }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
+  const mode = page.getByRole('radio', { name: '左右分页' })
+  await mode.press('Enter')
+  await expect(mode).toBeEnabled()
+  await mode.press('Escape')
+  const reader = page.getByTestId('reader-scroll')
+  await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeEnabled()
+  const counter = page.locator('.reader-page-footer span')
+  await expect(counter).toHaveText(/^第 1 \//)
+  await page.screenshot({ path: path.join(root, 'out/q15-04/before.png') })
+  await reader.focus()
+  for (const key of ['PageDown', 'PageUp']) {
+    for (let i = 0; i < 5; i++) await page.keyboard.press(key)
+    expect(await counter.textContent()).toMatch(key === 'PageDown' ? /^第 6 \// : /^第 1 \//)
+    expect(await reader.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
+    await page.screenshot({ path: path.join(root, 'out/q15-04', key + '.png') })
+  }
+})
