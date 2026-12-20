@@ -98,6 +98,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      spellcheck: false,
       webviewTag: false,
     },
   })
@@ -129,7 +130,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
 }
 
 app.whenReady().then(async () => {
-  installSessionSecurity(session.defaultSession)
+  installSessionSecurity(session.defaultSession, trustedRendererLocation)
   const searchSpikeToken = process.env.CONGREAD_SEARCH_SPIKE_TOKEN
   if (process.env.CONGREAD_E2E_MODE === '1' && searchSpikeToken) {
     try {

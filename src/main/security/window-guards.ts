@@ -4,9 +4,25 @@ import { pathToFileURL } from 'node:url'
 import type { TrustedRendererLocation } from '../ipc/trusted-sender'
 
 type GuardedWebContents = Pick<WebContents, 'setWindowOpenHandler' | 'on'>
-type GuardedSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>
+type GuardedSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler' | 'setSpellCheckerEnabled'> & {
+  readonly webRequest: Pick<Session['webRequest'], 'onBeforeRequest'>
+}
 
 const guardedContents = new WeakSet<object>()
+const NETWORK_URL_FILTERS = ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']
+
+function isAllowedNetworkUrl(candidate: string, location?: TrustedRendererLocation): boolean {
+  if (!location?.devServerUrl) return false
+  try {
+    const dev = new URL(location.devServerUrl)
+    const target = new URL(candidate)
+    return (target.protocol === 'http:' || target.protocol === 'https:' ||
+      target.protocol === 'ws:' || target.protocol === 'wss:') &&
+      target.host === dev.host
+  } catch {
+    return false
+  }
+}
 
 function isAllowedInitialUrl(candidate: string, location?: TrustedRendererLocation): boolean {
   if (!location) return false
@@ -36,9 +52,13 @@ export function installWebContentsSecurity(contents: GuardedWebContents, locatio
   })
 }
 
-export function installSessionSecurity(ses: GuardedSession): void {
+export function installSessionSecurity(ses: GuardedSession, location?: TrustedRendererLocation): void {
   ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
+  ses.setSpellCheckerEnabled(false)
+  ses.webRequest.onBeforeRequest({ urls: NETWORK_URL_FILTERS }, (details, callback) => {
+    callback({ cancel: !isAllowedNetworkUrl(details.url, location) })
+  })
 }
 
 export function hardenProductionCsp(html: string): string {

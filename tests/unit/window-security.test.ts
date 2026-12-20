@@ -50,16 +50,65 @@ describe('Q07-02 窗口外跳、导航、WebView、权限与生产 CSP 防护', 
     const ses = {
       setPermissionRequestHandler: vi.fn(),
       setPermissionCheckHandler: vi.fn(),
+      setSpellCheckerEnabled: vi.fn(),
+      webRequest: { onBeforeRequest: vi.fn() },
     }
-    installSessionSecurity(ses as never)
+    installSessionSecurity(ses as never, { mainBundleDirectory: MAIN_DIR, rendererName: 'main_window' })
     expect(ses.setPermissionRequestHandler).toHaveBeenCalledTimes(1)
     expect(ses.setPermissionCheckHandler).toHaveBeenCalledTimes(1)
+    expect(ses.setSpellCheckerEnabled).toHaveBeenCalledExactlyOnceWith(false)
+    expect(ses.webRequest.onBeforeRequest).toHaveBeenCalledTimes(1)
     const reqHandler = ses.setPermissionRequestHandler.mock.calls[0]![0] as (wc: unknown, perm: string, cb: (ok: boolean) => void) => void
     const checkHandler = ses.setPermissionCheckHandler.mock.calls[0]![0] as () => boolean
     const cb = vi.fn()
     reqHandler({}, 'geolocation', cb)
     expect(cb).toHaveBeenCalledWith(false)
     expect(checkHandler()).toBe(false)
+
+    // 生产模式拦截全部 http/https/ws/wss 请求（含拼写检查字典与未授权本机端口）
+    const [filter, onBeforeRequest] = ses.webRequest.onBeforeRequest.mock.calls[0]! as [
+      { urls: string[] },
+      (details: { url: string }, cb: (res: { cancel?: boolean }) => void) => void,
+    ]
+    expect(filter.urls).toEqual(['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'])
+    for (const blocked of [
+      'https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-1.bdic',
+      'https://example.invalid/asset.png',
+      'http://127.0.0.1:9999/leak',
+      'ws://localhost:8080/socket',
+      'wss://example.invalid/ws',
+    ]) {
+      const decision = vi.fn()
+      onBeforeRequest({ url: blocked }, decision)
+      expect(decision).toHaveBeenCalledExactlyOnceWith({ cancel: true })
+    }
+
+    // 开发模式仅放行配置的 Vite devServer host
+    const devSes = {
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+      setSpellCheckerEnabled: vi.fn(),
+      webRequest: { onBeforeRequest: vi.fn() },
+    }
+    installSessionSecurity(devSes as never, {
+      mainBundleDirectory: MAIN_DIR, rendererName: 'main_window', devServerUrl: 'http://localhost:5173',
+    })
+    const devOnBeforeRequest = devSes.webRequest.onBeforeRequest.mock.calls[0]![1] as (
+      details: { url: string }, cb: (res: { cancel?: boolean }) => void,
+    ) => void
+    const allowVite = vi.fn()
+    devOnBeforeRequest({ url: 'http://localhost:5173/main.tsx' }, allowVite)
+    expect(allowVite).toHaveBeenCalledExactlyOnceWith({ cancel: false })
+    const allowHmr = vi.fn()
+    devOnBeforeRequest({ url: 'ws://localhost:5173/' }, allowHmr)
+    expect(allowHmr).toHaveBeenCalledExactlyOnceWith({ cancel: false })
+    const blockOther = vi.fn()
+    devOnBeforeRequest({ url: 'https://example.invalid/' }, blockOther)
+    expect(blockOther).toHaveBeenCalledExactlyOnceWith({ cancel: true })
+
+    const appSource = readFileSync(path.resolve('src/main/app.ts'), 'utf8')
+    expect(appSource).toContain('spellcheck: false')
+    expect(appSource).toContain('webviewTag: false')
   })
 
   it('生产构建收紧 CSP：connect-src 仅保留 self，移除 localhost/127.0.0.1 并补齐 child-src none', () => {
