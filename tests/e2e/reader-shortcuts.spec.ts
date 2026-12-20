@@ -418,3 +418,18 @@ test('Q15 连续滚动时进度条不排队过渡', async ({ readerApp: { page }
   expect(result.transition).toBe('0s')
   expect(result.animations).toBe(0)
 })
+
+test('Q15 减少动态效果时书架卡片即时切换', async ({ readerApp: { page } }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.getByRole('button', { name: '书架', exact: true }).press('Enter')
+  const card = page.locator('.book-card').first()
+  await expect(card).toHaveCSS('transition-property', 'transform')
+  await expect(card).toHaveCSS('transition-duration', '0.16s')
+  await page.screenshot({ path: path.join(root, 'out/q15-03/before.png') })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await card.hover()
+  await expect(card).toHaveCSS('transition-duration', '0s')
+  await expect(card).not.toHaveCSS('transform', 'none')
+  expect(await card.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
+  await page.screenshot({ path: path.join(root, 'out/q15-03/reduced.png') })
+})
