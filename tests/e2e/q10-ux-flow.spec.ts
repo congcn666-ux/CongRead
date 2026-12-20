@@ -231,3 +231,43 @@ test('Q18 高对比度下筛选选中状态独立于键盘焦点', async ({}, in
     await app.close()
   }
 })
+
+test('Q18 模拟跨屏变更像素比例时弹窗与正文焦点不丢失', async ({}, info) => {
+  const { txt, launch } = await setup(info)
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, txt)
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+    await page.getByRole('button', { name: '打开《山海旧录》' }).press('Enter')
+    const reader = page.getByTestId('reader-scroll')
+    await expect(reader).toBeFocused()
+    const session = await page.context().newCDPSession(page)
+    const help = page.getByRole('dialog', { name: '阅读快捷键' })
+    const close = help.getByRole('button', { name: '关闭快捷键说明' })
+    await page.keyboard.press('F1')
+    for (const scale of [1, 1.5, 1]) {
+      const width = Math.round(1200 / scale), height = Math.round(900 / scale)
+      await session.send('Emulation.setDeviceMetricsOverride', {
+        width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: scale, mobile: false,
+      })
+      await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale, 5)
+      await expect(close).toBeFocused()
+      await expect(help).toBeInViewport({ ratio: 1 })
+      await expect(close).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: path.join(root, 'out/q18-04/help-' + scale + '.png') })
+      await page.keyboard.press('Escape')
+      await expect(reader).toBeFocused()
+      await expect(reader.getByText('第一章 星河启航')).toBeInViewport()
+      expect(await reader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.screenshot({ path: path.join(root, 'out/q18-04/text-' + scale + '.png') })
+      await page.keyboard.press('F1')
+    }
+    await session.send('Emulation.clearDeviceMetricsOverride')
+    await session.detach()
+  } finally {
+    await app.close()
+  }
+})
