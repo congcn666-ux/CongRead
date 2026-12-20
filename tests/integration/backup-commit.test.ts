@@ -88,6 +88,15 @@ it.each(['staged', 'database', 'published'])('在 %s 阶段中断，回滚数据
   const original = await local.add('原有内容。')
   const filename = path.join(local.profile, 'books', original.id, 'content.txt')
   const added = await other.add(text)
+  await other.context.library.updateProgress(added.id, 4)
+  other.context.tags.setForBook(added.id, [other.context.tags.create('重试').id])
+  await other.context.annotations.create(other.profile, {
+    bookId: added.id, contentHash: added.contentHash, kind: 'note',
+    start: { schemaVersion: 1, format: 'txt', offset: 4 }, end: { schemaVersion: 1, format: 'txt', offset: 8 },
+    quote: '江南春雨', note: '仅一次',
+  }, () => {})
+  const now = new Date().toISOString()
+  other.db.prepare('INSERT INTO reading_sessions VALUES (?,?,?,?,?,?,?)').run(randomUUID(), added.id, now, now, now, 2, 3)
   const current = await prepare()
   let reached = false
   await expect(commitRestore(current, [], { onPhase: point => {
@@ -101,6 +110,35 @@ it.each(['staged', 'database', 'published'])('在 %s 阶段中断，回滚数据
   expect(await readdir(path.join(local.profile, 'books'))).toEqual([original.id])
   expect(await readFile(filename, 'utf8')).toBe('原有内容。')
   expect(await readdir(path.join(local.profile, 'restore-pending'))).toEqual([])
+  await current.candidate.cleanup()
+  const archive = path.join(local.profile, '测试.congread-backup')
+  const before = await readFile(archive)
+  for (const fresh of [true, false]) {
+    local.connection.close()
+    local.connection.open()
+    local.context.recoverRestores(local.profile)
+    session = await prepareRestoreSession(archive, {
+      userDataPath: local.profile, connection: local.connection, appVersion: '0.3.0',
+    })
+    expect(await commitRestore(session, [])).toEqual({
+      new: fresh ? 1 : 0, duplicate: fresh ? 0 : 1, conflict: 0,
+    })
+    await session.candidate.cleanup()
+    await session.snapshot.cleanup()
+    const db = local.connection.database
+    expect(db.prepare('SELECT count(*) AS n FROM books').get()?.n).toBe(2)
+    for (const table of ['annotations', 'reading_sessions', 'book_tags', 'reading_progress']) {
+      const query = 'SELECT * FROM ' + table + ' WHERE book_id=?'
+      const expected = other.db.prepare(query).all(added.id)
+      expect(expected).toHaveLength(1)
+      expect(db.prepare(query).all(added.id)).toEqual(expected)
+    }
+    expect(await readdir(path.join(local.profile, 'restore-pending'))).toEqual([])
+    expect(await readFile(path.join(local.profile, 'books', added.id, 'content.txt'), 'utf8')).toBe(text)
+    expect(await readFile(filename, 'utf8')).toBe('原有内容。')
+    expect((await readFile(archive)).equals(before)).toBe(true)
+  }
+  await current.snapshot.cleanup()
 })
 
 it('确认期间书库变化则拒绝过期计划，不抹去新增内容', async () => {
