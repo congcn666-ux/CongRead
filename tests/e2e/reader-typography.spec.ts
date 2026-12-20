@@ -353,6 +353,21 @@ test('Q14 中文标点、引号和长英文混排保留原文', async ({}, info)
         await writeFile(path.join(root, 'out/q14-01/fonts.json'), JSON.stringify({ fonts, lines }, null, 2))
         expect(fonts.filter(font => font.glyphCount > 0).length).toBeGreaterThan(1)
       }
+      const spacing = await blocks.evaluateAll(nodes => nodes.map(block => {
+        const style = getComputedStyle(block)
+        const em = parseFloat(style.fontSize)
+        const range = document.createRange()
+        const node = block.firstChild!
+        const offset = node.textContent!.search(/\S/)
+        if (offset < 0) return { indent: 0, gap: parseFloat(style.paddingBottom) / em }
+        range.setStart(node, offset)
+        range.setEnd(node, offset + 1)
+        const indent = (range.getBoundingClientRect().left - block.getBoundingClientRect().left) / em
+        return { indent, gap: parseFloat(style.paddingBottom) / em }
+      }))
+      expect(spacing[0].indent).toBeCloseTo(2, 1)
+      expect(spacing[2].indent).toBe(0)
+      expect(spacing.map(row => row.gap)).toEqual([1, 0, 1, 0, 0])
       await page.screenshot({ path: path.join(root, 'out/q14-01', width + '.png') })
     }
   } finally {
