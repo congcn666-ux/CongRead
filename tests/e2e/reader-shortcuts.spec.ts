@@ -281,6 +281,7 @@ test('按钮和 F11 同步，Esc 逐层关闭帮助、侧栏、全屏和沉浸',
   expect(await native()).toBe(true)
   await page.keyboard.press('Escape')
   await expect.poll(native).toBe(false)
+  await expect(page.locator('.reader-page')).toHaveAttribute('data-fullscreen', 'false')
   await expect(page.locator('.reader-toolbar')).toBeHidden()
   await page.keyboard.press('Escape')
   await expect(enter).toBeVisible()
