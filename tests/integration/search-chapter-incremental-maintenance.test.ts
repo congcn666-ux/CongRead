@@ -293,7 +293,15 @@ it.each(['change', 'shutdown'] as const)('维护增量进入提交后 %s 不会�
       }
     })
     const task = maintenance.enqueue(f.book.id, 'check')
-    await expect.poll(() => tasks.get(task.id)?.finishedAt).not.toBeNull()
+    // subscribe immediately delivers the current snapshot, including fast completions.
+    let unsubscribe: (() => void) | undefined
+    try {
+      await new Promise<void>((resolve) => {
+        unsubscribe = tasks.subscribe((snapshots) => {
+          if (snapshots.some(item => item.id === task.id && item.finishedAt !== null)) resolve()
+        })
+      })
+    } finally { unsubscribe?.() }
     expect(triggered).toBe(true)
     expect(tasks.get(task.id)?.state).toBe(mode === 'change' ? 'failed' : 'succeeded')
     expect(rebuilt).toBe(false)
