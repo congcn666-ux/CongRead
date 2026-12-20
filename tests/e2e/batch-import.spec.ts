@@ -145,6 +145,8 @@ test('首项发布后取消其余书籍，重启时核对未结算条目且不�
     await expect(page.getByRole('button', { name: '关闭结果' })).toBeVisible()
     const books = await page.evaluate(() => window.congRead.listBooks())
     if (!books.ok) throw new Error(books.error.message)
+    await page.screenshot({ path: path.join(root, 'out/q17-01/cancelled.png') })
+    await expect(page.getByRole('region', { name: '批量导入' })).toContainText('已取消导入')
     published = books.value.length
     expect(published).toBeGreaterThan(0)
     expect(published).toBeLessThan(files.length)

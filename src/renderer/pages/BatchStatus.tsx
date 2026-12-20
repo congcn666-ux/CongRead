@@ -29,9 +29,11 @@ export function BatchStatus() {
   }
   const counts = { 成功: 0, 重复: 0, 失败: 0, 已取消: 0 }
   for (const item of items) counts[label(item.code)]++
-  const title = total === null ? finished ? '扫描已停止' : '正在扫描文件夹…'
+  const phase = !finished ? '正在导入' : counts.已取消 ? '已取消导入' : '导入结束'
+  const title = cancelling && !finished ? '正在取消导入…'
+    : total === null ? finished ? '扫描已停止' : '正在扫描文件夹…'
     : total === 0 ? '没有找到可导入的文件'
-    : (finished ? '导入结束' : '正在导入') + ' · ' + items.length + ' / ' + total
+    : phase + ' · ' + items.length + ' / ' + total
   return (
     <section className="batch-status" aria-label="批量导入">
       <header>
