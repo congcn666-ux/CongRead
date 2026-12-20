@@ -19,6 +19,7 @@ import {
   calculatePdfReadingPercentage,
   computeContinuousScrollTopForLocator,
   extractNormalizedYFromScroll,
+  updateBoundedPageTextSample,
 } from './locator'
 import {
   clampPdfScale,
@@ -417,9 +418,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   callbacksRef.current = { onPageChange, onLocatorChange, onZoomChange, onDisplayModeChange, onTextLayerStateChange }
 
   const handlePageTextExtracted = useCallback((pageIndex: number, hasText: boolean, text: string) => {
-    const previousText = pageTextSamplesRef.current.get(pageIndex)
-    if (previousText !== text) {
-      pageTextSamplesRef.current.set(pageIndex, text)
+    if (updateBoundedPageTextSample(pageTextSamplesRef.current, pageIndex, text)) {
       setTextSampleVersion(v => v + 1)
     }
     setPageTextPresence(prev => {

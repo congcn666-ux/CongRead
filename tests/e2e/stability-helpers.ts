@@ -90,7 +90,7 @@ export async function captureMainSample(app: ElectronApplication): Promise<Stabi
   })
 }
 
-export async function startMainSampler(app: ElectronApplication, intervalMs = STABILITY_CONFIG.sampleIntervalMs) {
+export async function startMainSampler(app: ElectronApplication, intervalMs: number = STABILITY_CONFIG.sampleIntervalMs) {
   return app.evaluateHandle(({ app: electronApp, BrowserWindow, powerMonitor }, stepMs) => {
     const samples: StabilitySample[] = []
     const collect = () => {
@@ -125,7 +125,7 @@ export async function startMainSampler(app: ElectronApplication, intervalMs = ST
   }, intervalMs)
 }
 
-export async function waitForBackgroundIdle(page: Page, settleMs = STABILITY_CONFIG.settleDurationMs): Promise<RendererResourceSnapshot> {
+export async function waitForBackgroundIdle(page: Page, settleMs: number = STABILITY_CONFIG.settleDurationMs): Promise<RendererResourceSnapshot> {
   return page.evaluate(async (requiredIdleMs) => {
     let idleSince = 0
     let lastCount = 0

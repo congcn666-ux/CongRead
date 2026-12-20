@@ -4,6 +4,8 @@ import { clampPdfPageIndex, PDF_PAGE_GAP, type PdfContinuousLayout } from './vie
 
 export const MAX_PDF_QUOTE_EXACT = 200
 export const MAX_PDF_QUOTE_CONTEXT = 64
+export const MAX_PDF_PAGE_TEXT_SAMPLES = 24
+export const MAX_PDF_PAGE_TEXT_SAMPLE_CHARS = 256
 const DEFAULT_PROGRESS_QUOTE_LENGTH = 64
 
 function clamp01(value: number): number {
@@ -13,6 +15,32 @@ function clamp01(value: number): number {
 
 function normalizeSnippet(raw: string, maxLength: number): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, maxLength).replace(/[\ud800-\udbff]$/, '').trim()
+}
+
+export function updateBoundedPageTextSample(
+  cache: Map<number, string>,
+  pageIndex: number,
+  rawText: string,
+  maxEntries = MAX_PDF_PAGE_TEXT_SAMPLES,
+  maxChars = MAX_PDF_PAGE_TEXT_SAMPLE_CHARS,
+): boolean {
+  const excerpt = normalizeSnippet(rawText, maxChars)
+  const previous = cache.get(pageIndex)
+  if (previous === excerpt) {
+    if (previous !== undefined) {
+      cache.delete(pageIndex)
+      cache.set(pageIndex, previous)
+    }
+    return false
+  }
+  cache.delete(pageIndex)
+  cache.set(pageIndex, excerpt)
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+  return true
 }
 
 export function buildPdfQuoteFromText(

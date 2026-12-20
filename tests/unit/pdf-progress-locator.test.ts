@@ -9,6 +9,7 @@ import {
   computeContinuousScrollTopForLocator,
   extractNormalizedYFromScroll,
   relocatePdfLocator,
+  updateBoundedPageTextSample,
 } from '../../src/renderer/features/pdf/locator'
 import { computeContinuousPageLayout } from '../../src/renderer/features/pdf/view-state'
 
@@ -83,5 +84,27 @@ describe('F21-08 PDF Locator 构造、归一化坐标、Quote 与重定位', () 
     expect(clamped.clamped).toBe(true)
     expect(clamped.locator.pageIndex).toBe(4)
     expect(clamped.quoteMatched).toBe(true)
+  })
+
+  it('Q08-02 页文本采样缓存按 LRU 与字符长度双重封顶，不因长文档持续滚动无限增长', () => {
+    const cache = new Map<number, string>()
+    const longPage = '海风翻动书页 '.repeat(400) + '🌊'
+    for (let page = 0; page < 40; page += 1) {
+      expect(updateBoundedPageTextSample(cache, page, `Page ${page} ${longPage}`, 24, 256)).toBe(true)
+    }
+    expect(cache.size).toBe(24)
+    expect(cache.has(0)).toBe(false)
+    expect(cache.has(15)).toBe(false)
+    expect(cache.has(16)).toBe(true)
+    expect(cache.has(39)).toBe(true)
+    for (const excerpt of cache.values()) {
+      expect(excerpt.length).toBeLessThanOrEqual(256)
+    }
+    // 相同归一化摘录再次写入返回 false，避免触发多余重渲染
+    expect(updateBoundedPageTextSample(cache, 39, `Page 39   ${longPage}`, 24, 256)).toBe(false)
+    // 截断边界不会劈开 UTF-16 代理对
+    const edge = new Map<number, string>()
+    updateBoundedPageTextSample(edge, 0, `${'a'.repeat(255)}🌊尾`, 24, 256)
+    expect(edge.get(0)).toBe('a'.repeat(255))
   })
 })
