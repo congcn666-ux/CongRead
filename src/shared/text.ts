@@ -6,6 +6,10 @@ export function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/g, '\n')
 }
 
+export function foldAscii(text: string): string {
+  return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+}
+
 export function isProbablyReadableText(text: string): boolean {
   if (text.includes('\u0000')) return false
   let controls = 0

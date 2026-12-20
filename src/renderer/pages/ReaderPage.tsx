@@ -6,7 +6,7 @@ import { memo, useImperativeHandle, type Ref, useCallback, useEffect, useLayoutE
 import { useShallow } from 'zustand/shallow'
 import type { ChapterItem } from '../../shared/chapters/contracts'
 import type { AnnotationRecord } from '../../shared/ipc/contracts'
-import { createTxtLocator, createEpubLocator, createPdfLocator, type EpubLocator, type Locator, type PdfLocator } from '../../shared/locator'
+import { createTxtLocator, createPdfLocator, type EpubLocator, type Locator, type PdfLocator } from '../../shared/locator'
 import type { BookContent, Result, SourceEncoding } from '../../shared/models'
 import type { EncodingSwitchResult } from '../../shared/encoding'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize, resolveEffectiveReadingMode } from '../../shared/models'
@@ -37,10 +37,20 @@ import { TypographyPanel } from '../features/typography/TypographyPanel'
 import { resolveTypographyDraft, type TypographyDraft } from '../features/typography/typography-draft'
 import type { CaptureSearchNavigation } from '../features/search/useBookSearch'
 import type { ChapterPositionSource } from '../features/chapters/useCurrentChapter'
+import {
+  resolveEpubAnnotationLocator,
+  resolvePdfAnnotationLocator,
+  resolveReaderLaunchState,
+  resolveTxtBookmarkOffset,
+  verifyReaderSearchHit,
+  type ResolvedEpubLaunch,
+} from '../features/reading-session/launch-resolution'
+import {
+  buildProgressUpdateInput,
+  ReaderProgressController,
+} from '../features/reading-session/progress-controller'
 import { setCloseFlush } from '../services/close-coordinator'
-import { useAppStore, type ReaderLaunchTarget } from '../stores/app-store'
-
-const SAVE_DELAY_MS = 1_500
+import { useAppStore } from '../stores/app-store'
 
 function quoteFontFamily(fontFamily: string): string {
   const escaped = fontFamily.replace(/["\\\u0000-\u001f\u007f]/g, (character) => '\\' + character.charCodeAt(0).toString(16) + ' ')
@@ -114,7 +124,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const pendingPdfLocatorRef = useRef<PdfLocator | null>(null)
   const pendingPdfPercentageRef = useRef(0)
   const initialPdfLocatorRef = useRef<PdfLocator | undefined>(undefined)
-  const initialEpubLaunchRef = useRef<{ locator?: EpubLocator; searchHit?: { spineIndex: number; keyword: string } } | null>(null)
+  const initialEpubLaunchRef = useRef<ResolvedEpubLaunch | null>(null)
   const [activeEpubSpine, setActiveEpubSpine] = useState(0)
   const [activePdfPage, setActivePdfPage] = useState(0)
   const [pdfSummary, setPdfSummary] = useState<PdfSummary | null>(null)
@@ -122,7 +132,6 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const [pdfSearchHighlight, setPdfSearchHighlight] = useState<PdfSearchHighlight | null>(null)
   const [pdfTextIndex, setPdfTextIndex] = useState<{ readonly key: string; readonly index: PdfDocumentTextIndex } | null>(null)
   const [encodingRevision, setEncodingRevision] = useState(0)
-  const switchingEncoding = useRef(false)
   const [loading, setLoading] = useState(true)
   const [openError, setOpenError] = useState<{ code: string; message: string } | null>(null)
   const [readingPercentage, setReadingPercentage] = useState(0)
@@ -158,12 +167,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const initialAnchorRef = useRef(0)
   const pendingAnchorRef = useRef(0)
   const scrollRevisionRef = useRef(0)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const activeBookRef = useRef(selectedBookId)
-  activeBookRef.current = selectedBookId
-  const loadedBookRef = useRef<string | null>(null)
-  const sessionRevisionRef = useRef(0)
-  const saveRevisionRef = useRef(0)
+  const progressCallbacksRef = useRef({ updateBook, setError })
+  progressCallbacksRef.current = { updateBook, setError }
+  const progressControllerRef = useRef<ReaderProgressController | null>(null)
+  if (!progressControllerRef.current) {
+    progressControllerRef.current = new ReaderProgressController({
+      persist: (input) => window.congRead.updateProgress(input),
+      onSaved: (book) => progressCallbacksRef.current.updateBook(book),
+      onError: (message) => progressCallbacksRef.current.setError(message),
+    })
+  }
+  const progressController = progressControllerRef.current
+  progressController.setActiveBook(selectedBookId)
   const exactAnchorRef = useRef(false)
   const programmaticTopRef = useRef(0)
   const reflowRevisionRef = useRef<number | null>(null)
@@ -175,17 +190,21 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     for (const listener of chapterPositionListeners.current) listener()
   }, [])
   const chapterPositionSource = useMemo<ChapterPositionSource>(() => ({
-    getSnapshot: () => loadedBookRef.current && loadedBookRef.current === activeBookRef.current && contentHashRef.current
-      ? { bookId: loadedBookRef.current, contentHash: contentHashRef.current, offset: pendingAnchorRef.current,
-        session: sessionRevisionRef.current, scrollRevision: scrollRevisionRef.current } : null,
-    isCurrent: (position) => loadedBookRef.current === position.bookId && activeBookRef.current === position.bookId &&
-      contentHashRef.current === position.contentHash && sessionRevisionRef.current === position.session &&
+    getSnapshot: () => {
+      const loadedBookId = progressController.getLoadedBookId()
+      return loadedBookId && progressController.isCurrentBookLoaded(loadedBookId) && contentHashRef.current
+        ? { bookId: loadedBookId, contentHash: contentHashRef.current, offset: pendingAnchorRef.current,
+          session: progressController.getSessionRevision(), scrollRevision: scrollRevisionRef.current } : null
+    },
+    isCurrent: (position) => progressController.isCurrentBookLoaded(position.bookId) &&
+      contentHashRef.current === position.contentHash &&
+      progressController.isCurrentSession(position.bookId, position.session) &&
       scrollRevisionRef.current === position.scrollRevision && pendingAnchorRef.current === position.offset,
     subscribe: (listener) => {
       chapterPositionListeners.current.add(listener)
       return () => { chapterPositionListeners.current.delete(listener) }
     },
-  }), [])
+  }), [progressController])
 
   const blocks = useMemo(() => splitTextIntoBlocks(content?.text ?? ''), [content?.text])
   const virtualizer = useVirtualizer({
@@ -232,48 +251,33 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     typography.contentWidth, typography.textAlign, virtualItems, scheduleSearchHighlights,
   ])
 
-  const saveProgress = useCallback(async (pdfTarget?: PdfLocator) => {
-    if (switchingEncoding.current || !selectedBookId || loadedBookRef.current !== selectedBookId || activeBookRef.current !== selectedBookId) return
-    const session = sessionRevisionRef.current
-    const saveRevision = ++saveRevisionRef.current
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-    const currentEpub = contentRef.current?.epub
-    const currentPdf = contentRef.current?.pdf
-    const epubLocator = currentEpub ? pendingEpubLocatorRef.current : null
-    // React 尚未提交跳转时，视图句柄仍返回上一页。
-    const pdfLocator = currentPdf ? (pdfTarget ?? pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current) : null
-    const result = await window.congRead.updateProgress(
-      epubLocator
-        ? { bookId: selectedBookId, anchorOffset: 0, locator: epubLocator, percentage: pendingEpubPercentageRef.current }
-        : pdfLocator
-          ? { bookId: selectedBookId, anchorOffset: 0, locator: pdfLocator, percentage: pendingPdfPercentageRef.current }
-          : { bookId: selectedBookId, anchorOffset: pendingAnchorRef.current },
-    )
-    if (activeBookRef.current !== selectedBookId || sessionRevisionRef.current !== session || saveRevisionRef.current !== saveRevision) return
-    if (result.ok) updateBook(result.value)
-    else setError(result.error.message)
-  }, [selectedBookId, setError, updateBook])
+  const saveProgress = useCallback((pdfTarget?: PdfLocator) => {
+    if (!selectedBookId) return Promise.resolve()
+    return progressController.flush(selectedBookId, () => buildProgressUpdateInput(selectedBookId, contentRef.current, {
+      txtAnchor: pendingAnchorRef.current,
+      epubLocator: pendingEpubLocatorRef.current,
+      epubPercentage: pendingEpubPercentageRef.current,
+      // React 尚未提交跳转时，视图句柄仍返回上一页。
+      pdfLocator: pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current,
+      pdfPercentage: pendingPdfPercentageRef.current,
+      pdfOverride: pdfTarget,
+    }))
+  }, [progressController, selectedBookId])
 
   const scheduleSave = useCallback(() => {
-    if (saveTimerRef.current) return
-    saveTimerRef.current = setTimeout(() => void saveProgress(), SAVE_DELAY_MS)
-  }, [saveProgress])
+    progressController.scheduleSave(() => saveProgress())
+  }, [progressController, saveProgress])
 
   useEffect(() => {
     let active = true
     if (!selectedBookId) return
-    ++sessionRevisionRef.current
+    const { isEncodingSwitch } = progressController.beginLoad()
     ++scrollRevisionRef.current
-    loadedBookRef.current = null
     contentHashRef.current = null
     publishChapterPosition()
     exactAnchorRef.current = false
     reflowRevisionRef.current = null
     pendingLineRef.current = null
-    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     setContent(null)
     setOpenError(null)
     setAnnotationTarget(null)
@@ -281,61 +285,27 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     setPdfDocument(null)
     setPdfSearchHighlight(null)
     setPdfTextIndex(null)
-    const isEncodingSwitch = switchingEncoding.current
     if (!isEncodingSwitch) setPanel(null)
-    switchingEncoding.current = false
     setLoading(true)
 
-    const applyLoaded = (bookContent: BookContent, target: ReaderLaunchTarget | null) => {
-      let anchor = bookContent.book.progress.anchorOffset
-      let nextPanel: 'bookmarks' | 'annotations' | null = null
-      let nextAnnotationTarget: AnnotationPanelTarget | null = null
-      let notice: string | null = null
-
-      if (bookContent.epub) {
-        const defaultLocator = createEpubLocator(bookContent.epub.chapters[0]?.rootCfi ?? 'epubcfi(/6/2!/4)', 0)
-        const savedLocator = bookContent.book.progress.locator?.format === 'epub'
-          ? bookContent.book.progress.locator
-          : defaultLocator
-        let initialLocator = savedLocator
-        let searchHit: { spineIndex: number; keyword: string } | undefined
-        if (target && target.bookId === bookContent.book.id) {
-          const epubTarget = target.locator.format === 'epub' ? target.locator : null
-          const validSpine = epubTarget !== null && epubTarget.spineIndex < bookContent.epub.chapters.length
-          const orphaned = target.sourceId.startsWith('orphan:')
-          if (target.field === 'body' && validSpine && epubTarget) {
-            initialLocator = epubTarget
-            searchHit = { spineIndex: epubTarget.spineIndex, keyword: target.matchedText }
-          } else if (target.field === 'chapter' && validSpine && epubTarget) {
-            initialLocator = epubTarget
-          } else if (target.field === 'bookmark') {
-            nextPanel = 'bookmarks'
-            if (!orphaned && validSpine && epubTarget) initialLocator = epubTarget
-            else notice = '该书签对应的原文位置已失效，已为你打开书签列表。'
-          } else if (target.field === 'note') {
-            nextPanel = 'annotations'
-            nextAnnotationTarget = { offset: 0, matchedText: target.matchedText, orphaned: orphaned || !validSpine }
-            if (!orphaned && validSpine && epubTarget) initialLocator = epubTarget
-          }
-        }
-        pendingEpubLocatorRef.current = initialLocator
-        pendingEpubPercentageRef.current = bookContent.book.progress.percentage
-        initialEpubLaunchRef.current = { locator: initialLocator, searchHit }
-        setActiveEpubSpine(initialLocator.spineIndex)
-      } else if (bookContent.pdf) {
+    const applyLoaded = (bookContent: BookContent, target: ReturnType<ReturnType<typeof useAppStore.getState>['consumePreloadedBook']>['target']) => {
+      const resolved = resolveReaderLaunchState(bookContent, target)
+      if (resolved.epub) {
+        pendingEpubLocatorRef.current = resolved.epub.locator
+        pendingEpubPercentageRef.current = resolved.epub.percentage
+        initialEpubLaunchRef.current = resolved.epub.launch
+        setActiveEpubSpine(resolved.epub.locator.spineIndex)
+        pendingPdfLocatorRef.current = null
+        pendingPdfPercentageRef.current = 0
+        initialPdfLocatorRef.current = undefined
+      } else if (resolved.pdf) {
         pendingEpubLocatorRef.current = null
         pendingEpubPercentageRef.current = 0
         initialEpubLaunchRef.current = null
-        const savedPdf = bookContent.book.progress.locator?.format === 'pdf'
-          ? bookContent.book.progress.locator
-          : createPdfLocator(0)
-        const targetPdf = target && target.bookId === bookContent.book.id && target.locator.format === 'pdf'
-          ? target.locator
-          : savedPdf
-        pendingPdfLocatorRef.current = targetPdf
-        pendingPdfPercentageRef.current = bookContent.book.progress.percentage
-        initialPdfLocatorRef.current = targetPdf
-        setActivePdfPage(targetPdf.pageIndex)
+        pendingPdfLocatorRef.current = resolved.pdf.locator
+        pendingPdfPercentageRef.current = resolved.pdf.percentage
+        initialPdfLocatorRef.current = resolved.pdf.locator
+        setActivePdfPage(resolved.pdf.locator.pageIndex)
       } else {
         pendingEpubLocatorRef.current = null
         pendingEpubPercentageRef.current = 0
@@ -345,54 +315,15 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         initialPdfLocatorRef.current = undefined
       }
 
-      if (!bookContent.epub && !bookContent.pdf && target && target.bookId === bookContent.book.id) {
-        const fold = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase())
-        const offset = target.locator.format === 'txt' ? target.locator.offset : -1
-        const inRange = Number.isSafeInteger(offset) && offset >= 0 && offset <= bookContent.text.length
-        const orphaned = target.sourceId.startsWith('orphan:')
-
-        if (target.field === 'body') {
-          const end = offset + target.matchLength
-          if (inRange && end <= bookContent.text.length &&
-            fold(bookContent.text.slice(offset, end)) === fold(target.matchedText)) {
-            anchor = offset
-          } else {
-            notice = '该搜索结果对应的正文位置已失效，已为你打开书籍。'
-          }
-        } else if (target.field === 'chapter') {
-          if (inRange) anchor = offset
-          else notice = '该搜索结果对应的章节位置已失效，已为你打开书籍。'
-        } else if (target.field === 'bookmark') {
-          nextPanel = 'bookmarks'
-          if (orphaned || !inRange) {
-            notice = '该书签对应的原文位置已失效，已为你打开书签列表。'
-          } else {
-            anchor = offset
-          }
-        } else if (target.field === 'note') {
-          nextPanel = 'annotations'
-          nextAnnotationTarget = {
-            offset: inRange ? offset : 0,
-            matchedText: target.matchedText,
-            orphaned: orphaned || !inRange,
-          }
-          if (!orphaned && inRange) anchor = offset
-        }
-      }
-
-      initialAnchorRef.current = anchor
-      pendingAnchorRef.current = anchor
-      loadedBookRef.current = selectedBookId
+      initialAnchorRef.current = resolved.anchor
+      pendingAnchorRef.current = resolved.anchor
+      progressController.markLoaded(selectedBookId)
       contentHashRef.current = bookContent.book.contentHash
       publishChapterPosition()
-      setReadingPercentage(bookContent.epub || bookContent.pdf
-        ? bookContent.book.progress.percentage
-        : anchor === bookContent.book.progress.anchorOffset
-          ? bookContent.book.progress.percentage
-          : Math.round(anchor / Math.max(1, bookContent.text.length) * 1000) / 10)
-      setAnnotationTarget(nextAnnotationTarget)
-      if (nextPanel) setPanel(nextPanel)
-      if (notice) setError(notice)
+      setReadingPercentage(resolved.readingPercentage)
+      setAnnotationTarget(resolved.annotationTarget)
+      if (resolved.panel) setPanel(resolved.panel)
+      if (resolved.notice) setError(resolved.notice)
       setContent(bookContent)
       setLoading(false)
     }
@@ -414,19 +345,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     }
     return () => {
       active = false
-      ++sessionRevisionRef.current
-      loadedBookRef.current = null
+      progressController.endLoadEffect()
       contentHashRef.current = null
       publishChapterPosition()
       if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     }
-  }, [selectedBookId, encodingRevision, setError, publishChapterPosition])
+  }, [selectedBookId, encodingRevision, progressController, setError, publishChapterPosition])
 
   // Keep a UTF-16 anchor until real input. Scroll events emitted by virtualizer
   // measurement/corrections must not turn an indented chapter into its line start.
   const positionAt = useCallback((anchor: number, revision: number, onStable?: () => void) => {
     const bookId = selectedBookId
-    const session = sessionRevisionRef.current
+    const session = progressController.getSessionRevision()
     const index = findBlockIndexForOffset(blocks, anchor)
     const block = blocks[index]
     pendingLineRef.current = null
@@ -436,7 +366,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     let attempts = 0
     let previousTop: number | null = null
     const refine = () => {
-      if (activeBookRef.current !== bookId || sessionRevisionRef.current !== session || scrollRevisionRef.current !== revision || !exactAnchorRef.current) return
+      if (!progressController.isCurrentSession(bookId, session) || scrollRevisionRef.current !== revision || !exactAnchorRef.current) return
       const scroll = scrollElementRef.current
       const paragraph = scroll?.querySelector<HTMLParagraphElement>(`[data-index="${index}"]`)
       let stable = false
@@ -467,7 +397,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     }
     if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current)
     positionFrameRef.current = requestAnimationFrame(refine)
-  }, [blocks, selectedBookId, virtualizer])
+  }, [blocks, progressController, selectedBookId, virtualizer])
 
   useEffect(() => {
     if (!content?.epub || content.book.id !== selectedBookId) return
@@ -475,7 +405,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     if (!launch) return
     const revision = scrollRevisionRef.current
     const frame = requestAnimationFrame(() => {
-      if (scrollRevisionRef.current !== revision || activeBookRef.current !== content.book.id) return
+      if (scrollRevisionRef.current !== revision || progressController.getActiveBookId() !== content.book.id) return
       if (launch.searchHit) {
         epubViewRef.current?.scrollToSearchHit(launch.searchHit.spineIndex, launch.searchHit.keyword)
       } else if (launch.locator && (launch.locator.spineIndex > 0 || launch.locator.cfi !== 'epubcfi(/6/2!/4)')) {
@@ -483,7 +413,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [content, selectedBookId])
+  }, [content, progressController, selectedBookId])
 
   useEffect(() => {
     if (!content || content.epub || content.pdf || blocks.length === 0) return
@@ -492,12 +422,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const index = findBlockIndexForOffset(blocks, anchor)
     const revision = scrollRevisionRef.current
     const frame = requestAnimationFrame(() => {
-      if (scrollRevisionRef.current !== revision || activeBookRef.current !== content.book.id) return
+      if (scrollRevisionRef.current !== revision || progressController.getActiveBookId() !== content.book.id) return
       if (anchor !== blocks[index].startOffset) positionAt(anchor, revision)
       else virtualizer.scrollToIndex(index, { align: 'start' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [blocks, content, virtualizer, selectedBookId, positionAt])
+  }, [blocks, content, virtualizer, progressController, selectedBookId, positionAt])
 
   const lastLayout = useRef({ content: visibleContent, isPaged })
   const captureModeAnchor = () => {
@@ -655,12 +585,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       window.removeEventListener('blur', flush)
       window.removeEventListener('beforeunload', flush)
       document.removeEventListener('visibilitychange', onVisibilityChange)
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
-      }
+      progressController.dispose()
     }
-  }, [saveProgress])
+  }, [progressController, saveProgress])
 
   useEffect(() => setCloseFlush(async () => {
     await Promise.all([saveProgress(), endReadingActivity()])
@@ -820,37 +747,33 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   }
   const closeTypography = () => closePanel(typographyTriggerRef.current)
 
-  const changeEncoding = async (encoding: SourceEncoding, signal: AbortSignal, revision?: string): Promise<Result<EncodingSwitchResult>> => {
+  const changeEncoding = (encoding: SourceEncoding, signal: AbortSignal, revision?: string): Promise<Result<EncodingSwitchResult>> => {
     const id = content!.book.id
     const cancel = () => { void window.congRead.cancelEncoding(id).catch(() => undefined) }
-    switchingEncoding.current = true
-    ++saveRevisionRef.current
-    let applied = false
-    try {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
+    return progressController.runWithEncodingSwitchGuard(id, async () => {
+      try {
+        const offset = pendingAnchorRef.current
+        const saved = useAppStore.getState().books.find(book => book.id === id)
+        if (offset !== saved?.progress.anchorOffset) {
+          const progress = await window.congRead.updateProgress({ bookId: id, anchorOffset: offset })
+          if (!progress.ok) return { applied: false, value: progress }
+          updateBook(progress.value)
+        }
+        if (signal.aborted) {
+          return { applied: false, value: { ok: false, error: { code: 'CANCELLED', message: '已取消编码切换。' } } }
+        }
+        signal.addEventListener('abort', cancel, { once: true })
+        const result = await window.congRead.switchEncoding(id, encoding, revision)
+        if (result.ok && result.value.state === 'applied' && progressController.getActiveBookId() === id) {
+          updateBook(result.value.book)
+          setEncodingRevision(value => value + 1)
+          return { applied: true, value: result }
+        }
+        return { applied: false, value: result }
+      } finally {
+        signal.removeEventListener('abort', cancel)
       }
-      const offset = pendingAnchorRef.current
-      const saved = useAppStore.getState().books.find(book => book.id === id)
-      if (offset !== saved?.progress.anchorOffset) {
-        const progress = await window.congRead.updateProgress({ bookId: id, anchorOffset: offset })
-        if (!progress.ok) return progress
-        updateBook(progress.value)
-      }
-      if (signal.aborted) return { ok: false, error: { code: 'CANCELLED', message: '已取消编码切换。' } }
-      signal.addEventListener('abort', cancel, { once: true })
-      const result = await window.congRead.switchEncoding(id, encoding, revision)
-      if (result.ok && result.value.state === 'applied' && activeBookRef.current === id) {
-        applied = true
-        updateBook(result.value.book)
-        setEncodingRevision(value => value + 1)
-      }
-      return result
-    } finally {
-      signal.removeEventListener('abort', cancel)
-      if (!applied) switchingEncoding.current = false
-    }
+    })
   }
 
   const openPanel = (next: NonNullable<typeof panel>) => {
@@ -952,29 +875,19 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const session = searchSessionRef.current
     return (hit, freshHash, keyword, isIntentCurrent) => {
       if (!isIntentCurrent() || searchSessionRef.current !== session || !chapterPositionSource.isCurrent(position)) return 'superseded'
-      if (freshHash !== position.contentHash || hit.bookId !== position.bookId || hit.field !== 'body' ||
-        hit.matchLength !== keyword.length) return 'mismatch'
-      if (content.epub) {
-        if (hit.locator.format !== 'epub' || hit.locator.spineIndex >= content.epub.chapters.length) return 'mismatch'
-        const chapter = content.epub.chapters[hit.locator.spineIndex]!
-        const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-        if (!fold(chapter.visibleText).includes(fold(keyword))) return 'mismatch'
-        const moved = epubViewRef.current?.scrollToSearchHit(hit.locator.spineIndex, keyword, hit.matchOffset) ?? false
+      const verified = verifyReaderSearchHit(content, hit, freshHash, position.bookId, position.contentHash, keyword)
+      if (verified.kind === 'mismatch') return 'mismatch'
+      if (verified.kind === 'epub') {
+        const moved = epubViewRef.current?.scrollToSearchHit(verified.spineIndex, keyword, hit.matchOffset) ?? false
         if (!moved) return 'mismatch'
-        const total = Math.max(1, content.epub.chapters.length)
         // scrollToSearchHit publishes the exact match CFI synchronously.
-        pendingEpubPercentageRef.current = Math.round((hit.locator.spineIndex / total) * 10_000) / 100
-        setReadingPercentage(pendingEpubPercentageRef.current)
-        setActiveEpubSpine(hit.locator.spineIndex)
+        pendingEpubPercentageRef.current = verified.percentage
+        setReadingPercentage(verified.percentage)
+        setActiveEpubSpine(verified.spineIndex)
         void saveProgress()
         return 'moved'
       }
-      if (hit.locator.format !== 'txt') return 'mismatch'
-      const offset = hit.locator.offset, end = offset + hit.matchLength
-      if (!Number.isSafeInteger(offset) || offset < 0 || end > content.text.length) return 'mismatch'
-      const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-      if (fold(content.text.slice(offset, end)) !== fold(keyword)) return 'mismatch'
-      void moveToOffset(offset, content.text.length)
+      void moveToOffset(verified.offset, content.text.length)
       return 'moved'
     }
   }
@@ -985,7 +898,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     const scrollRevision = scrollRevisionRef.current
     const response = await window.congRead.chapters.locate({ schemaVersion: 1, bookId: content.book.id,
       revision, contentHash: content.book.contentHash, locator: item.start })
-    if (!current() || activeBookRef.current !== bookId || scrollRevisionRef.current !== scrollRevision) return null
+    if (!current() || progressController.getActiveBookId() !== bookId || scrollRevisionRef.current !== scrollRevision) return null
     if (!response.ok) return response.error.code === 'CONFLICT' ? 'conflict' : response.error.message
     if (response.value.chapter?.id !== item.id) return 'conflict'
     await moveToOffset(item.start.offset, content.text.length)
@@ -996,10 +909,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     ++searchSessionRef.current
     stopSearchHighlights()
     setPdfSearchHighlight(null)
-    const session = sessionRevisionRef.current
+    const session = progressController.getSessionRevision()
     const bookId = selectedBookId
     await Promise.all([saveProgress(), endReadingActivity()])
-    if (activeBookRef.current === bookId && sessionRevisionRef.current === session) await returnToLibrary()
+    if (progressController.isCurrentSession(bookId, session)) await returnToLibrary()
   }
 
   if (loading || (content && content.book.id !== selectedBookId)) {
@@ -1020,25 +933,18 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     )
   }
 
-  const epubAnnotationLocator = ({ bookId, start, orphaned }: AnnotationRecord): Locator | null => {
-    if (!content.epub || orphaned || bookId !== content.book.id || start.format !== 'epub') return null
-    return start.spineIndex < content.epub.chapters.length ? start : null
-  }
+  const epubAnnotationLocator = (record: AnnotationRecord): Locator | null =>
+    resolveEpubAnnotationLocator(content, record)
 
-  const pdfAnnotationLocator = ({ bookId, start, orphaned }: AnnotationRecord): Locator | null => {
-    if (!content.pdf || orphaned || bookId !== content.book.id || start.format !== 'pdf') return null
+  const pdfAnnotationLocator = (record: AnnotationRecord): Locator | null => {
     const pageCount = pdfViewRef.current?.getPageCount() ?? pdfSummary?.pageCount ?? 0
-    return pageCount <= 0 || start.pageIndex < pageCount ? start : null
+    return resolvePdfAnnotationLocator(content, record, pageCount)
   }
 
   const pdfBookKey = `${content.book.id}:${content.book.contentHash}`
   const cachedPdfIndex = pdfTextIndex?.key === pdfBookKey ? pdfTextIndex.index : null
 
-  const bookmarkOffset = ({ bookId, start, orphaned }: AnnotationRecord) => {
-    if (orphaned || bookId !== content.book.id || start.format !== 'txt' || start.offset > content.text.length) return null
-    if (start.quote && !content.text.startsWith(start.quote.exact, start.offset)) return null
-    return start.offset
-  }
+  const bookmarkOffset = (record: AnnotationRecord) => resolveTxtBookmarkOffset(content, record)
 
   const contentStyle = {
     ...(content.epub ? {} : { height: `${virtualizer.getTotalSize()}px` }),
