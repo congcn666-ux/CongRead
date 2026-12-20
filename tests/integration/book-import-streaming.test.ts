@@ -54,6 +54,53 @@ describe('真实文件的流式导入与去重', () => {
     expect((await actualFiles.readFile(filePath)).equals(bytes)).toBe(true)
   }, 15000)
 
+  it.each(['utf-8', 'gb18030'] as const)('%s 在真实 64 KiB 边界拆开四字节字符与 CRLF 后保持正文一致', async encoding => {
+    const block = 64 * 1024
+    const raw = 'a'.repeat(block - 2) + '🌊' + 'b'.repeat(block - 3) + '\r\n岸边\r'
+    const bytes = iconv.encode(raw, encoding)
+    expect(bytes[block * 2 - 1]).toBe(13)
+    await files.writeFile(filePath, bytes)
+    const book = await service.import(filePath)
+    const expected = raw.replace(/\r\n?/g, '\n')
+    expect(book.contentLength).toBe(expected.length)
+    expect(book.contentHash).toBe(createHash('sha256').update(expected).digest('hex'))
+    expect((await service.read(book.id)).text).toBe(expected)
+    expect((await files.readFile(path.join(userData, 'books', book.id, 'source.bin'))).equals(bytes)).toBe(true)
+  })
+
+  it('已写入首块副本时取消，清理暂存并允许原文件重试', async () => {
+    const body = 'a'.repeat(65535) + '🌊海岸\r\n' + '夜'.repeat(65536)
+    await files.writeFile(filePath, body)
+    const controller = new AbortController()
+    const original = TxtFormatAdapter.prototype.import
+    let written = 0
+    vi.spyOn(TxtFormatAdapter.prototype, 'import').mockImplementationOnce(function (this: TxtFormatAdapter, source, context) {
+      let pass = 0
+      return original.call(this, {
+        ...source,
+        async *readChunks(signal) {
+          pass++
+          for await (const bytes of source.readChunks!(signal)) {
+            yield bytes
+            if (pass === 2) {
+              written = (await files.stat(path.join(context.temporaryDirectory, 'source.bin'))).size
+              controller.abort()
+              return
+            }
+          }
+        },
+      }, context)
+    })
+    service = new BookImportService(userData, library)
+    await expect(service.import(filePath, { signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(written).toBe(65536)
+    expect(await library.list()).toEqual([])
+    expect(await files.readdir(path.join(userData, 'books'))).toEqual([])
+    expect(await files.readFile(filePath, 'utf8')).toBe(body)
+    const book = await service.import(filePath)
+    expect((await service.read(book.id)).text).toBe(body.replace('\r\n', '\n'))
+  })
+
   it('跨编码、BOM、换行和文件名的重复在调用解析器/创建目录前被拒绝', async () => {
     await files.writeFile(filePath, '\uFEFF山川\r\n湖海\r')
     const book = await service.import(filePath), imported = vi.spyOn(TxtFormatAdapter.prototype, 'import')
