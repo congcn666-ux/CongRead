@@ -41,6 +41,8 @@ test('文件选择器允许多选，取消不导入，重复和缺失项不会�
     await page.screenshot({ path: path.join(root, 'out/q17-02/results.png') })
     await expect(batch.getByRole('listitem').filter({ hasText: '失踪.txt' })).toContainText('请确认文件位置')
     await expect(batch.getByRole('listitem').filter({ hasText: '别名.txt' })).toContainText('重复')
+    expect(await batch.innerText()).not.toContain(path.dirname(files[1]))
+    await expect(batch).not.toContainText(/(?:[A-Za-z]:[\\/]|\\\\|\/Users\/|\/home\/)/)
     const destination = info.outputPath('errors.txt')
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath })

@@ -50,7 +50,8 @@ it('剪贴板只收到当前窗口的序号和错误码，拒绝过期批次和�
   const event = { sender } as unknown as IpcMainInvokeEvent
   const read = vi.fn().mockRejectedValue(new Error('/private/a.txt'))
   const batch = batchHandlers({ import: read } as unknown as BookImportService, '/profile')
-  await batch.choose(event)
+  const response = await batch.choose(event)
+  expect(JSON.stringify([response, send.mock.calls])).not.toContain('/private/')
   const { id } = send.mock.calls[0]![1]
   await batch.report(event, 'expired', 'copy')
   await batch.report({} as IpcMainInvokeEvent, id, 'copy')
