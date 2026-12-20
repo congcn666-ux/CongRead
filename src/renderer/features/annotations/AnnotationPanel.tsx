@@ -16,7 +16,7 @@ export interface AnnotationPanelTarget {
 
 interface Props {
   page?: { items: AnnotationRecord[]; error?: string }
-  book?: { id: string; contentHash: string }
+  book?: { id: string; contentHash: string; title?: string }
   target?: AnnotationPanelTarget | null
   reload: () => void
   onClose: () => void
@@ -24,6 +24,16 @@ interface Props {
   onNavigate: (offset: number) => void
   locatorFor?: (item: AnnotationRecord) => Locator | null
   onNavigateLocator?: (locator: Locator) => void
+}
+
+function formatAnnotationSource(item: AnnotationRecord, bookTitle?: string): string {
+  const location = item.chapterTitle?.trim()
+    || (item.start.format === 'pdf'
+      ? `第 ${item.start.pageIndex + 1} 页`
+      : item.start.format === 'epub'
+        ? `第 ${item.start.spineIndex + 1} 节`
+        : '未分章')
+  return bookTitle ? `《${bookTitle}》 · ${location}` : location
 }
 
 function foldAscii(text: string): string {
@@ -210,7 +220,11 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
           <strong>{labels[item.kind as AnnotationMarkKind]}</strong> {item.chapterTitle}
           <blockquote>{item.quote}</blockquote>
           {item.note && <p>{item.note}</p>}
-          {!canNavigate && <p className="book-search-status">原文位置可能已变化。摘录已保留，仍可编辑批注。</p>}
+          {!canNavigate && (
+            <p className="book-search-status">
+              原文位置可能已变化（出处：{formatAnnotationSource(item, book?.title)}）。摘录已保留，仍可编辑批注。
+            </p>
+          )}
           <div>
             <button className="toolbar-button" disabled={!canNavigate}
               onClick={() => {

@@ -20,10 +20,12 @@ it('无上下文的旧定位也要核对原文，孤立摘录不因相同文字�
   expect(markOffset(content, item)).toBe(1)
   expect(markOffset({ ...content, text: '甲错位乙' }, item)).toBeNull()
   expect(markOffset({ ...content, text: '甲原' }, item)).toBeNull()
-  const orphan = { ...item, orphaned: true }
+  const orphan = { ...item, orphaned: true, chapterTitle: '第一章 雾中渡口' }
   const handlers = props()
-  render(<AnnotationPanel {...handlers} page={{ items: [orphan] }} offsetFor={record => markOffset(content, record)} />)
+  render(<AnnotationPanel {...handlers} book={{ id: item.bookId, contentHash: 'h', title: '江岸手记' }}
+    page={{ items: [orphan] }} offsetFor={record => markOffset(content, record)} />)
   expect(screen.getByText(/原文位置可能已变化/)).toBeTruthy()
+  expect(screen.getByText(/出处：《江岸手记》 · 第一章 雾中渡口/)).toBeTruthy()
   expect(screen.getByText('原文')).toBeTruthy()
   expect(screen.getByText('想法')).toBeTruthy()
   fireEvent.click(screen.getByText('跳回原文'))
