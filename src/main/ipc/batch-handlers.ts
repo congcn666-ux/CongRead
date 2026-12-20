@@ -9,7 +9,7 @@ import { MAX_IMPORT_PATHS } from '../../shared/validation'
 import type { SqliteImportJobs } from '../db/import-jobs'
 import type { BookImportService } from '../services/book-import-service'
 import { AppError, asResult } from '../services/errors'
-import { collectDrop, collectFolder } from '../services/import/scan'
+import { collectDrop, collectFolder, type ImportCandidate } from '../services/import/scan'
 import { importCandidates, importSelection, type BatchOptions } from '../services/import/selection'
 import { assertTrustedSender } from './trusted-sender'
 
@@ -61,41 +61,47 @@ const SAMPLE_TEXT = `第一章 桥上的铃
 export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs) {
   let active: { id: string; sender: Electron.WebContents; controller: AbortController; done: Promise<unknown> } | undefined
   let closed = false
-  let report: { sender: Electron.WebContents; id: string; text: string } | undefined
+  let report: { sender: Electron.WebContents; id: string; text: string; failed: ImportCandidate[] } | undefined
 
-  async function run(event: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal, dropped?: string[]) {
+  async function run(event: IpcMainInvokeEvent, folder: boolean, id: string, signal: AbortSignal, dropped?: string[], retry?: ImportCandidate[]) {
     const { sender } = event
-    const testPath = process.env.CONGREAD_E2E_IMPORT_PATH
-    if (!dropped && !folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
-      return books.import(path.resolve(testPath), { signal })
-    }
-    const { canceled, filePaths } = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(folder ? {
-      title: '导入文件夹', properties: ['openDirectory'],
-    } : {
-      title: '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
-      filters: [
-        { name: '支持的电子书（TXT / EPUB / PDF）', extensions: ['txt', 'epub', 'pdf'] },
-        { name: 'TXT 文本', extensions: ['txt'] },
-        { name: 'EPUB 电子书', extensions: ['epub'] },
-        { name: 'PDF 文档', extensions: ['pdf'] },
-      ],
-    })
-    assertTrustedSender(event)
-    if (canceled || !filePaths[0] || signal.aborted) return null
     function progress(total: number | null, item?: BatchProgress['item']) {
       if (sender.isDestroyed()) return
       try { assertTrustedSender(event) } catch { return }
       sender.send(IPC_CHANNELS.batchProgress, { id, total, item })
     }
-    if (!dropped && !folder && filePaths.length === 1) return importSelection(books, filePaths, jobs, { signal })
-    if (folder || dropped) progress(null)
-    const candidates = folder || dropped
-      ? await (dropped ? collectDrop(dropped, books.formats, signal)
-        : collectFolder(filePaths[0], books.formats, signal)).catch(error => {
-        if (signal.aborted) return []
-        throw error
+    let candidates: ImportCandidate[]
+    if (retry) {
+      // Revalidate each original file under its original root, without replaying stale scan errors.
+      candidates = retry.map(({ filePath, allowedRoot }) => ({ filePath, allowedRoot }))
+    } else {
+      const testPath = process.env.CONGREAD_E2E_IMPORT_PATH
+      if (!dropped && !folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
+        return books.import(path.resolve(testPath), { signal })
+      }
+      const { canceled, filePaths } = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(folder ? {
+        title: '导入文件夹', properties: ['openDirectory'],
+      } : {
+        title: '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: '支持的电子书（TXT / EPUB / PDF）', extensions: ['txt', 'epub', 'pdf'] },
+          { name: 'TXT 文本', extensions: ['txt'] },
+          { name: 'EPUB 电子书', extensions: ['epub'] },
+          { name: 'PDF 文档', extensions: ['pdf'] },
+        ],
       })
-      : filePaths.map(filePath => ({ filePath }))
+      assertTrustedSender(event)
+      if (canceled || !filePaths[0] || signal.aborted) return null
+      if (!dropped && !folder && filePaths.length === 1) return importSelection(books, filePaths, jobs, { signal })
+      if (folder || dropped) progress(null)
+      candidates = folder || dropped
+        ? await (dropped ? collectDrop(dropped, books.formats, signal)
+          : collectFolder(filePaths[0], books.formats, signal)).catch(error => {
+          if (signal.aborted) return []
+          throw error
+        })
+        : filePaths.map(filePath => ({ filePath }))
+    }
     if (signal.aborted) return null
     progress(candidates.length)
     const onResult: BatchOptions['onResult'] = (index, result) => progress(candidates.length, {
@@ -103,7 +109,13 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
     })
     const results = await importCandidates(books, candidates, { jobs, signal, onResult })
     const text = results.flatMap((item, index) => item.ok ? [] : [(index + 1) + '\t' + item.error.code]).join('\n')
-    if (text) report = { sender, id, text }
+    if (text) {
+      const failed = candidates.filter((_, index) => {
+        const result = results[index]!
+        return !result.ok && result.error.code !== 'DUPLICATE_BOOK' && result.error.code !== 'CANCELLED'
+      })
+      report = { sender, id, text, failed }
+    }
     return results.map((item, index) => ({ ...item, batchId: id, name: path.basename(candidates[index]!.filePath) }))
   }
 
@@ -112,7 +124,9 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
       assertTrustedSender(event)
       return asResult(async () => {
         const dropped = source === 'drop' ? parseDroppedPaths(paths) : undefined
-        if (closed || active || (!dropped && source !== undefined && source !== 'folder' && source !== 'sample')) {
+        const retry = source === 'retry' && report && report.sender === event.sender && report.id === paths
+          ? report.failed : undefined
+        if (closed || active || (!retry?.length && !dropped && source !== undefined && source !== 'folder' && source !== 'sample')) {
           throw new AppError('INVALID_REQUEST', '当前无法发起导入。')
         }
         report = undefined
@@ -120,7 +134,7 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
         const abort = () => controller.abort()
         const { sender } = event
         sender.once('destroyed', abort)
-        const done = source === 'sample' ? importSample(books, controller.signal) : run(event, source === 'folder', id, controller.signal, dropped)
+        const done = source === 'sample' ? importSample(books, controller.signal) : run(event, source === 'folder', id, controller.signal, dropped, retry)
         active = { id, sender, controller, done }
         try { return await done } finally {
           sender.removeListener('destroyed', abort)

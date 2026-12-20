@@ -72,3 +72,19 @@ it('主进程拒绝畸形拖入，重新校验相对路径且不交给书籍读�
   })
   expect(read).not.toHaveBeenCalled()
 })
+
+it('仅原窗口能重试当前失败项，旧批次不能再次提交', async () => {
+  const send = vi.fn()
+  const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false, send })
+  const event = { sender } as unknown as IpcMainInvokeEvent
+  const read = vi.fn().mockRejectedValueOnce(new Error('missing')).mockResolvedValue({ title: '正常' })
+  const batch = batchHandlers({ import: read } as unknown as BookImportService, '/profile')
+  await batch.choose(event)
+  const { id } = send.mock.calls[0]![1]
+  expect(await batch.choose({} as IpcMainInvokeEvent, 'retry', id)).toMatchObject({ ok: false })
+  expect(await batch.choose(event, 'retry', 'old')).toMatchObject({ ok: false })
+  expect(await batch.choose(event, 'retry', id)).toMatchObject({ ok: true, value: [{ ok: true }] })
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(read.mock.calls[3][0]).toBe('/private/a.txt')
+  expect(await batch.choose(event, 'retry', id)).toMatchObject({ ok: false })
+})

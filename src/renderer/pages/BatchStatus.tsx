@@ -31,7 +31,7 @@ function recoveryHint(code: string | null) {
 }
 
 export function BatchStatus() {
-  const { batch, cancelBatch, dismissBatch } = useAppStore()
+  const { batch, cancelBatch, dismissBatch, importBook } = useAppStore()
   const [limit, setLimit] = useState(30)
   const [feedback, setFeedback] = useState('')
   if (!batch) return null
@@ -61,6 +61,7 @@ export function BatchStatus() {
       {!finished && <progress aria-label="导入进度" value={total === null ? undefined : items.length} max={total || 1} />}
       {finished && total !== null && <p>已导入 {counts.成功} 本，重复 {counts.重复} 本，失败 {counts.失败} 本，取消 {counts.已取消} 本。</p>}
       {finished && items.some(item => item.code) && <div className="library-actions">
+        {counts.失败 > 0 && <button className="secondary-button" onClick={() => void importBook({ retryBatchId: id })}>重试失败项</button>}
         <button className="secondary-button" onClick={() => void output('copy')}>复制错误码</button>
         <button className="secondary-button" onClick={() => void output('save')}>导出错误码</button>
         <span role="status">{feedback}</span>

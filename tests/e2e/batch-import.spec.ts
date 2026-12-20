@@ -53,6 +53,12 @@ test('文件选择器允许多选，取消不导入，重复和缺失项不会�
     if (!result.ok) throw new Error(result.error.message)
     expect(result.value.map(book => book.originalPath).sort()).toEqual([files[0], files[3]].sort())
     expect(await readFile(files[0], 'utf8')).toBe('沿着石阶登上山顶。')
+    await writeFile(files[1], '失而复得的山路。')
+    await page.getByRole('button', { name: '重试失败项' }).press('Enter')
+    await expect(page.getByText('已导入 1 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible()
+    await expect(page.getByRole('article')).toHaveCount(3)
+    await expect(page.getByRole('button', { name: '打开《失踪》' })).toBeVisible()
+    await page.screenshot({ path: path.join(root, 'out/q17-03/retried.png') })
   } finally { await app.close() }
 })
 

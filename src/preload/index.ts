@@ -304,7 +304,10 @@ const api: CongReadApi = Object.freeze({
   ...v1Api,
   onFileDrop: drop.subscribe,
   listBooks: () => ipcRenderer.invoke(IPC_CHANNELS.listBooks),
-  chooseAndImportBook: async (source?: 'folder' | 'drop' | 'sample') => {
+  chooseAndImportBook: async (source?: 'folder' | 'drop' | 'sample' | { retryBatchId: string }) => {
+    if (source && typeof source === 'object' && typeof source.retryBatchId === 'string') {
+      return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, 'retry', source.retryBatchId)
+    }
     if (source === 'drop') {
       const paths = drop.consume()
       if (paths?.length) return ipcRenderer.invoke(IPC_CHANNELS.chooseAndImportBook, 'drop', paths)
