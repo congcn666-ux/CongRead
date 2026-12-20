@@ -25,6 +25,7 @@ describe('开发版与正式版应用身份、窗口名和图标', () => {
       userDataDirName: 'CongRead Dev',
       appUserModelId: 'com.congread.dev',
       iconFileName: 'icon-dev.ico',
+      autoUpdateEnabledByDefault: false,
     }
     expect(resolveAppIdentity({ isPackaged: false, env: {} })).toEqual(expected)
     expect(resolveAppIdentity({ isPackaged: true, devServerUrl: 'http://localhost:5173', env: {} })).toEqual(expected)
@@ -41,6 +42,7 @@ describe('开发版与正式版应用身份、窗口名和图标', () => {
       userDataDirName: 'CongRead',
       appUserModelId: 'com.squirrel.CongRead.CongRead',
       iconFileName: 'icon.ico',
+      autoUpdateEnabledByDefault: true,
     })
   })
 

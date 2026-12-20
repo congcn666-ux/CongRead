@@ -72,6 +72,7 @@ describe('主进程更新源隔离', () => {
 
   it.each([
     { CONGREAD_E2E_MODE: '1' }, { NODE_ENV: 'test' }, { VITEST: 'true' }, { NODE_ENV: 'development' },
+    { CONGREAD_APP_CHANNEL: 'dev' },
   ])('Electron 打包入口独立识别 %j，不受运行时源覆盖', async flag => {
     vi.stubGlobal('CONGREAD_STABLE_RELEASE', release)
     vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', undefined)

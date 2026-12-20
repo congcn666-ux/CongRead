@@ -272,7 +272,9 @@ app.whenReady().then(async () => {
     return
   }
   const updates = installUpdateChecks(ipcMain, app,
-    () => storage.backend === 'sqlite' ? storage.readUpdateSettings() : DEFAULT_UPDATE_SETTINGS,
+    () => !appIdentity.autoUpdateEnabledByDefault
+      ? { checkOnStartup: false }
+      : storage.backend === 'sqlite' ? storage.readUpdateSettings() : DEFAULT_UPDATE_SETTINGS,
     undefined, () => BrowserWindow.getAllWindows(),
     storage.backend === 'sqlite'
       ? signal => storage.prepareUpdateSnapshot(signal)
@@ -297,7 +299,9 @@ app.whenReady().then(async () => {
   await createWindow(repositories.settings, () => {
     void storage.markStable().catch(() => undefined)
     startBackgroundRecovery()
-    scheduleStartupUpdateCheck(() => updates.check({ initiatedBy: 'startup' }))
+    if (appIdentity.autoUpdateEnabledByDefault) {
+      scheduleStartupUpdateCheck(() => updates.check({ initiatedBy: 'startup' }))
+    }
   })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow(repositories.settings)

@@ -10,6 +10,7 @@ export interface AppIdentity {
   readonly userDataDirName: 'CongRead Dev' | 'CongRead'
   readonly appUserModelId: 'com.congread.dev' | 'com.squirrel.CongRead.CongRead'
   readonly iconFileName: 'icon-dev.ico' | 'icon.ico'
+  readonly autoUpdateEnabledByDefault: boolean
 }
 
 export interface ResolveAppIdentityInput {
@@ -25,6 +26,7 @@ const DEV_IDENTITY: AppIdentity = Object.freeze({
   userDataDirName: 'CongRead Dev',
   appUserModelId: 'com.congread.dev',
   iconFileName: 'icon-dev.ico',
+  autoUpdateEnabledByDefault: false,
 })
 
 const RELEASE_IDENTITY: AppIdentity = Object.freeze({
@@ -34,6 +36,7 @@ const RELEASE_IDENTITY: AppIdentity = Object.freeze({
   userDataDirName: 'CongRead',
   appUserModelId: 'com.squirrel.CongRead.CongRead',
   iconFileName: 'icon.ico',
+  autoUpdateEnabledByDefault: true,
 })
 
 export function resolveAppIdentity(input: ResolveAppIdentityInput): AppIdentity {

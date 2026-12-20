@@ -66,7 +66,8 @@ export function resolveAppUpdateSource(app: Pick<App, 'isPackaged' | 'getVersion
   const env = process.env
   return selectUpdateSource({
     packaged: app.isPackaged,
-    development: Boolean(MAIN_WINDOW_VITE_DEV_SERVER_URL) || env.NODE_ENV === 'development',
+    development: Boolean(MAIN_WINDOW_VITE_DEV_SERVER_URL) || env.NODE_ENV === 'development' ||
+      env.CONGREAD_APP_CHANNEL?.trim().toLowerCase() === 'dev',
     testing: env.CONGREAD_E2E_MODE === '1' || env.NODE_ENV === 'test' || Boolean(env.VITEST),
     platform: process.platform,
     arch: process.arch,
