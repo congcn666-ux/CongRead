@@ -67,7 +67,16 @@ try {
 
 第一版仅稀疏重复前缀有明确收益。每批最多记录 256 个前缀，最多为其中 32 个建立候选列表，单个前缀超过 1024 个位置时退回逐项扫描。每个候选仍须匹配完整引用，沿用原上下文评分和并列判定。上述定位时间与检索首屏的 300 ms 指标分别统计。
 
-## 独立 Rust 实验
+## 采用结论与复测
+
+保留 TypeScript 批量处理。Rust 在最佳 TypeScript 对照上没有稳定、超出波动的桌面收益，已移除原生构建依赖和加载代码，安装包没有附带实验二进制。没有新增 C++ 依赖。
+
+当前版本可直接运行 `node scripts/encoding-benchmark.mjs varied` 复测两条 TypeScript 路径。桌面复测先执行 `npm run build`，再运行 `node scripts/encoding-desktop-benchmark.mjs`。撤回原生依赖后的独立复测中，同一份 20,401,042 字节样书的章节分析任务为 81 ms，建索引任务为 1873 ms。取自任务开始到完成的时间戳，单轮观察，不能用来推断普遍耗时。
+
+## 独立 Rust 实验（历史提交 9dc27fe）
+
+以下原生实验命令及三组对照仅适用于提交 `9dc27fe` 的独立检出。常规开发无需安装 Rust。
+
 
 Windows x64 使用 MSVC、Rust 1.97.1、Node 24.22.3。在仓库根目录运行 `node scripts/build-encoding-lab.mjs`。脚本使用独立 Cargo.lock 构建 Release 版并在 Worker 中验证加载及跨块定位。构建物仅在 `tests/performance/native/target`。本机 .node 为 650,752 字节，未加入应用、安装包和常规测试依赖。
 

@@ -18,7 +18,7 @@ function pointEnd(text: string, { offset, quote }: TxtLocator): number {
   return offset + (newline < 0 ? sample.length : Math.max(1, newline))
 }
 
-export function prepareEncodingAnchors(before: string, after: string) {
+function prepareEncodingAnchors(before: string, after: string) {
   const unchanged = before === after
   const splitsPair = (index: number) => /[\uDC00-\uDFFF]/u.test(before.charAt(index))
   return ({ id, kind, start, end, orphaned }: EncodingAnchor): EncodingMatch | {

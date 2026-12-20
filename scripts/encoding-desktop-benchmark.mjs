@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron as electron, expect } from '@playwright/test'
 import iconv from 'iconv-lite'
-import { binary, buildLab } from './encoding-lab.mjs'
+import { buildLab } from './encoding-lab.mjs'
 
 const { file } = await buildLab()
 await mkdir('out', { recursive: true })
@@ -47,6 +47,20 @@ try {
       throw error
     }
   }, { timeout: 120000 }).toBe(0)
+  const durations = await page.evaluate(async () => {
+    const tasks = await new Promise(resolve => {
+      const dispose = window.congRead.tasks.subscribe(snapshot => {
+        if (['analyze', 'index'].every(type => snapshot.some(t => t.type === type && t.state === 'succeeded'))) {
+          resolve(snapshot)
+        }
+      })
+      setTimeout(() => { dispose(); resolve([]) }, 3000)
+    })
+    return tasks.filter(t => ['analyze', 'index'].includes(t.type) && t.startedAt && t.finishedAt)
+      .map(t => ({ type: t.type, ms: Date.parse(t.finishedAt) - Date.parse(t.startedAt) }))
+  })
+  assert.ok(durations.length >= 2)
+  console.log(JSON.stringify({ durations }))
   const db = new DatabaseSync(path.join(profile, 'congread.sqlite'))
   try {
     const add = db.prepare("INSERT INTO annotations(id,book_id,kind,locator_schema_version,locator_format,start_locator_json,quote,created_at,updated_at) VALUES(?,?,'bookmark',1,'txt',?,?,?,?)")
@@ -63,12 +77,12 @@ try {
   await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
   const dialog = page.getByRole('dialog', { name: '文本编码' })
   let expected
-  const engines = ['scalar', 'batch', 'rust']
+  const engines = ['scalar', 'batch']
   for (let round = 0; round <= 5; round++) {
     for (let i = 0; i < engines.length; i++) {
       const engine = engines[(i + round) % engines.length]
       // Only the freshly copied test bundle gets the lab worker.
-      const options = JSON.stringify({ engine, binary, desktop: true })
+      const options = JSON.stringify({ engine, desktop: true })
       await writeFile(path.join(root, '.vite/build/encoding-worker.js'),
         "Object.assign(require('node:worker_threads').workerData," + options + ");require(" + JSON.stringify(file) + ")")
       await page.getByRole('button', { name: '编码 · GB18030' }).press('Enter')
@@ -91,4 +105,9 @@ try {
   }
   assert.deepEqual(await readFile(source), raw)
   assert.equal((await page.evaluate(async () => (await window.congRead.listBooks()).value[0])).contentHash, book.contentHash)
-} finally { await app.close() }
+} finally {
+  await app.close()
+  if (path.dirname(root) === path.resolve('out') && path.basename(root).startsWith('encoding-lab-')) {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}

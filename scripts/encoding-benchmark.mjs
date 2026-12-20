@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
-import { binary, buildLab } from './encoding-lab.mjs'
+import { buildLab } from './encoding-lab.mjs'
 
 const { file, encodingSample } = await buildLab()
 const shape = process.argv[2] ?? 'shared'
@@ -13,7 +13,7 @@ const expected = data.anchors.map(({ id, kind, start }) => ({
 
 async function run(engine) {
   const start = performance.now()
-  const worker = new Worker(file, { workerData: { ...data, engine, binary } })
+  const worker = new Worker(file, { workerData: { ...data, engine } })
   const created = performance.now()
   let result
   worker.once('message', value => { result = value })
@@ -38,7 +38,7 @@ try {
     const [count] = await once(echo, 'message')
     const echoMs = performance.now() - start
     assert.equal(count, expected.length)
-    const engines = process.argv.includes('--rust') ? ['scalar', 'batch', 'rust'] : ['scalar', 'batch']
+    const engines = ['scalar', 'batch']
     const pivot = round % engines.length
     for (const engine of [...engines.slice(pivot), ...engines.slice(0, pivot)]) {
       const timing = await run(engine)

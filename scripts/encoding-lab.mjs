@@ -2,8 +2,6 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { build } from 'vite'
 
-export const binary = path.resolve('tests/performance/native/target/release/encoding_lab.node')
-
 export async function buildLab() {
   const outDir = path.resolve('.vite/encoding-benchmark')
   await build({ configFile: false, logLevel: 'silent', build: {
