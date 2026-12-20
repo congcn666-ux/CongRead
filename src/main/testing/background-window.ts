@@ -34,6 +34,7 @@ using System.Runtime.InteropServices;
 public static class CongReadBackgroundWindow {
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
   [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -100,17 +101,17 @@ public static class CongReadBackgroundWindow {
     if (foreground == IntPtr.Zero || foreground == target) return 0;
     uint foregroundOwner;
     if (GetWindowThreadProcessId(foreground, out foregroundOwner) == 0 || foregroundOwner == owner) return 0;
-    IntPtr next = GetWindow(foreground, 2);
+    IntPtr next = GetWindow(target, 2);
     int count = 0;
     while (next != IntPtr.Zero && !IsWindowVisible(next) && count++ < 4096) next = GetWindow(next, 2);
-    if (!show && next == target) return 1;
+    if (!show && (next == IntPtr.Zero || next == GetShellWindow())) return 1;
     if (!IsWindow(foreground) || GetForegroundWindow() != foreground) return 0;
     // SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER. Only move the test window.
     uint flags = 0x0010 | 0x0002 | 0x0001 | 0x0200;
     if (show) flags |= 0x0040; // SWP_SHOWWINDOW: initial display and placement are one native operation.
-    // Follow the foreground's z-order band. Inserting after an ordinary window also
-    // removes any topmost status inherited while following a topmost foreground.
-    if (SetWindowPos(target, foreground, 0, 0, 0, 0, flags)) return 1;
+    IntPtr HWND_BOTTOM = new IntPtr(1);
+
+    if (SetWindowPos(target, HWND_BOTTOM, 0, 0, 0, 0, flags)) return 1;
     uint ownerAfter;
     if (IsWindow(target) && GetWindowThreadProcessId(target, out ownerAfter) != 0 && ownerAfter == owner
       && (!IsWindow(foreground) || GetForegroundWindow() != foreground)) return 0;

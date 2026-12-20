@@ -70,7 +70,7 @@ describe('测试窗口后台隔离', () => {
     f.window.emit('closed'); expect(f.window.eventNames()).toEqual([])
   })
 
-  it('Windows隐藏非交互辅助仅随前台移动测试窗，排除无前台/自身/同PID/销毁', () => {
+  it('Windows隐藏非交互辅助仅下沉测试窗到最底层，排除无前台/自身/同PID/销毁', () => {
     const f = fixture(), dispose = f.install(), [command, args, options] = f.spawnHelper.mock.calls[0] as unknown as [string, string[], object]
     expect(command).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
     expect(args.slice(0, 4)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand'])
@@ -78,9 +78,9 @@ describe('测试窗口后台隔离', () => {
     const script = Buffer.from(args[4], 'base64').toString('utf16le')
     expect(script).toContain('0x0010 | 0x0002 | 0x0001 | 0x0200')
     expect(script).toContain('if (show) flags |= 0x0040')
-    expect(script).toContain('if (!show && next == target) return 1')
+    expect(script).toContain('if (!show && (next == IntPtr.Zero || next == GetShellWindow())) return 1')
     expect(script).toContain('(!IsWindow(foreground) || GetForegroundWindow() != foreground)) return 0')
-    expect(script).toContain('SetWindowPos(target, foreground,')
+    expect(script).toContain('SetWindowPos(target, HWND_BOTTOM,')
     expect(script).toContain('foreground == IntPtr.Zero || foreground == target')
     expect(script).toContain('foregroundOwner == owner')
     expect(script).toContain('actualOwner != owner')

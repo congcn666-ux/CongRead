@@ -9,7 +9,7 @@ const run = promisify(execFile)
 interface NativeWindowState { readonly foreground: string; readonly nextVisible: string; readonly stable: boolean }
 
 /** Read only HWNDs and visibility. Never read titles, activate windows or construct a foreground fixture. */
-async function nativeState(): Promise<NativeWindowState> {
+async function nativeState(target: string): Promise<NativeWindowState> {
   const script = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -17,17 +17,19 @@ using System;
 using System.Runtime.InteropServices;
 public static class CongReadWindowProbe {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 }
 '@
 $foreground = [CongReadWindowProbe]::GetForegroundWindow()
-$next = [CongReadWindowProbe]::GetWindow($foreground, 2)
+$next = [CongReadWindowProbe]::GetWindow([IntPtr]::new([Int64]::Parse('${target}')), 2)
 $count = 0
 while ($next -ne [IntPtr]::Zero -and -not [CongReadWindowProbe]::IsWindowVisible($next) -and $count -lt 4096) {
   $next = [CongReadWindowProbe]::GetWindow($next, 2)
   $count++
 }
+if ($next -eq [CongReadWindowProbe]::GetShellWindow()) { $next = [IntPtr]::Zero }
 [pscustomobject]@{ foreground = $foreground.ToInt64().ToString(); nextVisible = $next.ToInt64().ToString();
   stable = ([CongReadWindowProbe]::GetForegroundWindow() -eq $foreground) } | ConvertTo-Json -Compress
 `
@@ -59,7 +61,7 @@ Stop-Process -Id $guards[0].ProcessId -Force -ErrorAction Stop
     Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 10_000 })
 }
 
-test('测试窗不可聚焦并持续跟随当前前台下一可见层，保护进程退出后隐藏', async ({}, info) => {
+test('测试窗不可聚焦并持续位于最底层，保护进程退出后隐藏', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Win32原生z序验证只适用于Windows')
   test.setTimeout(60_000)
   const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: { ...process.env,
@@ -76,19 +78,19 @@ test('测试窗不可聚焦并持续跟随当前前台下一可见层，保护�
       const handle = BrowserWindow.getAllWindows()[0].getNativeWindowHandle()
       return (handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString()
     })
-    const behindCurrentForeground = async () => {
-      const state = await nativeState()
-      return state.stable && state.foreground !== '0' && state.foreground !== target && state.nextVisible === target
+    const atBottom = async () => {
+      const state = await nativeState(target)
+      return state.stable && state.foreground !== '0' && state.foreground !== target && state.nextVisible === '0'
     }
-    // GW_HWNDNEXT may include invisible Windows helpers; the asserted layer is the next visible window.
+    // GW_HWNDNEXT may include invisible Windows helpers; no visible application may be below the test window.
     // The user may switch foreground windows freely; only stable samples of the current foreground count.
     for (let sample = 0; sample < 3; sample++) {
-      await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
+      await expect.poll(atBottom, { timeout: 10_000 }).toBe(true)
     }
     await page.getByRole('button', { name: '选择电子书', exact: true }).click()
     expect(await app.evaluate(({ BrowserWindow }) => ({ focusable: BrowserWindow.getAllWindows()[0].isFocusable(),
       focused: BrowserWindow.getAllWindows()[0].isFocused() }))).toEqual({ focusable: false, focused: false })
-    await expect.poll(behindCurrentForeground, { timeout: 10_000 }).toBe(true)
+    await expect.poll(atBottom, { timeout: 10_000 }).toBe(true)
     // Real helper exit is exercised here; message-pump stalls are covered by the fake-clock watchdog tests.
     await stopTestGuard(await app.evaluate(() => process.pid), target)
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => ({

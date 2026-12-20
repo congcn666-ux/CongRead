@@ -13,7 +13,7 @@ const vibeCodingPromptPath = path.join(repositoryRoot, 'docs', 'prompt.md')
 const searchPerformancePath = path.join(repositoryRoot, 'docs', 'search-performance.md')
 const testWindowBehaviorPath = path.join(repositoryRoot, 'docs', 'test-window-behavior.md')
 const testWindowBehavior = readFileSync(testWindowBehaviorPath, 'utf8')
-for (const requiredText of ['CONGREAD_E2E_MODE=1', '下一层', '不可聚焦', 'SetWindowPos', 'GetForegroundWindow', 'TEST-BG-01', 'ASAR', '单次截图']) {
+for (const requiredText of ['CONGREAD_E2E_MODE=1', '最底层', 'HWND_BOTTOM', '不可聚焦', 'SetWindowPos', 'GetForegroundWindow', 'TEST-BG-01', 'ASAR', '单次截图']) {
   if (!testWindowBehavior.includes(requiredText)) throw new Error(`测试窗口说明缺少必要内容：${requiredText}`)
 }
 if (!readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8').includes('(docs/test-window-behavior.md)')) {
