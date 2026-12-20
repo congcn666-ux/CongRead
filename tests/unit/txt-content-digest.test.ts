@@ -119,3 +119,21 @@ describe('TXT 流式规范化摘要', () => {
     }
   })
 })
+
+it.each(['utf-8', 'gb18030'] as const)('Q19 %s 四字节字符在真实块的三个切分点不拆开代理对', async encoding => {
+  const size = 64 * 1024
+  for (const split of [1, 2, 3]) {
+    const prefix = 'a'.repeat(size - split)
+    const text = prefix + '𠀀' + 'b'.repeat(size - 5 + split) + '\r\n末尾'
+    const bytes = iconv.encode(text, encoding)
+    expect(bytes[2 * size - 1]).toBe(13)
+    const parts = []
+    for await (const part of readCanonicalTxt(input(bytes, size), encoding, signal())) {
+      expect(part).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/)
+      parts.push(part)
+    }
+    const decoded = parts.join('')
+    expect(decoded).toBe(text.replace('\r\n', '\n'))
+    expect(decoded.indexOf('末尾')).toBe(2 * size - 2)
+  }
+})
