@@ -83,7 +83,12 @@ test('Q13-01 工具栏显隐后正文当前句保持可见', async ({}, info) =>
     expect(hidden.text).toBe(before.text)
     expect(Math.abs(hidden.top - before.top)).toBeLessThan(2)
 
-    await page.getByRole('button', { name: '退出沉浸，显示工具栏' }).click()
+    const recall = page.getByRole('button', { name: '退出沉浸，显示工具栏' })
+    const tasks = page.getByRole('region', { name: '后台任务' })
+    await expect(tasks).toBeHidden()
+    await recall.click()
+    await expect(recall).toHaveCount(0)
+    await expect(tasks).toBeVisible()
     await expect(page.locator('.reader-toolbar')).toBeVisible()
     const restored = await firstVisible(page, before)
     expect(restored.text).toBe(before.text)
@@ -103,6 +108,14 @@ test('Q13-01 工具栏显隐后正文当前句保持可见', async ({}, info) =>
     await writeFile(path.join(shots, 'toolbar-visibility.json'), JSON.stringify({
       before, hidden, restored, narrowBefore, narrowHidden,
     }, null, 2))
+    await recall.click()
+    await test.step('Q13-03 鼠标退出后可重新使用目录', async () => {
+      const directory = page.getByRole('navigation', { name: '书籍目录' })
+      await page.getByRole('button', { name: '目录', exact: true }).click()
+      await expect(directory).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(directory).toBeHidden()
+    })
   } finally {
     await app.close()
   }
