@@ -331,3 +331,41 @@ test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏',
     await expect.poll(state).toEqual({ fullscreen, focused: false, zoom: 1 })
   }
 })
+
+test('Q13-02 目录开合后同一段内的原句仍可见', async ({ readerApp: { page, app } }) => {
+  const reader = page.getByTestId('reader-scroll')
+  const directory = page.getByRole('navigation', { name: '书籍目录' })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
+  await reader.evaluate(el => { el.scrollTop = 720 })
+  const offset = await reader.evaluate(async el => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const view = el.getBoundingClientRect()
+    const range = document.caretRangeFromPoint(view.left + view.width / 2, view.top + 140)!
+    if (range.startContainer !== el.querySelector('[data-index="0"]')?.firstChild) throw Error('未命中正文')
+    return range.startOffset
+  })
+  expect(offset).toBeGreaterThan(0)
+  const verify = async (state: string) => {
+    await expect.poll(() => reader.evaluate(async (el, offset) => {
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      const node = el.querySelector('[data-index="0"]')!.firstChild!
+      const range = document.createRange()
+      range.setStart(node, offset)
+      range.setEnd(node, offset + 1)
+      const box = range.getBoundingClientRect()
+      const view = el.getBoundingClientRect()
+      return box.top >= view.top && box.bottom <= view.bottom &&
+        document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node.parentElement
+    }, offset)).toBe(true)
+    await page.screenshot({ path: path.join(root, 'out/q13-02', state + '.png') })
+  }
+  await verify('before')
+  await reader.press('Control+j')
+  await expect(directory).toBeVisible()
+  await verify('open')
+  await page.keyboard.press('Escape')
+  await expect(directory).toBeHidden()
+  await verify('closed')
+})
