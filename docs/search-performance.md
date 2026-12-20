@@ -13,13 +13,21 @@
 ```text
 npm run build
 npm run test:search-benchmark
+npm run test:search-benchmark:record
+npm run test:search-benchmark:check
 npm run package -- --platform=win32 --arch=x64
 npm run test:search-benchmark -- --packaged
 ```
 
 打包须使用仓库允许的 Node 版本，本次使用 Node 24.19.0；Node 24.16.x 会被既有门禁拒绝。普通 `npm run verify` 在类型、单元/组件/集成、文档与端到端测试全部结束后，顺序运行开发应用基准，避免与并行 Vitest 或打包争抢资源。打包基准独立执行并断言 `isPackaged=true`、`asar=true`；开发成功不能替代正式包验收。
 
-脚本只接受 `--packaged` 这一模式开关，不允许覆盖大小、轮次或门槛，也不接受书籍、userData 或输出路径。每次独占创建系统临时目录及合成 TXT，通过已有显式 E2E 导入入口，在真实书架中导入并等待后台索引安全结束。不会打开个人书库或修改用户原书；计时前后验证书籍事实摘要、发布缓存、规范正文及合成源文件保持不变。应用实际退出、后台任务收尾之后才删除本次自有临时目录；报告不输出正文、查询词或原始路径。
+脚本仅接受 `--packaged`、`--reader`、`--record` 三个受控开关，不允许覆盖大小、轮次或门槛，也不接受书籍、userData 或自定义输出路径（`--record` 固定写入 `docs/benchmarks/search-benchmark.json`）。每次独占创建系统临时目录及合成 TXT，通过已有显式 E2E 导入入口，在真实书架中导入并等待后台索引安全结束。不会打开个人书库或修改用户原书；计时前后验证书籍事实摘要、发布缓存、规范正文及合成源文件保持不变。应用实际退出、后台任务收尾之后才删除本次自有临时目录；报告不输出正文、查询词或原始路径。
+
+## 稳定机记录与 CI 未执行区分（Q02-05）
+
+- 共享 CI Runner 的 CPU 存在多租户波动，不作为实时搜索性能达标依据；CI 显式运行 `node scripts/search-benchmark-record.mjs --ci-not-run` 输出 `status: "not-run"`（明确区分**未执行**与**通过**），并运行 `npm run test:search-benchmark:check` 校验仓库内已落盘的稳定机基准记录。
+- 稳定机器通过 `npm run test:search-benchmark:record` 实测并落盘脱敏机读记录至 `docs/benchmarks/search-benchmark.json`（含提交 SHA、UTC 时间、运行环境 `stable-machine`、运行时/硬件摘要、样本 SHA、每类全部 8 轮耗时与 `overallMaxMs`）。
+- 任一轮耗时超过 **300 ms**、正确性失败、记录状态为 `not-run`/`failed` 或门槛/样本被篡改时，`test:search-benchmark` 与 `test:search-benchmark:check` 均以非零退出码阻止验收。2026-12-20 稳定机开发版记录（基线 `3e32199`）：8 类 × 8 轮全部正确，最慢 **162.0 ms**（`zh-one` 首轮），远低于 300 ms 门槛。
 
 ## 样本与正确性
 
