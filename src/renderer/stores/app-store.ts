@@ -149,7 +149,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         cancelling: false, finished: true } })
     } else if (batch) set({ batch: { ...batch, finished: true } })
     if (!result.ok) {
-      set({ loading: false, error: result.error.message })
+      const error = source === 'sample' && result.error.code === 'DUPLICATE_BOOK'
+        ? '已有这本示例书，请从回收站恢复《过桥的风》。'
+        : result.error.message
+      set({ loading: false, error })
       return
     }
     if (result.value === null) {
