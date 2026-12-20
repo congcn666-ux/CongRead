@@ -202,3 +202,195 @@ test('Q08-02 长时滚动记录内存趋势与最后阅读位置（含重启续�
     await second.app.close()
   }
 })
+
+test('Q08-03 跨格式反复切书 10 轮，检查旧任务、事件监听器与 ResizeObserver 彻底释放', async ({}, info) => {
+  test.setTimeout(180_000)
+  const profile = info.outputPath('profile')
+  const booksDir = info.outputPath('books')
+  const { txtPath, epubPath, pdfPath } = await prepareStabilityFixtures(booksDir)
+
+  const { app, page } = await launchStabilityApp(profile)
+  try {
+    // 注入轻量级监听与 ResizeObserver 计数探针（不侵入生产代码）
+    await page.evaluate(() => {
+      const tracker = { doc: 0, win: 0, observers: 0 }
+      const origDocAdd = Document.prototype.addEventListener
+      const origDocRem = Document.prototype.removeEventListener
+      const origWinAdd = Window.prototype.addEventListener
+      const origWinRem = Window.prototype.removeEventListener
+      const OrigRO = window.ResizeObserver
+      const seen = new WeakMap<EventTarget, Map<string, Set<EventListenerOrEventListenerObject>>>()
+      const record = (target: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, add: boolean, key: 'doc' | 'win') => {
+        if (!listener) return
+        let byType = seen.get(target)
+        if (!byType) { byType = new Map(); seen.set(target, byType) }
+        let set = byType.get(type)
+        if (!set) { set = new Set(); byType.set(type, set) }
+        if (add) {
+          if (!set.has(listener)) { set.add(listener); tracker[key] += 1 }
+        } else if (set.delete(listener)) {
+          tracker[key] -= 1
+        }
+      }
+      Document.prototype.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
+        record(this, type, listener, true, 'doc')
+        return origDocAdd.call(this, type, listener as EventListenerOrEventListenerObject, opts)
+      }
+      Document.prototype.removeEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
+        record(this, type, listener, false, 'doc')
+        return origDocRem.call(this, type, listener as EventListenerOrEventListenerObject, opts)
+      }
+      Window.prototype.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
+        record(this, type, listener, true, 'win')
+        return origWinAdd.call(this, type, listener as EventListenerOrEventListenerObject, opts)
+      }
+      Window.prototype.removeEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
+        record(this, type, listener, false, 'win')
+        return origWinRem.call(this, type, listener as EventListenerOrEventListenerObject, opts)
+      }
+      if (typeof OrigRO === 'function') {
+        const targetsByObserver = new Map<object, Set<Element>>()
+        const countTargets = () => {
+          let total = 0
+          for (const set of targetsByObserver.values()) total += set.size
+          tracker.observers = total
+        }
+        window.ResizeObserver = class extends OrigRO {
+          constructor(cb: ResizeObserverCallback) {
+            super(cb)
+            targetsByObserver.set(this, new Set())
+          }
+          observe(target: Element, options?: ResizeObserverOptions): void {
+            targetsByObserver.get(this)?.add(target)
+            countTargets()
+            super.observe(target, options)
+          }
+          unobserve(target: Element): void {
+            targetsByObserver.get(this)?.delete(target)
+            countTargets()
+            super.unobserve(target)
+          }
+          disconnect(): void {
+            targetsByObserver.delete(this)
+            countTargets()
+            super.disconnect()
+          }
+        }
+      }
+      ;(globalThis as { __q08Tracker?: typeof tracker }).__q08Tracker = tracker
+    })
+
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
+    }, [txtPath, epubPath, pdfPath])
+    await page.getByRole('button', { name: '选择电子书' }).click()
+    await expect(page.getByText('已导入 3 本，重复 0 本，失败 0 本，取消 0 本。')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: '关闭结果' }).click()
+    await waitForBackgroundIdle(page, 1_500)
+
+    const readTracker = () => page.evaluate(() => ({
+      ...((globalThis as { __q08Tracker?: { doc: number; win: number; observers: number } }).__q08Tracker!),
+      domNodes: document.getElementsByTagName('*').length,
+      cssHighlightCount: typeof CSS !== 'undefined' && 'highlights' in CSS ? CSS.highlights.size : 0,
+    }))
+
+    const shelfMainBaseline = await captureMainSample(app)
+    let steadyDestroyedListeners: number | null = null
+    let steadyRendererShelf: { doc: number; win: number; observers: number } | null = null
+    const perCycleWorkingSet: number[] = []
+    const perCycleMainHeap: number[] = []
+
+    for (let cycle = 0; cycle < STABILITY_CONFIG.switchCycles; cycle += 1) {
+      // 1. TXT：打开、切开搜索面板发起检索并立即返回书架
+      await page.getByRole('button', { name: '打开《stability-txt》' }).click()
+      await expect(page.getByTestId('reader-scroll')).toBeVisible()
+      await page.getByTestId('reader-scroll').press('PageDown')
+      await page.getByRole('button', { name: '搜索', exact: true }).click()
+      const searchBox = page.getByRole('region', { name: '书内搜索' }).getByLabel('搜索正文')
+      await searchBox.fill('灯塔')
+      await searchBox.press('Enter')
+      await page.getByRole('button', { name: '书架', exact: true }).click()
+      await expect(page.getByRole('button', { name: '打开《stability-txt》' })).toBeVisible()
+
+      // 2. EPUB：打开、阅读并返回书架
+      await page.getByRole('button', { name: '打开《潮声手记》' }).click()
+      await expect(page.getByTestId('epub-reflow-view')).toBeVisible()
+      await page.getByRole('button', { name: '书架', exact: true }).click()
+      await expect(page.getByRole('button', { name: '打开《潮声手记》' })).toBeVisible()
+
+      // 3. PDF：打开千页文档跳页渲染后立即返回书架
+      await page.getByRole('button', { name: '打开《stability-pdf》' }).click()
+      const pdfIndicator = page.getByTestId('pdf-page-indicator')
+      await expect(pdfIndicator).toBeVisible()
+      const jumpPage = (cycle + 1) * 40
+      const pageInput = page.getByLabel('跳转页码')
+      await pageInput.fill(String(jumpPage))
+      await pageInput.press('Enter')
+      await expect(pdfIndicator).toHaveText(`第 ${jumpPage} / 1000 页`)
+      await page.getByRole('button', { name: '书架', exact: true }).click()
+      await expect(page.getByRole('button', { name: '打开《stability-pdf》' })).toBeVisible()
+
+      const mainSnap = await captureMainSample(app)
+      const rendererSnap = await readTracker()
+      perCycleWorkingSet.push(mainSnap.workingSetKiB)
+      perCycleMainHeap.push(mainSnap.mainHeapUsedKiB)
+
+      expect(mainSnap.powerMonitorSuspendListeners).toBe(0)
+      expect(mainSnap.powerMonitorResumeListeners).toBe(0)
+      expect(mainSnap.windowFocusListeners).toBe(shelfMainBaseline.windowFocusListeners)
+      expect(mainSnap.windowBlurListeners).toBe(shelfMainBaseline.windowBlurListeners)
+      if (steadyDestroyedListeners === null) {
+        // SearchQuerySessions 为同一窗口首次搜索建立单例 Owner（最多 +1，随后各轮保持恒定）
+        expect(mainSnap.webContentsDestroyedListeners).toBeLessThanOrEqual(shelfMainBaseline.webContentsDestroyedListeners + 1)
+        steadyDestroyedListeners = mainSnap.webContentsDestroyedListeners
+      } else {
+        expect(mainSnap.webContentsDestroyedListeners).toBe(steadyDestroyedListeners)
+      }
+      if (steadyRendererShelf === null) {
+        // 首次从阅读页回到书架重新挂载 LibraryPage 的 1 条 window keydown 监听，随后 9 轮必须零增长
+        expect(rendererSnap.doc).toBe(0)
+        expect(rendererSnap.win).toBeLessThanOrEqual(1)
+        expect(rendererSnap.observers).toBe(0)
+        steadyRendererShelf = { doc: rendererSnap.doc, win: rendererSnap.win, observers: rendererSnap.observers }
+      } else {
+        expect(rendererSnap.doc).toBe(steadyRendererShelf.doc)
+        expect(rendererSnap.win).toBe(steadyRendererShelf.win)
+        expect(rendererSnap.observers).toBe(steadyRendererShelf.observers)
+      }
+      expect(rendererSnap.cssHighlightCount).toBe(0)
+    }
+
+    const idleAfter = await waitForBackgroundIdle(page, 1_500)
+    const finalMain = await captureMainSample(app)
+    const books = await page.evaluate(() => window.congRead.listBooks())
+    if (!books.ok) throw new Error('listBooks failed after switch cycles')
+    const pdfBook = books.value.find(b => b.title === 'stability-pdf')!
+    const txtBook = books.value.find(b => b.title === 'stability-txt')!
+    expect(txtBook.progress.anchorOffset).toBeGreaterThan(0)
+    expect(pdfBook.progress.locator).toMatchObject({ format: 'pdf', pageIndex: STABILITY_CONFIG.switchCycles * 40 - 1 })
+    expect(idleAfter.activeTaskCount).toBe(0)
+
+    const report = {
+      cycles: STABILITY_CONFIG.switchCycles,
+      cycle1WorkingSetKiB: perCycleWorkingSet[0],
+      cycle4WorkingSetKiB: perCycleWorkingSet[3],
+      cycle10WorkingSetKiB: perCycleWorkingSet.at(-1),
+      postWarmupDeltaKiB: perCycleWorkingSet.at(-1)! - perCycleWorkingSet[3]!,
+      mainHeapStartKiB: perCycleMainHeap[0],
+      mainHeapEndKiB: perCycleMainHeap.at(-1),
+      finalListeners: {
+        suspend: finalMain.powerMonitorSuspendListeners,
+        blur: finalMain.windowBlurListeners,
+        destroyed: finalMain.webContentsDestroyedListeners,
+      },
+      rendererTrackerEnd: await readTracker(),
+    }
+    console.log('Q08-03_SWITCH=' + JSON.stringify(report))
+
+    // 第 4 轮（EPUB/PDF 缓存预热后）至第 10 轮之间，工作集与主进程堆无持续失控攀升
+    expect(report.postWarmupDeltaKiB).toBeLessThan(120 * 1024)
+    expect(report.mainHeapEndKiB! - report.mainHeapStartKiB!).toBeLessThan(30 * 1024)
+  } finally {
+    await app.close()
+  }
+})

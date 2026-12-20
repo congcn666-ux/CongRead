@@ -34,7 +34,10 @@ export function useReaderMarks(scrollRef: RefObject<HTMLDivElement | null>, cont
   const [revision, reload] = useReducer(n => n + 1, 0)
   const [page, setPage] = useState<{ content: BookContent; items: AnnotationRecord[]; error?: string }>()
   useEffect(() => {
-    if (!content) return
+    if (!content) {
+      setPage(undefined)
+      return
+    }
     let active = true
     async function read(book: BookContent) {
       const items: AnnotationRecord[] = []

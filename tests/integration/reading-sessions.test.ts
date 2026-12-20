@@ -9,7 +9,11 @@ import { readingActivityHandler } from '../../src/main/ipc/reading-activity'
 import { trustIpcWebContents } from '../../src/main/ipc/trusted-sender'
 import type { ReadingActivitySignal } from '../../src/shared/ipc'
 
-const window = Object.assign(new EventEmitter(), { isVisible: () => true, isFocused: () => true })
+const window = Object.assign(new EventEmitter(), {
+  isVisible: () => true,
+  isFocused: () => true,
+  isDestroyed: (): boolean => false,
+})
 const power = new EventEmitter()
 vi.mock('electron', () => ({
   BrowserWindow: { fromWebContents: () => window },
@@ -39,7 +43,7 @@ async function setup() {
     progress: { anchorOffset: 0, percentage: 0, updatedAt: null },
   })
   const frame = { url: 'http://localhost:15231/reader' }
-  const sender = Object.assign(new EventEmitter(), { mainFrame: frame })
+  const sender = Object.assign(new EventEmitter(), { mainFrame: frame, isDestroyed: () => false })
   const event = { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent
   const revoke = trustIpcWebContents(event.sender, {
     mainBundleDirectory: path.resolve('.vite/build'), rendererName: 'main_window', devServerUrl: frame.url,
@@ -243,4 +247,26 @@ it('拒绝超出书长或来自未授权页面的活动，位置变化无法独�
   expect(send('interact')).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
   vi.advanceTimersByTime(20000)
   expect(rows()).toEqual([])
+})
+
+it('Q08-03 窗口已销毁时触发 destroyed 或 dispose 不抛错，且仍彻底释放全局 powerMonitor 监听', async () => {
+  const { send, sender } = await setup()
+  send('start')
+  expect(power.listenerCount('suspend')).toBe(1)
+  expect(power.listenerCount('resume')).toBe(1)
+
+  const originalOff = window.off.bind(window)
+  const originalIsDestroyed = window.isDestroyed
+  window.isDestroyed = () => true
+  window.off = (() => { throw new TypeError('Object has been destroyed') }) as typeof window.off
+  try {
+    expect(() => sender.emit('destroyed')).not.toThrow()
+    expect(power.listenerCount('suspend')).toBe(0)
+    expect(power.listenerCount('resume')).toBe(0)
+  } finally {
+    window.off = originalOff
+    window.isDestroyed = originalIsDestroyed
+    window.removeAllListeners('focus')
+    window.removeAllListeners('blur')
+  }
 })

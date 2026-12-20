@@ -631,7 +631,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     resize?.observe(article)
     return () => {
       resize?.disconnect()
-      if (frame !== null) cancelAnimationFrame(frame)
+      if (frame !== null) {
+        cancelAnimationFrame(frame)
+        reflowRevisionRef.current = null
+      }
     }
   }, [visibleContent, isPaged, immersive, fullscreen, typography.fontFamily, typography.fontSize, typography.lineHeight,
     typography.paragraphSpacing, typography.contentWidth, typography.textAlign])
@@ -643,7 +646,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     return () => {
       window.removeEventListener('blur', flush)
       window.removeEventListener('beforeunload', flush)
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
     }
   }, [saveProgress])
 
@@ -983,7 +989,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     setPdfSearchHighlight(null)
     const session = sessionRevisionRef.current
     const bookId = selectedBookId
-    await saveProgress()
+    await Promise.all([saveProgress(), endReadingActivity()])
     if (activeBookRef.current === bookId && sessionRevisionRef.current === session) await returnToLibrary()
   }
 

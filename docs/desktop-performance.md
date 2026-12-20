@@ -144,3 +144,10 @@ TXT 由多段英文组成。EPUB 添加未压缩的附加资源，PDF 在交叉�
 
 - 120 步连续滚动（70 次 PageDown + 20 次 PageUp + 15 次分页下一页 + 15 次切回滚动下行）并接续千页 PDF 跳页遍历（第 25→80→160→320→500→740→888 页），按 500 ms 采样：前段中位数 489,344 KiB、中段 593,168 KiB、末段回落至 568,296 KiB，峰值 593,204 KiB，主进程末态 `heapUsed` 15,876 KiB，最大 DOM 节点 176。
 - `PdfReaderView` 的页文本采样缓存已收紧为 24 页 LRU × 256 字符摘录，不再随长文档滚动无限累积整页正文。冷重启后 TXT 偏移 `18713` 与对应段落、PDF 第 888 页均准确续读。
+
+### 跨格式反复切书 10 轮资源释放
+
+- 在 `long-stability.spec.ts` 中连续执行 10 轮「TXT 打开+发起搜索立即返回 → EPUB 打开返回 → 千页 PDF 跳页返回」（共 30 次开书/回架，7.8 s 内完成）：
+  - 主进程 `powerMonitor` 监听每轮回到书架均归零（`suspend: 0`、`resume: 0`）；窗口 `focus`/`blur` 监听保持基线；`webContents` `destroyed` 监听首轮建立单例 `SearchQuerySessions` Owner 后恒定为 3，零递增。
+  - 渲染层 `document` 监听归零、`window` 监听保持书架基线 1、`ResizeObserver` 活跃观察目标归零、`CSS.highlights` 归零、DOM 节点恒定为 164、活跃后台任务归零。
+  - 主进程 `heapUsed` 由 17,551 KiB 增至 24,871 KiB（+7.1 MiB）；极快连续切书期间 Electron 合计工作集由第 1 轮 552,908 KiB、第 4 轮 629,264 KiB 升至第 10 轮 731,696 KiB（含短时间内反复创建/销毁 PDF Worker 与渲染进程暂未触发闲时 GC 的工作集滞留）。

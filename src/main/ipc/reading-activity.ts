@@ -43,13 +43,22 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
     const blur = () => session.signal('blur')
     const suspend = () => session.signal('suspend')
     const resume = () => session.signal('resume')
+    let closed = false
     const unload = () => close()
     const close = (offset?: number) => {
+      if (closed) return
+      closed = true
       session.signal('end', offset)
       readers.delete(sender)
-      window.off('focus', focus).off('blur', blur)
       powerMonitor.off('suspend', suspend).off('resume', resume)
-      sender.off('destroyed', unload).off('render-process-gone', unload).off('did-start-loading', unload)
+      try {
+        if (!window.isDestroyed()) window.off('focus', focus).off('blur', blur)
+      } catch { /* Window may already be destroyed during crash or forced close. */ }
+      try {
+        if (!sender.isDestroyed()) {
+          sender.off('destroyed', unload).off('render-process-gone', unload).off('did-start-loading', unload)
+        }
+      } catch { /* WebContents may already be destroyed. */ }
     }
     window.on('focus', focus).on('blur', blur)
     powerMonitor.on('suspend', suspend).on('resume', resume)
@@ -85,5 +94,5 @@ export function readingActivityHandler(repositories?: RepositoryContext) {
     } catch { return { ok: false, error: { code: 'STORAGE_FAILED', message: '未能清除阅读统计，请重试。' } } }
   }
 
-  return { activity, summary, clear, dispose: () => { for (const reader of readers.values()) reader.close() } }
+  return { activity, summary, clear, dispose: () => { for (const reader of [...readers.values()]) reader.close() } }
 }
