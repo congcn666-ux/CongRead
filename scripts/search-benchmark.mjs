@@ -7,11 +7,12 @@ import { cpus, release, tmpdir, totalmem } from 'node:os'
 import * as files from 'node:fs/promises'
 import path from 'node:path'
 import { measureReaderSearch } from './reader-search-benchmark.mjs'
+import { buildBenchmarkRecord, writeBenchmarkRecord } from './search-benchmark-record.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), args = process.argv.slice(2)
-const packaged = args.includes('--packaged'), reader = args.includes('--reader')
-if (new Set(args).size !== args.length || args.some((arg) => !['--packaged', '--reader'].includes(arg))) {
-  throw new Error('Usage: npm run test:search-benchmark -- [--packaged] [--reader]')
+const packaged = args.includes('--packaged'), reader = args.includes('--reader'), record = args.includes('--record')
+if (new Set(args).size !== args.length || args.some((arg) => !['--packaged', '--reader', '--record'].includes(arg))) {
+  throw new Error('Usage: npm run test:search-benchmark -- [--packaged] [--reader] [--record]')
 }
 if (packaged && process.platform !== 'win32') throw new Error('Packaged benchmark currently supports Windows only')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -108,6 +109,7 @@ async function run() {
     const report = { ...summary, ...(reader ? { metric: 'reader-enter-to-first-observed-result-frame-upper-bound' } : {}), runtime, machine: { osRelease: release(), cpu: cpus()[0]?.model ?? 'unknown', logicalCpus: cpus().length, ramBytes: totalmem() },
       sample: fixture.sample, cacheBytes: (await files.stat(cacheFile)).size }
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    if (record) writeBenchmarkRecord(root, buildBenchmarkRecord(report))
     if (!report.passed) process.exitCode = 1
   } finally {
     // close() waits for Electron exit and the application's task shutdown barrier before cleanup.

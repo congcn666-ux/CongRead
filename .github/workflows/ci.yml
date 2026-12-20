@@ -69,3 +69,8 @@ jobs:
           path: ${{ runner.temp }}/installer-summary.json
           retention-days: 7
           if-no-files-found: warn
+      - name: Report shared CI benchmark status (not-run) and check recorded gate
+        run: |
+          node scripts/search-benchmark-record.mjs --ci-not-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:search-benchmark:check

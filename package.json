@@ -31,6 +31,8 @@
     "test:sqlite": "node scripts/sqlite-smoke.mjs",
     "test:search-spike": "node scripts/search-spike.mjs",
     "test:search-benchmark": "node scripts/search-benchmark.mjs",
+    "test:search-benchmark:record": "node scripts/search-benchmark.mjs --record",
+    "test:search-benchmark:check": "node scripts/search-benchmark-record.mjs --check",
     "verify": "npm run typecheck && npm run test && npm run test:docs && npm run test:e2e && npm run test:search-benchmark"
   },
   "dependencies": {
