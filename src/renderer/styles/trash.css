@@ -64,4 +64,4 @@
 .trash-status:empty { margin: 0; }
 .trash-empty { padding-block: 14vh; text-align: center; }
 .trash-feedback { color: var(--color-error); }
-.trash-page button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.trash-page button[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: var(--cursor-busy); }

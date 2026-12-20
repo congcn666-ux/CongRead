@@ -84,8 +84,8 @@
 }
 
 .metadata-dialog button:disabled {
-  cursor: default;
-  opacity: .55;
+  cursor: var(--cursor-disabled);
+  opacity: var(--opacity-disabled);
 }
 
 .metadata-dialog [role='alert'] {

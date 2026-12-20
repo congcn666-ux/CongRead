@@ -55,6 +55,10 @@
   background: var(--color-hover);
 }
 
+.pdf-tool-btn:active:not(:disabled) {
+  background: var(--color-active);
+}
+
 .pdf-tool-btn[aria-pressed="true"] {
   background: var(--color-accent);
   color: var(--color-on-accent);
@@ -64,8 +68,8 @@
 .pdf-tool-btn:disabled,
 .pdf-zoom-select:disabled,
 .pdf-page-input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  opacity: var(--opacity-disabled);
+  cursor: var(--cursor-disabled);
 }
 
 .pdf-tool-btn:focus-visible,

@@ -209,6 +209,9 @@
 .library-search-hit:hover {
   background: var(--color-hover);
 }
+.library-search-hit:active {
+  background: var(--color-active);
+}
 .library-search-hit:focus-visible {
   outline: var(--focus-width) solid var(--color-focus);
   outline-offset: var(--focus-offset-inset);
