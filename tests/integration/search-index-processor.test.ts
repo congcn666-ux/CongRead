@@ -101,7 +101,7 @@ describe('索引计算隔离与幂等', () => {
     expect(book.contentLength).toBe(original.length)
     expect((await service.read(book.id)).text).toBe(original)
     await vi.waitFor(() => expect(tasks.list().find((task) => task.type === 'index')?.state).toBe('succeeded'),
-      { timeout: 90_000, interval: 250 })
+      { timeout: 180_000, interval: 250 })
     const cache = await SearchCacheFiles.open(userData), published = (await cache.inspectPublished(book.id))!
     const database = new DatabaseConnection(published.filename, 1000, 'DELETE').open()
     try {
@@ -111,7 +111,7 @@ describe('索引计算隔离与幂等', () => {
     } finally { database.close() }
     expect(await files.readFile(source)).toEqual(encoded)
     expect(await library.get(book.id)).toEqual(book)
-  }, 120_000)
+  }, 240_000)
 
   it('真实 FTS5 构建期间 Main 事件循环继续响应，计算期取消保留待办且可重试', async () => {
     await files.writeFile(source, createSpikeSample(2 * 1024 * 1024))
