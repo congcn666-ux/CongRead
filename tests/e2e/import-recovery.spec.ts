@@ -45,7 +45,9 @@ test('真实启动先恢复已提交的临时副本，再开放书架，后续�
   try {
     await expect(page.getByRole('heading', { name: '长夜样书' })).toBeVisible()
     await expect(lstat(temporary)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect((await readdir(directory)).sort()).toEqual(['content.txt', 'processing.pending.json', 'source.bin'])
+    // Post-import background work updates processing.pending.json via a brief .tmp sibling.
+    await expect.poll(async () => (await readdir(directory)).sort())
+      .toEqual(['content.txt', 'processing.pending.json', 'source.bin'])
     await page.getByRole('button', { name: '打开《长夜样书》' }).click()
     await expect(page.getByTestId('reader-scroll')).toContainText('第一章')
   } finally { await app.close() }
