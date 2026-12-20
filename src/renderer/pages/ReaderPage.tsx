@@ -488,8 +488,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     }
   }, [visibleContent, isPaged, pagination.snapshot, positionAt])
 
+  const toolbarToggle = useRef(false)
+  const immersiveRevision = useRef<number | null>(null)
   const layoutContentRef = useRef<BookContent | null>(null)
   useLayoutEffect(() => {
+    const toggled = toolbarToggle.current
+    toolbarToggle.current = false
     const initial = layoutContentRef.current !== visibleContent
     layoutContentRef.current = visibleContent
     const article = scrollElementRef.current?.querySelector('article')
@@ -528,7 +532,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       }
     }
     let frame: number | null = null
+    // A toolbar-only change keeps the same line boxes. Re-align on exit only
+    // if navigation or a reflow moved the anchor into the revealed area.
+    const keepLines = toggled && !isPaged && (immersive || immersiveRevision.current === scrollRevisionRef.current)
+    immersiveRevision.current = immersive && keepLines ? scrollRevisionRef.current : null
     const reflow = () => {
+      immersiveRevision.current = null
       const revision = scrollRevisionRef.current
       const anchor = pendingAnchorRef.current
       // A taller viewport can clamp scrollTop before the first measurement.
@@ -556,7 +565,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         else virtualizer.scrollToIndex(0, { align: 'start' })
       })
     }
-    if (!initial) reflow()
+    if (!initial && !keepLines) reflow()
     let width = article.clientWidth
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
       if (width === article.clientWidth) return
@@ -779,6 +788,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       else setPanel(null)
       focusReadingSurface()
     }
+    toolbarToggle.current = true
     dispatchDisplay({ type: 'toggleToolbar' })
   }
 
@@ -1207,6 +1217,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       ) : (
       <>
       <div className="reader-scroll" ref={scrollElementRef} onScroll={handleScroll} data-testid="reader-scroll" tabIndex={0}
+        data-text-scroll={!isPaged && !content.epub && !content.pdf || undefined}
         data-paged={isPaged || undefined}
         style={isPaged ? ({
           '--paged-bottom-clip': `${pagination.bottomClipPx}px`,

@@ -219,7 +219,7 @@ test('全屏往返保留普通和最大化窗口边界，沉浸与全屏保持�
     return books.ok && books.value[0].progress.anchorOffset
   })).toBe(offset)
   await saved()
-  const anchored = () => expect.poll(() => reader.evaluate(async (scroll, index) => {
+  const anchored = (inset = 0) => expect.poll(() => reader.evaluate(async (scroll, [index, inset]) => {
     await new Promise(requestAnimationFrame)
     await new Promise(requestAnimationFrame)
     const node = scroll.querySelector('[data-index="0"]')?.firstChild
@@ -227,15 +227,16 @@ test('全屏往返保留普通和最大化窗口边界，沉浸与全屏保持�
     const range = document.createRange()
     range.setStart(node, index)
     range.setEnd(node, index + 1)
-    return Math.abs(range.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
-  }, offset)).toBeLessThan(3)
+    return Math.abs(range.getBoundingClientRect().top - scroll.getBoundingClientRect().top - inset)
+  }, [offset, inset] as const)).toBeLessThan(3)
   for (const maximized of [false, true]) {
     if (maximized) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize())
     await expect.poll(bounds).toMatchObject({ maximized, normal: original.normal, focused: false })
+    await anchored()
     const before = await bounds()
     await reader.press('Control+i')
     await expect(page.locator('.reader-toolbar')).toBeHidden()
-    await anchored()
+    await anchored(64)
     await reader.press('F11')
     await expect(page.locator('.reader-page')).toHaveAttribute('data-fullscreen', 'true')
     await anchored()
