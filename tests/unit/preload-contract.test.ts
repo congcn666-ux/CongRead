@@ -48,8 +48,8 @@ describe('Preload 白名单契约', () => {
     expect(Object.isFrozen(api)).toBe(true)
     expect(Object.keys(api).sort()).toEqual([
       'annotations', 'backup', 'batchReport', 'cancelBatch', 'cancelEncoding', 'chapters', 'chooseAndImportBook', 'confirmClose', 'deleteBook',
-      'exitFullscreen', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'onPowerStateChanged', 'previewEncoding', 'readBook', 'reader',
-      'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateProgress', 'updateSettings', 'updates',
+      'exitFullscreen', 'getBookPreferences', 'getSettings', 'library', 'listBooks', 'onBatchProgress', 'onBeforeClose', 'onFileDrop', 'onFullscreenChanged', 'onPowerStateChanged', 'previewEncoding', 'readBook', 'reader',
+      'tasks', 'search', 'stats', 'switchEncoding', 'toggleFullscreen', 'updateBookPreferences', 'updateProgress', 'updateSettings', 'updates',
     ].sort())
     expect(Object.keys(api.library).sort()).toEqual(['cover', 'deleteTag', 'emptyTrash', 'emptyTrashStatus', 'importFiles', 'list', 'metadata', 'organize', 'purgeBook', 'restoreBook', 'saveTag', 'shelfPage', 'tagPage', 'trashPage'])
     expect(Object.keys(api.reader).sort()).toEqual(['open', 'updateProgress'])
@@ -364,6 +364,24 @@ describe('Preload 白名单契约', () => {
     electronMock.invoke.mockResolvedValueOnce({ ok: true, value: [] })
     await exposedApi().listBooks()
     expect(electronMock.invoke).toHaveBeenCalledWith(IPC_CHANNELS.listBooks)
+  })
+
+  it('单书阅读偏好读写只调用固定白名单 channel', async () => {
+    const api = exposedApi()
+    const bookId = 'book-pref-1'
+    const override = { fontSize: 24, readingMode: 'paged' as const }
+    electronMock.invoke
+      .mockResolvedValueOnce({ ok: true, value: null })
+      .mockResolvedValueOnce({ ok: true, value: override })
+      .mockResolvedValueOnce({ ok: true, value: null })
+    await expect(api.getBookPreferences(bookId)).resolves.toEqual({ ok: true, value: null })
+    await expect(api.updateBookPreferences(bookId, override)).resolves.toEqual({ ok: true, value: override })
+    await expect(api.updateBookPreferences(bookId, null)).resolves.toEqual({ ok: true, value: null })
+    expect(electronMock.invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.getBookPreferences, bookId],
+      [IPC_CHANNELS.updateBookPreferences, bookId, override],
+      [IPC_CHANNELS.updateBookPreferences, bookId, null],
+    ])
   })
 
   it('保持无参数文件导入并在固定通道传递文件夹选择和批次取消', async () => {
