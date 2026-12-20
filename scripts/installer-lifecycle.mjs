@@ -85,8 +85,11 @@ function main() {
       // 2) Clean install -> seed library & progress -> real uninstall -> verify data retained -> reinstall -> resume.
       silentInstall(setupExe)
       const firstInstall = verifyInstalledApp(installDir, version)
-      const firstEnv = buildLifecycleEnv(process.env, firstInstall.executablePath, isolatedAppData)
-      runPlaywright(['install-reinstall-retention.spec.ts', '--grep', '安装后写入书库与进度'], firstEnv)
+      const firstEnv = {
+        ...buildLifecycleEnv(process.env, firstInstall.executablePath, isolatedAppData),
+        CONGREAD_REINSTALL_PHASE: 'seed',
+      }
+      runPlaywright(['install-reinstall-retention.spec.ts'], firstEnv)
 
       cleanupInstall(installDir)
       if (existsSync(installDir)) throw new Error('卸载后安装目录未清理')
@@ -97,8 +100,11 @@ function main() {
 
       silentInstall(setupExe)
       const secondInstall = verifyInstalledApp(installDir, version)
-      const secondEnv = buildLifecycleEnv(process.env, secondInstall.executablePath, isolatedAppData)
-      runPlaywright(['install-reinstall-retention.spec.ts', '--grep', '卸载并重装后保留原书库与阅读进度'], secondEnv)
+      const secondEnv = {
+        ...buildLifecycleEnv(process.env, secondInstall.executablePath, isolatedAppData),
+        CONGREAD_REINSTALL_PHASE: 'verify',
+      }
+      runPlaywright(['install-reinstall-retention.spec.ts'], secondEnv)
     }
   } finally {
     if (installStarted && existsSync(installDir)) {
