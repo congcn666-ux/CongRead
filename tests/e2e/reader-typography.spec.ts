@@ -300,3 +300,36 @@ test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复',
       .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, themeMode: 'sepia' } })
   } finally { await reopened.close() }
 })
+
+test('Q14 中文标点、引号和长英文混排保留原文', async ({}, info) => {
+  const paragraphs = [
+    '　　“海风停了吗？”她翻开《航海日志》，指着第 12.5 页说：“看这里（修订版）。”',
+    '他写道：“潮水退去……然后呢？”——灯塔在 20:35 亮起，能见度约为 3.14 km。',
+    '记录编号 CongRead' + 'Navigation'.repeat(10) + '2026，下一站是北岸。',
+  ]
+  const source = info.outputPath(title + '.txt')
+  await mkdir(path.dirname(source), { recursive: true })
+  await writeFile(source, paragraphs.join('\n\n'))
+  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+    ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
+    CONGREAD_E2E_IMPORT_PATH: source,
+  } })
+  try {
+    const page = await app.firstWindow()
+    await setSize(app, 1180, 900)
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+    await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
+    const reader = page.getByTestId('reader-scroll')
+    const blocks = reader.locator('.text-block')
+    for (const width of [1180, 760]) {
+      await setSize(app, width, 900)
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(width)
+      await expect(blocks).toHaveCount(5)
+      expect((await blocks.allTextContents()).join('')).toBe(paragraphs.join('\n\n'))
+      expect(await reader.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      await page.screenshot({ path: path.join(root, 'out/q14-01', width + '.png') })
+    }
+  } finally {
+    await app.close()
+  }
+})
