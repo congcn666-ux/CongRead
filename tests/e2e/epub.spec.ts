@@ -724,3 +724,35 @@ test('Q20 跨章节脚注往返定位原句', async ({}, info) => {
     await app.close()
   }
 })
+
+test('Q20 书内标题样式不影响工具栏，缩窄后段落完整重排', async ({}, info) => {
+  const source = info.outputPath('重排.epub')
+  const paragraph = '潮水绕过石阶，停在渡口的木桩旁。'.repeat(15)
+  await mkdir(info.outputDir, { recursive: true })
+  await writeFile(source, fixtureZip(epubEntries('epub3').map(([name, data]) => {
+    if (name === 'OPS/book.css') return [name, 'h1 { font-style: italic; }'] as const
+    if (name === 'OPS/text/a.xhtml') return [name, String(data).replace('潮水在石阶上写了一行字。', paragraph)] as const
+    return [name, data] as const
+  })))
+  const { app, page } = await launchApp(info.outputPath('profile'), source)
+  try {
+    await page.getByRole('button', { name: '选择电子书' }).press('Enter')
+    await page.getByRole('button', { name: '打开《潮声手记》' }).press('Enter')
+    const view = page.getByTestId('epub-reflow-view')
+    const body = view.getByText(paragraph, { exact: true })
+    const heights = []
+    for (const width of [1280, 760]) {
+      await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 800), width)
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(width)
+      await expect(view.locator('h1')).toHaveCSS('font-style', 'italic')
+      await expect(page.locator('.reader-toolbar h1')).toHaveCSS('font-style', 'normal')
+      await expect(body).toHaveText(paragraph)
+      expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      heights.push(await body.evaluate(el => el.clientHeight))
+      await page.screenshot({ path: path.join(root, 'out/q20-04', width + '.png') })
+    }
+    expect(heights[1]).toBeGreaterThan(heights[0])
+  } finally {
+    await app.close()
+  }
+})
