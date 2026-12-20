@@ -8,6 +8,7 @@ export interface TaskShutdownSource {
 }
 
 export interface ApplicationResources {
+  readonly flushWindows?: () => Promise<void>
   readonly closeSearch?: () => void
   readonly closeTaskIpc: () => void
   readonly closeRepositories: () => void
@@ -30,11 +31,8 @@ export function installTaskShutdownLifecycle(app: ShutdownApp, coordinator: Task
     }
   }
 
-  const beforeQuit = (event: Electron.Event): void => {
-    if (quitRequested || disposed) return
-    event.preventDefault()
-    if (shutdownStarted) return
-    shutdownStarted = true
+  const runShutdown = (): void => {
+    if (disposed) return
     if (!searchClosed) {
       searchClosed = true
       try { resources.closeSearch?.() } catch { /* Read-only search cannot block durable shutdown. */ }
@@ -55,6 +53,24 @@ export function installTaskShutdownLifecycle(app: ShutdownApp, coordinator: Task
     }, () => {
       shutdownStarted = false
     })
+  }
+
+  const beforeQuit = (event: Electron.Event): void => {
+    if (quitRequested || disposed) return
+    event.preventDefault()
+    if (shutdownStarted) return
+    shutdownStarted = true
+    if (resources.flushWindows) {
+      let flushing: Promise<void>
+      try {
+        flushing = Promise.resolve(resources.flushWindows())
+      } catch {
+        flushing = Promise.resolve()
+      }
+      void flushing.catch(() => undefined).then(() => runShutdown())
+      return
+    }
+    runShutdown()
   }
 
   app.on('before-quit', beforeQuit)

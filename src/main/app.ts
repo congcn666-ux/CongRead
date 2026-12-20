@@ -2,7 +2,6 @@ import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session, shell } fr
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import started from 'electron-squirrel-startup'
-import { IPC_CHANNELS } from '../shared/ipc-contract'
 import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerFullscreenIpc } from './ipc/register-fullscreen-ipc'
@@ -34,6 +33,7 @@ import { installUpdateChecks, scheduleStartupUpdateCheck } from './services/upda
 import { DEFAULT_UPDATE_SETTINGS } from '../shared/updates'
 import { EPUB_ASSET_SCHEME, EpubBookStore, handleEpubAssetRequest } from './formats/epub'
 import { applyAppIdentity, resolveAppIconPath, resolveAppIdentity } from './app-identity'
+import { createWindowCloseCoordinator } from './window-close'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 declare const MAIN_WINDOW_VITE_NAME: string
@@ -53,6 +53,7 @@ const appIdentity = resolveAppIdentity({
 applyAppIdentity(app, appIdentity, process.env)
 
 const writeStorageLog = createStorageLogger()
+const windowCloseCoordinator = createWindowCloseCoordinator(ipcMain)
 
 function resolveAppIcon(): string | undefined {
   return resolveAppIconPath(appIdentity, {
@@ -103,28 +104,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
   })
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
 
-  let closeAllowed = false
-  let closeFallback: ReturnType<typeof setTimeout> | null = null
-  const handleCloseReady = (event: Electron.IpcMainEvent) => {
-    if (event.sender !== mainWindow.webContents) return
-    closeAllowed = true
-    if (closeFallback) clearTimeout(closeFallback)
-    mainWindow.close()
-  }
-  ipcMain.on(IPC_CHANNELS.closeReady, handleCloseReady)
-  mainWindow.on('close', (event) => {
-    if (closeAllowed) return
-    event.preventDefault()
-    mainWindow.webContents.send(IPC_CHANNELS.beforeClose)
-    if (!closeFallback) {
-      closeFallback = setTimeout(() => {
-        closeAllowed = true
-        mainWindow.close()
-      }, 2_000)
-    }
-  })
-  mainWindow.on('closed', () => {
-    ipcMain.removeListener(IPC_CHANNELS.closeReady, handleCloseReady)
+  windowCloseCoordinator.register(mainWindow, () => {
     revokeTrustedIpc()
   })
 
@@ -291,6 +271,7 @@ app.whenReady().then(async () => {
       return report
     },
   }, {
+    flushWindows: () => windowCloseCoordinator.flushAllWindows(),
     closeSearch,
     closeTaskIpc: disposeTasks,
     closeRepositories: disposeRepositories,

@@ -125,4 +125,28 @@ describe('Task shutdown application lifecycle', () => {
       process.off('unhandledRejection', unhandled)
     }
   })
+
+  it('在关闭搜索、任务与数据库之前先等待窗口完成进度落盘，且窗口 flush 异常不阻止退出', async () => {
+    const app = fakeApp(), order: string[] = []
+    let releaseFlush!: () => void
+    const flushGate = new Promise<void>((resolve) => { releaseFlush = resolve })
+    const flushWindows = vi.fn(() => { order.push('flush-windows'); return flushGate })
+    const coordinator = { beginShutdown: vi.fn(() => { order.push('shutdown'); return Promise.resolve({ status: 'completed' as const, snapshots: [] }) }) }
+    installTaskShutdownLifecycle(app as never, coordinator, {
+      flushWindows,
+      closeSearch: vi.fn(() => { order.push('search') }),
+      closeTaskIpc: vi.fn(() => { order.push('task-ipc') }),
+      closeRepositories: vi.fn(() => { order.push('repositories') }),
+      closeStorage: vi.fn(() => { order.push('storage') }),
+    })
+
+    beforeQuit(app)
+    expect(order).toEqual(['flush-windows'])
+    expect(coordinator.beginShutdown).not.toHaveBeenCalled()
+
+    releaseFlush()
+    await flush()
+    expect(order).toEqual(['flush-windows', 'search', 'shutdown', 'task-ipc', 'repositories', 'storage'])
+    expect(app.quit).toHaveBeenCalledOnce()
+  })
 })
