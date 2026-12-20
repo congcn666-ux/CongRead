@@ -56,3 +56,15 @@ describe('F01-04 稳定层级与半开章节范围', () => {
     expect(analyzeTxtChapters('第一章 起点').chapters).toHaveLength(1)
   })
 })
+
+it('Q19 跨卷重置章号保留各卷父项、顺序及 UTF-16 跳转位置', () => {
+  const headings = ['第一卷 雾港', '第一章 潮起', '第二章 夜渡', '第二卷 灯岛', '第一章 登岸', '第二章 归航']
+  const text = headings.map(title => '　　' + title + '\n\n罗盘🧭依然向北。\n\n').join('')
+  const { chapters } = analyzeTxtChapters(text)
+  expect(chapters.map(chapter => chapter.title)).toEqual(headings)
+  expect(chapters.map(chapter => chapter.parentOrder)).toEqual([null, 0, 0, null, 3, 3])
+  for (const chapter of chapters) {
+    expect(text.slice(chapter.start.offset, chapter.start.offset + chapter.title.length)).toBe(chapter.title)
+  }
+  expect(chapters[0].end.offset).toBe(chapters[3].start.offset)
+})
