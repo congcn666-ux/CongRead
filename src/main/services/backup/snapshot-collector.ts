@@ -337,7 +337,7 @@ export async function collectBackupToTempArchive(options: BackupStagingOptions,
       files: checksumFiles,
     })
     const match = validateBackupManifestChecksums(manifest, checksums)
-    if (!match.ok) throw new AppError('STORAGE_FAILED', match.reason)
+    if (!match.ok) throw new AppError('STORAGE_FAILED', '备份校验失败，请重试。')
 
     const checksumsBytes = Buffer.from(JSON.stringify(checksums, null, 2), 'utf8')
     await writer.addBuffer(BACKUP_CHECKSUMS_PATH, checksumsBytes, { compress: true })

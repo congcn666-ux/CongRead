@@ -54,6 +54,26 @@ const appIdentity = resolveAppIdentity({
 applyAppIdentity(app, appIdentity, process.env)
 
 const writeStorageLog = createStorageLogger()
+
+function safeErrorCode(error: unknown): string {
+  try {
+    if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+      const candidate = error.code.toUpperCase()
+      if (/^[A-Z0-9_]{1,64}$/.test(candidate)) return candidate
+    }
+  } catch { /* Never inspect hostile error objects. */ }
+  return 'FAILED'
+}
+
+process.on('unhandledRejection', (reason) => {
+  writeStorageLog({ event: 'process_error', result: 'failed', stage: 'unhandled_rejection', reason: safeErrorCode(reason) })
+})
+process.on('uncaughtException', (error) => {
+  writeStorageLog({ event: 'process_error', result: 'failed', stage: 'uncaught_exception', reason: safeErrorCode(error) })
+  process.exitCode = 1
+  app.exit(1)
+})
+
 const windowCloseCoordinator = createWindowCloseCoordinator(ipcMain)
 const trustedRendererLocation = {
   mainBundleDirectory: __dirname,

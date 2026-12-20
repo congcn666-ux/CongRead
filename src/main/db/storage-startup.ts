@@ -22,23 +22,61 @@ const MAX_STABLE_CONTROL_BYTES = 1024 * 1024
 const HASH = /^[0-9a-f]{64}$/
 const RUN_ID = /^[0-9a-f]{32}$/
 
-type StorageLogEvent = 'storage_startup' | 'storage_stable'
+type StorageLogEvent = 'storage_startup' | 'storage_stable' | 'process_error'
 type StorageLogResult = 'sqlite' | 'legacy' | 'created' | 'ready' | 'failed'
+type StorageLogStage =
+  | 'inspect'
+  | 'repository_smoke'
+  | 'ipc_registration'
+  | 'stable_marker'
+  | 'import_recovery'
+  | 'uncaught_exception'
+  | 'unhandled_rejection'
 
 export interface StorageLogRecord {
   readonly event: StorageLogEvent
   readonly result: StorageLogResult
   readonly reason?: string
-  readonly stage?: 'inspect' | 'repository_smoke' | 'ipc_registration' | 'stable_marker' | 'import_recovery'
+  readonly stage?: StorageLogStage
   readonly runId?: string
 }
 
 export type StorageLogger = (record: Readonly<StorageLogRecord>) => void
 
+const ALLOWED_LOG_EVENTS: ReadonlySet<string> = new Set<StorageLogEvent>(['storage_startup', 'storage_stable', 'process_error'])
+const ALLOWED_LOG_RESULTS: ReadonlySet<string> = new Set<StorageLogResult>(['sqlite', 'legacy', 'created', 'ready', 'failed'])
+const ALLOWED_LOG_STAGES: ReadonlySet<string> = new Set<StorageLogStage>([
+  'inspect', 'repository_smoke', 'ipc_registration', 'stable_marker',
+  'import_recovery', 'uncaught_exception', 'unhandled_rejection',
+])
+const SAFE_LOG_REASON = /^[A-Z0-9_]{1,64}$/
+
+function sanitizeStorageLogRecord(record: Readonly<StorageLogRecord>): StorageLogRecord {
+  const event: StorageLogEvent = ALLOWED_LOG_EVENTS.has(record.event) ? record.event : 'process_error'
+  const result: StorageLogResult = ALLOWED_LOG_RESULTS.has(record.result) ? record.result : 'failed'
+  const cleaned: {
+    event: StorageLogEvent
+    result: StorageLogResult
+    reason?: string
+    stage?: StorageLogStage
+    runId?: string
+  } = { event, result }
+  if (record.reason !== undefined) {
+    cleaned.reason = typeof record.reason === 'string' && SAFE_LOG_REASON.test(record.reason) ? record.reason : 'FAILED'
+  }
+  if (record.stage !== undefined && ALLOWED_LOG_STAGES.has(record.stage)) {
+    cleaned.stage = record.stage
+  }
+  if (record.runId !== undefined && typeof record.runId === 'string' && RUN_ID.test(record.runId)) {
+    cleaned.runId = record.runId
+  }
+  return cleaned
+}
+
 export function createStorageLogger(
   write: (line: string) => void = (line) => console.info(line),
 ): StorageLogger {
-  return (record) => write(JSON.stringify(record))
+  return (record) => write(JSON.stringify(sanitizeStorageLogRecord(record)))
 }
 
 export interface PrepareApplicationStorageOptions {
