@@ -743,22 +743,21 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (pageCount <= 0 || isEditableElement(event.target)) return
-    if (displayMode === 'single') {
-      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
-        event.preventDefault()
-        nextPage()
-      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
-        event.preventDefault()
-        previousPage()
-      } else if (event.key === 'Home') {
-        event.preventDefault()
-        goToPage(0)
-      } else if (event.key === 'End') {
-        event.preventDefault()
-        goToPage(pageCount - 1)
-      }
+    if (event.target instanceof Element && event.target.closest('button, a')) return
+    if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+      event.preventDefault()
+      nextPage()
+    } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+      event.preventDefault()
+      previousPage()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      goToPage(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      goToPage(pageCount - 1)
     }
-  }, [pageCount, displayMode, nextPage, previousPage, goToPage])
+  }, [pageCount, nextPage, previousPage, goToPage])
 
   const presetValue = zoomMode === 'fit-width'
     ? 'fit-width'
@@ -770,12 +769,14 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   return (
     <div
       className="pdf-reader"
+      role="region"
+      aria-label="PDF 阅读"
       data-book-id={bookId}
       data-content-hash={contentHash}
       data-display-mode={displayMode}
       data-zoom-mode={zoomMode}
       onKeyDown={handleKeyDown}
-      tabIndex={-1}
+      tabIndex={0}
     >
       <div className="pdf-toolbar" role="toolbar" aria-label="PDF 阅读控制">
         <div className="pdf-toolbar-group" role="group" aria-label="显示模式">

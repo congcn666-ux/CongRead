@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
@@ -131,6 +133,8 @@ describe('应用关键组件流程', () => {
       books: [],
       batch: null,
       selectedBookId: null,
+      readerReturn: 'library',
+      shelfFocusBookId: null,
       savingTheme: false,
       loading: true,
       error: null,
@@ -504,5 +508,39 @@ describe('应用关键组件流程', () => {
 
     await user.click(await screen.findByRole('button', { name: '选择电子书' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('这本书已经在书架中了。')
+  })
+
+  it('导入后焦点落到新书，打开阅读后焦点在正文，返回书架后回到该书', async () => {
+    const api = mockApi()
+    window.congRead = api
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '选择电子书' }))
+    const open = await screen.findByRole('button', { name: '打开《测试书》' })
+    await waitFor(() => expect(open).toHaveFocus())
+    vi.mocked(api.listBooks).mockResolvedValue({ ok: true, value: [book] })
+
+    await user.keyboard('{Enter}')
+    const reader = await screen.findByTestId('reader-scroll')
+    await waitFor(() => expect(reader).toHaveFocus())
+
+    await user.click(screen.getByRole('button', { name: /书架/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '打开《测试书》' })).toHaveFocus())
+    expect(document.querySelector('.library-shell')).not.toHaveAttribute('hidden')
+  })
+
+  it('书架保活容器铺满内容区，避免窄窗被后台任务栏挡住开书', () => {
+    const css = readFileSync(path.resolve('src/renderer/styles/app.css'), 'utf8')
+    expect(css).toMatch(/\.library-shell\s*\{[^}]*height:\s*100%/)
+    expect(css).toMatch(/\.library-page\s*\{[^}]*height:\s*100%/)
+  })
+
+  it('书架删除控件标明删除，避免被看成更多菜单', async () => {
+    window.congRead = mockApi({ listBooks: vi.fn().mockResolvedValue({ ok: true, value: [book] }) })
+    render(<App />)
+    const remove = await screen.findByRole('button', { name: '删除《测试书》' })
+    expect(remove).toHaveTextContent('删除')
+    expect(remove).not.toHaveTextContent('⋯')
   })
 })

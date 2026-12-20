@@ -80,7 +80,7 @@ test('书内搜索可键盘提交、换词与关闭，窄窗口可用并保持�
     await expect(status).toContainText('未找到')
     await input.press('Escape')
     await expect(panel).toHaveCount(0)
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('reader-scroll')).toBeFocused()
     await trigger.press('Enter')
     await expect(input).toBeFocused()
     await expect(input).toHaveValue('')
@@ -88,7 +88,7 @@ test('书内搜索可键盘提交、换词与关闭，窄窗口可用并保持�
     await input.press('Enter')
     await expect(status).toContainText('共 24 处匹配')
     await panel.getByRole('button', { name: '关闭搜索' }).press('Enter')
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('reader-scroll')).toBeFocused()
 
     const directoryTrigger = page.getByRole('button', { name: '目录', exact: true })
     await directoryTrigger.press('Enter')

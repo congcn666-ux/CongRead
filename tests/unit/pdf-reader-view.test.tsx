@@ -151,4 +151,31 @@ describe('F21-06 PdfReaderView 适合宽度、自定义缩放、单页/连续与
     expect(pageChanges).toContain(499)
     expect(pageChanges).toContain(500)
   })
+
+  it('默认连续模式在阅读面获得焦点后可用键盘翻页', async () => {
+    const { doc } = createMockPdfDoc(3, 400, 600)
+    const viewRef = createRef<PdfReaderViewHandle>()
+    render(
+      <PdfReaderView
+        ref={viewRef}
+        document={doc}
+        defaultViewportWidth={832}
+        defaultViewportHeight={700}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('第 1 / 3 页')
+    })
+    expect(viewRef.current?.getDisplayMode()).toBe('continuous')
+    const reader = screen.getByRole('region', { name: 'PDF 阅读' })
+    reader.focus()
+    fireEvent.keyDown(reader, { key: 'PageDown' })
+    await waitFor(() => {
+      expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('第 2 / 3 页')
+    })
+    fireEvent.keyDown(reader, { key: 'ArrowRight' })
+    await waitFor(() => {
+      expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('第 3 / 3 页')
+    })
+  })
 })

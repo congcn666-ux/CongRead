@@ -31,8 +31,8 @@ function formatRecentTime(book: Book): string {
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
-  const { books, batch, loading, error, importBook, openBook, openBookWithTarget, deleteBook, setError } = useAppStore()
+export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): void; active?: boolean }) {
+  const { books, batch, loading, error, importBook, openBook, openBookWithTarget, deleteBook, setError, shelfFocusBookId } = useAppStore()
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
   const [showStats, setShowStats] = useState(false)
@@ -60,16 +60,24 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     }, 10_000)
     return () => clearTimeout(timer)
   }, [undo])
-  const drop = useShelfDrop(showTrash || showSearch || loading || !!editing || !!details)
+  const drop = useShelfDrop(!active || showTrash || showSearch || loading || !!editing || !!details)
   useEffect(() => {
-    if (showTrash || showStats || showSearch || editing || details || loading) return
+    if (!active || showTrash || showStats || showSearch || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
       else setError('未收到本地文件，请拖入电子书或文件夹。')
     })
-  }, [showTrash, showStats, showSearch, editing, details, loading, importBook, setError])
+  }, [active, showTrash, showStats, showSearch, editing, details, loading, importBook, setError])
+  useLayoutEffect(() => {
+    if (!active || showTrash || showStats || showSearch || editing || details || !shelfFocusBookId) return
+    const book = books.find(item => item.id === shelfFocusBookId)
+    if (!book) return
+    const target = window.document.querySelector<HTMLButtonElement>(`[aria-label="打开《${CSS.escape(book.title)}》"]`)
+    target?.focus({ preventScroll: true })
+    useAppStore.setState({ shelfFocusBookId: null })
+  }, [active, books, details, editing, shelfFocusBookId, showSearch, showStats, showTrash])
   useEffect(() => {
-    if (showTrash || showStats || showSearch || editing || details) return
+    if (!active || showTrash || showStats || showSearch || editing || details) return
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault()
@@ -79,7 +87,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [showTrash, showStats, showSearch, editing, details])
+  }, [active, showTrash, showStats, showSearch, editing, details])
   const statsButton = useRef<HTMLButtonElement>(null)
   const current = editing && data?.books.get(editing)
   const [query, setQuery] = useState(DEFAULT_SHELF_QUERY)
@@ -276,7 +284,7 @@ export function LibraryPage({ onOpenTheme }: { onOpenTheme(): void }) {
                     aria-label={`删除《${book.title}》`}
                     title="从书架删除"
                   >
-                    ⋯
+                    删除
                   </button>
                 </article>
               )

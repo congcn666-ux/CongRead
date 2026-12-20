@@ -363,7 +363,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
     await next.press('Escape')
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('reader-scroll')).toBeFocused()
     await expect.poll(() => inspectRanges(page)).toMatchObject({ ordinary: [], selected: [], foreign: true, textNodesIntact: true })
     await expect.poll(async () => (await pixels(page, [nextBlock]))[0]).toMatchObject({ ordinary: 0, selected: 0 })
     expect((await pixels(page, [nextBlock]))[0]!.area).toBeGreaterThan(10)

@@ -49,13 +49,14 @@ export function App() {
   return (
     <div className="application-frame">
       <div className="application-content">
-        {page === 'library'
-          ? <LibraryPage onOpenTheme={openTheme} />
-          : (
-            <Suspense fallback={<main className="reader-loading" aria-busy="true">正在打开书籍…</main>}>
-              <ReaderPage onOpenTheme={openTheme} />
-            </Suspense>
-          )}
+        <div className="library-shell" hidden={page !== 'library'}>
+          <LibraryPage onOpenTheme={openTheme} active={page === 'library'} />
+        </div>
+        {page === 'reader' && (
+          <Suspense fallback={<main className="reader-loading" aria-busy="true">正在打开书籍…</main>}>
+            <ReaderPage onOpenTheme={openTheme} />
+          </Suspense>
+        )}
       </div>
       <TaskStatusPanel />
       <UpdatePromptDialog />

@@ -18,6 +18,8 @@ interface Props {
   pdfTextLayer?: PdfTextLayerDetection
   captureNavigation: CaptureSearchNavigation
   publishHighlights?: PublishSearchHighlights
+  canReturnOrigin?: boolean
+  onReturnOrigin?: () => void
   onClose(): void
 }
 
@@ -50,7 +52,7 @@ function preview({ text, highlight: { start, end } }: SearchHit['snippet']) {
     after: text.slice(end, to) + (to < text.length ? '…' : '') }
 }
 
-function BookSearchSession({ bookId, contentHash, captureNavigation, publishHighlights, onClose, scannedPdf }: Props & { scannedPdf: boolean }) {
+function BookSearchSession({ bookId, contentHash, captureNavigation, publishHighlights, canReturnOrigin, onReturnOrigin, onClose, scannedPdf }: Props & { scannedPdf: boolean }) {
   const search = useBookSearch(bookId, contentHash, captureNavigation, publishHighlights)
   const input = useRef<HTMLInputElement>(null), next = useRef<HTMLButtonElement>(null), list = useRef<HTMLOListElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -132,6 +134,8 @@ function BookSearchSession({ bookId, contentHash, captureNavigation, publishHigh
     {retry && <button className="secondary-button book-search-retry" type="button" onClick={() => {
       input.current?.focus({ preventScroll: true }); void search.submit()
     }}>重新搜索</button>}
+    {canReturnOrigin && onReturnOrigin && <button className="secondary-button book-search-return" type="button"
+      onClick={onReturnOrigin}>返回原位置</button>}
     {!!page?.items.length && <>
       <div className="book-search-navigation">
         <button ref={trackControl} className="secondary-button" type="button" onClick={() => void search.navigate('previous')}>上一项</button>

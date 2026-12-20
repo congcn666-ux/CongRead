@@ -188,7 +188,7 @@ test('缓存目录不可用只使索引失败，窗口和书籍阅读仍正常',
     await expect(panel.getByRole('list')).toHaveCount(0)
     expect(await page.evaluate(() => ['congread-search-match', 'congread-search-current'].some((name) => CSS.highlights.has(name)))).toBe(false)
     await input.press('Escape')
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('reader-scroll')).toBeFocused()
     await expect(page.getByTestId('reader-scroll')).toBeVisible()
     expect(await files.readFile(blocked, 'utf8')).toBe('preserve unknown file')
   } finally { await app.close() }

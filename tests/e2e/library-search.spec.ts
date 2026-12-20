@@ -118,22 +118,23 @@ test('全书库搜索统一命中 7 类内容、筛选分组、按类型跳转�
     await expect(page.getByRole('region', { name: '批注列表' })).toBeVisible()
     await expect(page.locator('.annotation-panel li[data-highlighted="true"]')).toContainText('此处观星河最清澈')
 
-    // 3. 返回书架 -> 全库搜索 -> 筛选“正文”点击命中，精准跳转到长文后半段定位
-    await page.getByRole('button', { name: /书架/ }).click()
-    await page.getByRole('button', { name: '全库搜索' }).click()
+    // 3. 返回搜索结果 -> 筛选“正文”点击命中，精准跳转到长文后半段定位
+    await page.getByRole('button', { name: /搜索结果/ }).click()
+    await expect(page.getByRole('heading', { name: '全书库搜索' })).toBeVisible()
+    await expect(page.getByRole('searchbox', { name: '全书库搜索关键词' })).toHaveValue('星河')
     await page.getByRole('group', { name: '按内容类型筛选' }).getByRole('button', { name: /^正文/ }).click()
     await page.getByRole('searchbox', { name: '全书库搜索关键词' }).fill('星河灯塔')
     await expect(page.getByRole('button', { name: /船队穿越星河灯塔/ })).toBeVisible({ timeout: 10_000 })
     await page.getByRole('button', { name: /船队穿越星河灯塔/ }).click()
 
     await expect(page.getByRole('heading', { name: '星河志' })).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByText('船队穿越星河灯塔')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('reader-scroll').getByText('船队穿越星河灯塔')).toBeVisible({ timeout: 10_000 })
     const progressValue = Number(await page.getByRole('progressbar', { name: '阅读进度' }).getAttribute('aria-valuenow'))
     expect(progressValue).toBeGreaterThan(50)
 
-    // 4. 返回书架 -> 全库搜索“星河灯塔”，在点击前将《星河志》移入回收站 -> 点击过期结果提示失效并刷新
-    await page.getByRole('button', { name: /书架/ }).click()
-    await page.getByRole('button', { name: '全库搜索' }).click()
+    // 4. 返回搜索结果“星河灯塔”，在点击前将《星河志》移入回收站 -> 点击过期结果提示失效并刷新
+    await page.getByRole('button', { name: /搜索结果/ }).click()
+    await expect(page.getByRole('heading', { name: '全书库搜索' })).toBeVisible()
     await page.getByRole('group', { name: '按内容类型筛选' }).getByRole('button', { name: /^正文/ }).click()
     await page.getByRole('searchbox', { name: '全书库搜索关键词' }).fill('星河灯塔')
     const staleHit = page.getByRole('button', { name: /船队穿越星河灯塔/ })

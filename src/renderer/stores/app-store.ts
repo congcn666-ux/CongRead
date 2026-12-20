@@ -27,11 +27,14 @@ interface Batch {
 }
 
 type Page = 'library' | 'reader'
+type ReaderReturn = 'library' | 'search'
 
 interface AppState extends ReaderSettings {
   page: Page
   books: Book[]
   selectedBookId: string | null
+  readerReturn: ReaderReturn
+  shelfFocusBookId: string | null
   preloadedContent: BookContent | null
   launchTarget: ReaderLaunchTarget | null
   savingTheme: boolean
@@ -88,6 +91,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   page: 'library',
   books: [],
   selectedBookId: null,
+  readerReturn: 'library',
+  shelfFocusBookId: null,
   preloadedContent: null,
   launchTarget: null,
   ...DEFAULT_READER_SETTINGS,
@@ -153,17 +158,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const items = Array.isArray(result.value) ? result.value : [{ ok: true as const, value: result.value }]
     const added = items.flatMap(item => item.ok ? [item.value] : [])
-    set({ loading: false, books: sortBooksByRecent([...added, ...get().books]) })
+    set({
+      loading: false,
+      books: sortBooksByRecent([...added, ...get().books]),
+      shelfFocusBookId: added[0]?.id ?? get().shelfFocusBookId,
+    })
   },
 
   openBook(bookId) {
-    set({ page: 'reader', selectedBookId: bookId, preloadedContent: null, launchTarget: null, error: null })
+    set({ page: 'reader', selectedBookId: bookId, readerReturn: 'library', preloadedContent: null, launchTarget: null, error: null })
   },
 
   openBookWithTarget(content, target) {
     set({
       page: 'reader',
       selectedBookId: content.book.id,
+      readerReturn: 'search',
       preloadedContent: content,
       launchTarget: target,
       error: null,
@@ -182,11 +192,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async returnToLibrary() {
     const result = await window.congRead.listBooks()
+    const returningFrom = get().selectedBookId
     set({
       page: 'library',
       selectedBookId: null,
       preloadedContent: null,
       launchTarget: null,
+      shelfFocusBookId: get().readerReturn === 'library' ? returningFrom : get().shelfFocusBookId,
       books: result.ok ? sortBooksByRecent(result.value) : get().books,
       error: result.ok ? null : result.error.message,
     })

@@ -95,8 +95,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     returnToLibrary,
     updateBook,
     setError,
+    readerReturn,
   } = useAppStore(useShallow((state) => ({
     selectedBookId: state.selectedBookId,
+    readerReturn: state.readerReturn,
     fontFamily: state.fontFamily,
     fontSize: state.fontSize,
     lineHeight: state.lineHeight,
@@ -148,6 +150,9 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     }
   }, [immersive])
   const [panel, setPanel] = useState<'chapters' | 'search' | 'bookmarks' | 'annotations' | 'typography' | null>(null)
+  const [searchCanReturn, setSearchCanReturn] = useState(false)
+  const searchOriginRef = useRef<Locator | null>(null)
+  const openedBookFocusRef = useRef<string | null>(null)
   const [annotationTarget, setAnnotationTarget] = useState<AnnotationPanelTarget | null>(null)
   const annotationTrigger = useRef<HTMLButtonElement>(null)
   const [bookmarkRefresh, setBookmarkRefresh] = useState(0)
@@ -676,6 +681,32 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     wheelGesture.current = { direction: 0, lastTime: -Infinity }
   }, [isPaged, selectedBookId])
 
+  const focusReadingSurface = () => {
+    if (contentRef.current?.pdf) {
+      document.querySelector<HTMLElement>('.pdf-reader[tabindex]')?.focus({ preventScroll: true })
+      return
+    }
+    scrollElementRef.current?.focus({ preventScroll: true })
+  }
+
+  const currentReaderLocator = (): Locator | null => {
+    const current = contentRef.current
+    if (!current) return null
+    if (current.epub) return pendingEpubLocatorRef.current
+    if (current.pdf) return pdfViewRef.current?.getCurrentLocator() ?? pendingPdfLocatorRef.current ?? createPdfLocator(0)
+    return createTxtLocator(pendingAnchorRef.current, current.text.length)
+  }
+
+  const restoreSearchOrigin = () => {
+    const origin = searchOriginRef.current
+    const current = contentRef.current
+    if (!origin || !current) return
+    setSearchCanReturn(false)
+    if (origin.format === 'epub') void navigateEpubLocator(origin)
+    else if (origin.format === 'pdf') void navigatePdfLocator(origin)
+    else if (origin.format === 'txt') void moveToOffset(origin.offset, current.text.length)
+  }
+
   const handleReaderKey = (event: KeyboardEvent) => {
     const scroll = scrollElementRef.current
     const pdfActive = Boolean(contentRef.current?.pdf)
@@ -702,6 +733,19 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         case 'help': return shortcuts.current?.showModal()
       }
     }
+    if (pdfActive) {
+      const pdfRoot = document.querySelector('.pdf-reader')
+      const target = event.target
+      const inPdf = target instanceof Node && Boolean(pdfRoot?.contains(target))
+      if (target !== document.body && !inPdf) return
+      if (target instanceof Element && target.closest('button, input, select, textarea, a')) return
+      event.preventDefault()
+      const view = pdfViewRef.current
+      if (!view) return
+      if (command.id === 'nextPage' || command.id === 'lineDown') view.nextPage()
+      else if (command.id === 'previousPage' || command.id === 'lineUp') view.previousPage()
+      return
+    }
     if (!scroll || (event.target !== scroll && event.target !== document.body)) return
     event.preventDefault()
     manualInput(event)
@@ -718,12 +762,22 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  useLayoutEffect(() => {
+    if (loading || !content) return
+    if (openedBookFocusRef.current === content.book.id) {
+      if (content.pdf && pdfDocument && document.activeElement === document.body) focusReadingSurface()
+      return
+    }
+    openedBookFocusRef.current = content.book.id
+    if (!panel) focusReadingSurface()
+  }, [loading, content, panel, pdfDocument])
+
   const toggleImmersive = () => {
     if (immersive) restoreToolbarFocus.current = true
     else {
       if (searchOpen) closeSearch()
       else setPanel(null)
-      scrollElementRef.current?.focus({ preventScroll: true })
+      focusReadingSurface()
     }
     dispatchDisplay({ type: 'toggleToolbar' })
   }
@@ -738,7 +792,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     ++searchSessionRef.current
     stopSearchHighlights()
     setPdfSearchHighlight(null)
-    closePanel(searchTriggerRef.current)
+    searchOriginRef.current = null
+    setSearchCanReturn(false)
+    setPanel(null)
+    focusReadingSurface()
   }
   const closeBookmarks = () => closePanel(bookmarkTriggerRef.current)
   const closeAnnotations = () => {
@@ -781,6 +838,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       ++searchSessionRef.current
       stopSearchHighlights()
       setPdfSearchHighlight(null)
+      searchOriginRef.current = null
+      setSearchCanReturn(false)
+    }
+    if (next === 'search') {
+      searchOriginRef.current = currentReaderLocator()
+      setSearchCanReturn(false)
     }
     if (next === 'typography') {
       setTypographyDraft({})
@@ -885,9 +948,11 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         setReadingPercentage(verified.percentage)
         setActiveEpubSpine(verified.spineIndex)
         void saveProgress()
+        setSearchCanReturn(true)
         return 'moved'
       }
       void moveToOffset(verified.offset, content.text.length)
+      setSearchCanReturn(true)
       return 'moved'
     }
   }
@@ -973,7 +1038,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           <span style={{ width: `${readingPercentage}%` }} />
         </div>
         <div className="reader-navigation"><button className="toolbar-button back-button" type="button" onClick={() => void leaveReader()}>
-          <span aria-hidden="true">←</span> 书架
+          <span aria-hidden="true">←</span> {readerReturn === 'search' ? '搜索结果' : '书架'}
         </button>
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
           aria-controls="book-chapters" onClick={() => togglePanel('chapters')}>目录</button>
@@ -1068,12 +1133,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
             onIndexReady={(index) => setPdfTextIndex({ key: pdfBookKey, index })}
             onSelectHit={(hit, query) => {
               setPdfSearchHighlight({ pageIndex: hit.pageIndex, keyword: query, matchOffset: hit.matchOffset })
+              setSearchCanReturn(true)
               void navigatePdfLocator(hit.locator)
             }}
             onClearHighlight={() => setPdfSearchHighlight(null)}
+            canReturnOrigin={searchCanReturn}
+            onReturnOrigin={restoreSearchOrigin}
             onClose={closeSearch} />
         : <BookSearchPanel bookId={content.book.id} contentHash={content.book.contentHash} format={content.epub ? 'epub' : 'txt'}
-            captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights} onClose={closeSearch} />)}
+            captureNavigation={captureSearchNavigation} publishHighlights={publishSearchHighlights}
+            canReturnOrigin={searchCanReturn} onReturnOrigin={restoreSearchOrigin} onClose={closeSearch} />)}
       {bookmarksOpen && <BookmarkPanel key={`${content.book.id}:${content.book.contentHash}`} bookId={content.book.id}
         refresh={bookmarkRefresh} offsetFor={bookmarkOffset}
         locatorFor={content.epub ? epubAnnotationLocator : content.pdf ? pdfAnnotationLocator : undefined}

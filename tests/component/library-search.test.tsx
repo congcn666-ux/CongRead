@@ -468,40 +468,35 @@ describe('F17-05 全局搜索入口、筛选、分组与状态提示 UI', () => 
     await user.click(screen.getByRole('button', { name: /关于星海坐标的批注笔记/ }))
 
     await waitFor(() => expect(screen.getByRole('region', { name: '批注列表' })).toBeInTheDocument())
-    const highlighted = document.querySelector('.annotation-panel li[data-highlighted="true"]')
-    expect(highlighted).not.toBeNull()
+    const highlighted = await waitFor(() => {
+      const item = document.querySelector('.annotation-panel li[data-highlighted="true"]')
+      expect(item).not.toBeNull()
+      return item
+    })
     expect(highlighted?.textContent).toContain('关于星海坐标的批注笔记')
     // 验证已跳转至非 0 的正文进度位置
     const progress = screen.getByRole('progressbar', { name: '阅读进度' })
     expect(Number(progress.getAttribute('aria-valuenow'))).toBeGreaterThan(50)
 
-    // 2. 返回书架 -> 搜索 -> 当目标批注已被删除时，展开批注面板并提示已删除/修改
+    // 2. 返回搜索结果（保留关键词）-> 当目标批注已被删除时，展开批注面板并提示已删除/修改
     markDeleted = true
-    await user.click(screen.getByRole('button', { name: /书架/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '全库搜索' })).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: '全库搜索' }))
-    await user.type(screen.getByRole('searchbox', { name: '全书库搜索关键词' }), '星海坐标{enter}')
-    await waitFor(() => expect(screen.getByText(/共找到 3 条结果/)).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: /搜索结果/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: '全书库搜索' })).toBeInTheDocument())
+    expect(screen.getByRole('searchbox', { name: '全书库搜索关键词' })).toHaveValue('星海坐标')
     await user.click(screen.getByRole('button', { name: /关于星海坐标的批注笔记/ }))
 
     await waitFor(() => expect(screen.getByText(/该批注可能已被删除或修改/)).toBeInTheDocument())
 
-    // 3. 返回书架 -> 搜索 -> 点击孤立书签命中，打开书签面板并提示位置失效
-    await user.click(screen.getByRole('button', { name: /书架/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '全库搜索' })).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: '全库搜索' }))
-    await user.type(screen.getByRole('searchbox', { name: '全书库搜索关键词' }), '星海坐标{enter}')
-    await waitFor(() => expect(screen.getByText(/共找到 3 条结果/)).toBeInTheDocument())
+    // 3. 返回搜索结果 -> 点击孤立书签命中，打开书签面板并提示位置失效
+    await user.click(screen.getByRole('button', { name: /搜索结果/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: '全书库搜索' })).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /星海坐标书签/ }))
 
     await waitFor(() => expect(screen.getByText(/该书签对应的原文位置已失效/)).toBeInTheDocument())
 
-    // 4. 返回书架 -> 搜索 -> 模拟书籍在点击前被移入回收站，留在搜索页显示失效提示并自动刷新列表
-    await user.click(screen.getByRole('button', { name: /书架/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '全库搜索' })).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: '全库搜索' }))
-    await user.type(screen.getByRole('searchbox', { name: '全书库搜索关键词' }), '星海坐标{enter}')
-    await waitFor(() => expect(screen.getByText(/共找到 3 条结果/)).toBeInTheDocument())
+    // 4. 返回搜索结果 -> 模拟书籍在点击前被移入回收站，留在搜索页显示失效提示并自动刷新列表
+    await user.click(screen.getByRole('button', { name: /搜索结果/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: '全书库搜索' })).toBeInTheDocument())
 
     bookDeleted = true
     await user.click(screen.getByRole('button', { name: /星海坐标在此处/ }))

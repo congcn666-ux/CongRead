@@ -316,7 +316,7 @@ test('快捷键切换侧栏、调整正文字号并只切换当前窗口全屏',
   await page.keyboard.press('Control+f')
   await expect(page.getByRole('region', { name: '书内搜索' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '搜索', exact: true })).toBeFocused()
+  await expect(reader).toBeFocused()
   await page.keyboard.press('Alt+=')
   await expect(reader.locator('article')).toHaveCSS('font-size', '22px')
   await page.keyboard.press('Alt+-')

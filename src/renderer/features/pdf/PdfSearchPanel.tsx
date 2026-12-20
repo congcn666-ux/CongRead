@@ -13,6 +13,8 @@ export interface PdfSearchPanelProps {
   readonly onIndexReady: (index: PdfDocumentTextIndex) => void
   readonly onSelectHit: (hit: PdfSearchHit, query: string) => void
   readonly onClearHighlight?: () => void
+  readonly canReturnOrigin?: boolean
+  readonly onReturnOrigin?: () => void
   readonly onClose: () => void
 }
 
@@ -25,6 +27,8 @@ export function PdfSearchPanel({
   onIndexReady,
   onSelectHit,
   onClearHighlight,
+  canReturnOrigin,
+  onReturnOrigin,
   onClose,
 }: PdfSearchPanelProps) {
   const [textIndex, setTextIndex] = useState<PdfDocumentTextIndex | null>(cachedIndex)
@@ -239,6 +243,11 @@ export function PdfSearchPanel({
           onClick={() => setRetryToken(token => token + 1)}
         >
           重新提取文字
+        </button>
+      )}
+      {canReturnOrigin && onReturnOrigin && (
+        <button className="secondary-button book-search-return" type="button" onClick={onReturnOrigin}>
+          返回原位置
         </button>
       )}
       {!!result?.hits.length && (

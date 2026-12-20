@@ -131,7 +131,7 @@ test('真实搜索全局首尾循环、跨页与点击定位保持Locator，窄�
     await panel.getByRole('button', { name: /^第20处匹配：/ }).press('Enter'); await check(19)
     await next.press('Enter'); await check(20)
     await panel.getByRole('button', { name: '关闭搜索' }).press('Enter')
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('reader-scroll')).toBeFocused()
     await page.getByRole('button', { name: '增大字号' }).click()
     await expect(page.getByText('22', { exact: true })).toBeVisible()
     await expect.poll(async () => Math.abs((await targetGeometry(page, 20))?.top ?? Infinity)).toBeLessThanOrEqual(3)
