@@ -27,6 +27,7 @@
     "test:desktop-smoke": "npm run build && playwright test --grep @desktop-smoke && playwright test background-window.spec.ts",
     "test:zip-smoke": "node scripts/zip-smoke.mjs",
     "test:installer-smoke": "node scripts/installer-smoke.mjs",
+    "test:installer-lifecycle": "node scripts/installer-lifecycle.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:sqlite": "node scripts/sqlite-smoke.mjs",
     "test:search-spike": "node scripts/search-spike.mjs",

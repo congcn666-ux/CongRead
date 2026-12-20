@@ -3,19 +3,21 @@ import { DatabaseSync } from 'node:sqlite'
 import { cp, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DEFAULT_READER_SETTINGS } from '../../src/shared/models'
+import { assertPackagedLaunch, resolveE2eLaunch } from './executable'
 
 const projectRoot = path.resolve(__dirname, '../..')
-const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
-const executablePath = packaged ? path.join(projectRoot, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
+const launchTarget = resolveE2eLaunch()
+const packaged = launchTarget.packaged
 const fixtureRoot = path.join(projectRoot, 'tests', 'fixtures', 'legacy-0.1.0')
 const bookId = '11111111-1111-4111-8111-111111111111'
 
 async function launchApp(userDataPath: string): Promise<{ electronApp: ElectronApplication; page: Page }> {
   const electronApp = await electron.launch({
-    executablePath,
-    args: packaged ? [] : [projectRoot],
+    executablePath: launchTarget.executablePath,
+    args: [...launchTarget.args],
     env: { ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: userDataPath },
   })
+  await assertPackagedLaunch(electronApp, launchTarget)
   const page = await electronApp.firstWindow()
   const version = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8')).version
   expect(await electronApp.evaluate(({ app }) => ({

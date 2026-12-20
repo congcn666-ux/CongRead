@@ -84,7 +84,7 @@ export function writeSanitizedStageFailure(reportFile, stage) {
   }, null, 2))
 }
 
-function resolveLocalAppData() {
+export function resolveLocalAppData() {
   const powershell = path.win32.join(
     process.env.SystemRoot ?? 'C:\\Windows',
     'System32',
@@ -109,7 +109,7 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-function cleanupInstall(installDir) {
+export function cleanupInstall(installDir) {
   const updateExe = path.join(installDir, 'Update.exe')
   if (existsSync(updateExe)) {
     spawnSync(updateExe, ['--uninstall', '-s'], {

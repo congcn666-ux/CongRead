@@ -23,3 +23,5 @@ export function buildInstallerSmokeEnv(
   executablePath: string,
 ): Record<string, string | undefined>
 export function writeSanitizedStageFailure(reportFile: string | undefined, stage: string): void
+export function resolveLocalAppData(): string
+export function cleanupInstall(installDir: string): void
