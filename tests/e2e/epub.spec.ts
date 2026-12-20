@@ -239,7 +239,9 @@ for (const format of ['txt', 'epub'] as const) {
           const range = document.createRange()
           const top = p.closest('.reader-scroll')!.getBoundingClientRect().top
           const text = p.firstChild!
-          for (let i = 0; i < text.textContent!.length; i += 5) {
+          // A scrollbar can change wrapping when leaving paged mode. Check the
+          // exact first character, since even its neighbour may move down a line.
+          for (let i = 0; i < text.textContent!.length; i++) {
             range.setStart(text, i)
             range.setEnd(text, i + 1)
             if (range.getBoundingClientRect().top >= top - 1) return i
