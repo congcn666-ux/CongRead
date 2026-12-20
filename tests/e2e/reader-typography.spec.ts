@@ -120,12 +120,13 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
   const anchorOffset = text.indexOf(marker)
   await mkdir(path.dirname(source), { recursive: true })
   await writeFile(source, text)
-  const app = await electron.launch({ executablePath, args: packaged ? [] : [root], env: {
+  const launch = () => electron.launch({ executablePath, args: packaged ? [] : [root], env: {
     ...process.env, CONGREAD_E2E_MODE: '1', CONGREAD_E2E_USER_DATA: info.outputPath('profile'),
     CONGREAD_E2E_IMPORT_PATH: source,
   } })
+  let app = await launch()
   try {
-    const page = await app.firstWindow()
+    let page = await app.firstWindow()
     await setSize(app, 1280, 800)
     await page.getByRole('button', { name: '选择电子书' }).press('Enter')
     const open = page.getByRole('button', { name: `打开《${title}》` })
@@ -135,10 +136,10 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
     expect(await page.evaluate(input => window.congRead.updateProgress(input),
       { bookId: books.value[0].id, anchorOffset })).toMatchObject({ ok: true })
     await open.press('Enter')
-    const row = page.locator('.text-block').filter({ hasText: marker })
+    let row = page.locator('.text-block').filter({ hasText: marker })
     // Locate and measure in one renderer turn. Reflow can replace a virtual row
     // between Playwright resolving its locator and evaluating the callback.
-    const reader = page.getByTestId('reader-scroll')
+    let reader = page.getByTestId('reader-scroll')
     const anchored = () => expect.poll(() => reader.evaluate((scroll, word) => {
       const p = Array.from(scroll.querySelectorAll('.text-block')).find(el => el.textContent?.includes(word))
       if (!p) return Infinity
@@ -149,6 +150,7 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
       return Math.abs(range.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
     }, marker)).toBeLessThan(3)
     await anchored()
+    await page.screenshot({ path: path.join(root, 'out/q22-01/original.png') })
     await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
     await page.getByRole('textbox', { name: '字体' }).fill('Arial')
     await anchored()
@@ -170,8 +172,17 @@ test('英文超长段深处的精确位置在六项预览、宽窄窗切换及�
     await expect(open).toBeVisible()
     expect(await page.evaluate(() => window.congRead.listBooks()))
       .toMatchObject({ ok: true, value: [{ progress: { anchorOffset } }] })
-    await open.press('Enter')
+    await app.close()
+    app = await launch()
+    page = await app.firstWindow()
+    await setSize(app, 1280, 800)
+    await page.getByRole('button', { name: `打开《${title}》` }).press('Enter')
+    reader = page.getByTestId('reader-scroll')
+    row = page.locator('.text-block').filter({ hasText: marker })
     await anchored()
+    await expect(reader.locator('article')).toHaveCSS('font-size', '27px')
+    await expect(reader.locator('article')).toHaveCSS('width', '560px')
+    await page.screenshot({ path: path.join(root, 'out/q22-01/restarted.png') })
     await page.screenshot({ path: path.join(root, 'out/q19-03/before.png') })
     await reader.press('PageDown')
     await expect(row).toBeVisible()
