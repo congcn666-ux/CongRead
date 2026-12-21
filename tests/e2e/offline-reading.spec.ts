@@ -155,9 +155,10 @@ test('Q07-03 断网运行 TXT、EPUB、PDF 完整阅读、搜索、书签与冷�
 
     // 4. 全库搜索输入 + 书籍信息多行输入框打字（验证禁用拼写检查后不触发远程字典请求）
     await page.getByRole('button', { name: '书籍信息《offline-txt》' }).click()
-    const descBox = page.getByRole('dialog').locator('textarea')
+    const dialog = page.getByRole('dialog')
+    const descBox = dialog.locator('textarea')
     await descBox.fill('offline note typing verification without dictionary fetch')
-    await page.getByRole('button', { name: '取消' }).click()
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
 
     await page.getByRole('button', { name: '全库搜索' }).click()
     const libInput = page.getByRole('searchbox')
