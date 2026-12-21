@@ -51,12 +51,12 @@ const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
 if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
 }
-for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.0.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
+for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.1.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
   if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
 }
 for (const [file, markers] of [
-  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'CongRead-0.5.0.Setup.exe', 'Automatic updates are not enabled']],
-  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', 'CongRead-0.5.0.Setup.exe', '自動更新']],
+  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'CongRead-0.5.1.Setup.exe', 'Automatic updates are not enabled']],
+  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', 'CongRead-0.5.1.Setup.exe', '自動更新']],
 ]) {
   const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
   for (const marker of markers) {
@@ -71,8 +71,14 @@ if (!gitattributes.includes('* text=auto eol=lf') || !gitattributes.includes('*.
   throw new Error('.gitattributes 未固定 LF 文本和二进制资源')
 }
 const packageManifest = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
-if (packageManifest.version !== '0.5.0' || packageManifest.license !== 'MIT') {
-  throw new Error('package.json 未声明 0.5.0 与 MIT 许可证')
+for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
+  const text = readFileSync(path.join(repositoryRoot, file), 'utf8')
+  for (const asset of [`CongRead-win32-x64-${packageManifest.version}.zip`, `/releases/tag/v${packageManifest.version}-preview`]) {
+    if (!text.includes(asset)) throw new Error(`${file} 缺少 ${asset}`)
+  }
+}
+if (packageManifest.version !== '0.5.1' || packageManifest.license !== 'MIT') {
+  throw new Error('package.json 未声明 0.5.1 与 MIT 许可证')
 }
 if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
   throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')

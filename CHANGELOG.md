@@ -4,6 +4,17 @@ All notable changes to CongRead are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Added
+
+- Per-book typography and reading mode overrides with a reset to global preferences.
+- Navigation from library search to highlighted passages and recovery prompts for mismatched reading positions.
+
+### Fixed
+
+- TXT paragraph alignment after restarting, changing typography or resizing the reader.
+
 ### Changed
 
 - Agent rules, handoff notes, vibe-coding prompts, and local agent tool folders are no longer published in the repository.

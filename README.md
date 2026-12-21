@@ -8,7 +8,13 @@ CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64�
 
 阅读时可调整字体、字号、行高、段距、正文宽度和对齐方式。TXT 和 EPUB 可在纵向滚动与分页之间切换。按 `Ctrl+I` 进入沉浸模式，按 `F11` 切换全屏。工具栏的键盘按钮可查看快捷键。
 
-当前公开安装包是 `0.5.0` 未签名测试版，不是 `1.0.0` 正式版。正式代码签名和自动更新尚未开通；升级时请重新下载新的安装包。
+当前公开安装包是 `0.5.1` 未签名测试版，不是 `1.0.0` 正式版。正式代码签名和自动更新尚未开通；升级时请重新下载新的安装包。
+
+## 0.5.1 更新
+
+- **每本书都能单独排版**。为当前书设置字体、字号和翻页方式，其他书继续使用全局默认值。恢复默认后，这本书也会跟随全局设置。
+- **续读更准确**。修复 TXT 重启后段首偏移的问题。切换主题、调整排版或改变窗口大小时，尽量保留正在读的原文。
+- **找回摘录**。从全书库搜索结果或批注面板跳回划线原文。旧位置无法匹配时，先查看提示再决定是否更新进度。
 
 ![书架](docs/images/shelf.png)
 
@@ -18,18 +24,18 @@ CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64�
 
 ## 安装
 
-1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases)，下载 `CongRead-0.5.0.Setup.exe`。
-2. 运行安装程序。若 Windows 提示“已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。未签名的个人项目经常会遇到这个提示。
+1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview)，下载 `CongRead-0.5.1.Setup.exe`。
+2. 下载后先按下方命令核对 SHA-256。确认与发布页一致后再运行安装程序。
 3. 安装完成后从开始菜单打开 CongRead。
 
-也可以下载 `CongRead-win32-x64-0.5.0.zip`，解压后直接运行 `CongRead.exe`。
+也可以下载 `CongRead-win32-x64-0.5.1.zip`，解压后直接运行 `CongRead.exe`。
 
 系统要求：Windows 10 或更高版本的 64 位系统。应用在本地保存导入副本和阅读数据，不需要注册账号。
 
 每个 Release 都会公布安装包的 SHA-256。下载后可在 PowerShell 中核对：
 
 ```powershell
-Get-FileHash .\CongRead-0.5.0.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.1.Setup.exe -Algorithm SHA256
 ```
 
 ## 功能
