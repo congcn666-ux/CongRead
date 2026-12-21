@@ -16,6 +16,7 @@ import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
 import { queryShelf, type ShelfBook, type TrashBook } from '../../src/shared/domain'
 import { parseSearchQuery, type SearchHit } from '../../src/shared/search'
 import { DEFAULT_LARGE_LIBRARY_SEED, generateSimulatedLibrary, seedLargeLibraryDatabase } from '../fixtures/large-library'
+import { seedSearchCache } from '../fixtures/search-cache'
 
 const workspaces: string[] = []
 
@@ -237,6 +238,27 @@ describe('Q24-03 千本与万本模拟书库分类筛选数量、排序与游标
   })
 })
 
+it('临时索引关闭后可独立重开，保留同步默认值且拒绝覆盖已有文件', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'congread-cache-fixture-'))
+  workspaces.push(root)
+  const filename = path.join(root, 'sample.sqlite')
+  const book = { id: randomUUID(), contentHash: 'a'.repeat(64) }
+  const docs = chunkTxtDocument({
+    id: 'body', bookId: book.id, text: '青山依旧', locator: { schemaVersion: 1, format: 'txt', offset: 0 },
+  }, book.contentHash)
+  seedSearchCache(filename, book, docs)
+  expect(() => seedSearchCache(filename, book, docs)).toThrow(expect.objectContaining({ code: 'EEXIST' }))
+  expect(await readdir(root)).toEqual(['sample.sqlite'])
+  const conn = new DatabaseConnection(filename, 1000, 'DELETE').open()
+  try {
+    expect(conn.database.prepare('PRAGMA synchronous').get()?.synchronous).toBe(2)
+    const index = new SearchRepository(conn, { readOnly: true })
+    expect(index.getStatus(book)).toMatchObject({ state: 'ready', indexedContentHash: book.contentHash })
+  } finally {
+    conn.close()
+  }
+})
+
 describe('Q24-04 千本模拟书库全库检索耗时采集与命中集合精确比对', () => {
   it('在千本真实 FTS5 索引书库上采集多轮检索耗时并逐书逐字段比对命中集合、筛选与分页', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'congread-q24-search-'))
@@ -260,48 +282,43 @@ describe('Q24-04 千本模拟书库全库检索耗时采集与命中集合精确
         deletedAt: null,
         tagIds: book.tagIds,
       } as const
-      const conn = new DatabaseConnection(filename, 1000, 'DELETE').open()
-      try {
-        const docs = book.locator.format === 'txt'
-          ? chunkTxtDocument(
-              { id: 'body', bookId: book.id, text: book.bodyText, locator: { schemaVersion: 1, format: 'txt', offset: 0 } },
-              book.contentHash,
-            )
-          : book.locator.format === 'epub'
-            ? [{
-                schemaVersion: 1 as const,
-                indexVersion: 1 as const,
-                id: `title:${book.id}`,
-                bookId: book.id,
-                contentHash: book.contentHash,
-                sourceId: 'title',
-                field: 'title' as const,
-                format: 'epub' as const,
-                locator: book.locator,
-                chunkIndex: 0,
-                sourceOffset: 0,
-                ownedLength: book.title.length,
-                text: book.title,
-              }]
-            : [{
-                schemaVersion: 1 as const,
-                indexVersion: 1 as const,
-                id: `title:${book.id}`,
-                bookId: book.id,
-                contentHash: book.contentHash,
-                sourceId: 'title',
-                field: 'title' as const,
-                format: 'pdf' as const,
-                locator: book.locator,
-                chunkIndex: 0,
-                sourceOffset: 0,
-                ownedLength: book.title.length,
-                text: book.title,
-              }]
-        new SearchRepository(conn).replaceBook(facts, docs)
-      } finally {
-        conn.close()
-      }
+      const docs = book.locator.format === 'txt'
+        ? chunkTxtDocument(
+            { id: 'body', bookId: book.id, text: book.bodyText, locator: { schemaVersion: 1, format: 'txt', offset: 0 } },
+            book.contentHash,
+          )
+        : book.locator.format === 'epub'
+          ? [{
+              schemaVersion: 1 as const,
+              indexVersion: 1 as const,
+              id: `title:${book.id}`,
+              bookId: book.id,
+              contentHash: book.contentHash,
+              sourceId: 'title',
+              field: 'title' as const,
+              format: 'epub' as const,
+              locator: book.locator,
+              chunkIndex: 0,
+              sourceOffset: 0,
+              ownedLength: book.title.length,
+              text: book.title,
+            }]
+          : [{
+              schemaVersion: 1 as const,
+              indexVersion: 1 as const,
+              id: `title:${book.id}`,
+              bookId: book.id,
+              contentHash: book.contentHash,
+              sourceId: 'title',
+              field: 'title' as const,
+              format: 'pdf' as const,
+              locator: book.locator,
+              chunkIndex: 0,
+              sourceOffset: 0,
+              ownedLength: book.title.length,
+              text: book.title,
+            }]
+      seedSearchCache(filename, facts, docs)
       entries.push({ filename, dev: '1', ino: book.id, book: facts })
     }
     const buildMs = Math.round((performance.now() - buildStarted) * 100) / 100

@@ -12,13 +12,13 @@ import { createChapterProcessor } from '../../src/main/services/chapters/process
 import { PostImportQueue } from '../../src/main/services/import/post-processing-queue'
 import { createChapterSearchSourceReader } from '../../src/main/services/search/chapter-source-reader'
 import { createIndexProcessor } from '../../src/main/services/search/index-processor'
-import { SearchRepository } from '../../src/main/services/search/repository'
 import { createSearchRuntime } from '../../src/main/services/search/runtime'
 import { SearchService } from '../../src/main/services/search/service'
 import { chunkTxtDocument } from '../../src/main/services/search/txt-chunks'
 import { TaskCoordinator } from '../../src/main/services/tasks/coordinator'
 import { MAX_SEARCH_BOOK_GROUPS, type SearchHit } from '../../src/shared/search'
 import { MAX_SEARCH_RESPONSE_BYTES } from '../../src/shared/validation'
+import { seedSearchCache } from '../fixtures/search-cache'
 
 const workerDir = path.resolve('.vite/test-library-search-scale')
 const indexWorker = path.join(workerDir, 'search-worker.js')
@@ -240,7 +240,7 @@ describe('F17-07 快速查询取消、增量更新可见性、回收站过滤与
        VALUES (?, 'txt', ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?)`,
     )
 
-    // 构造 1,000 本在架书籍 + 20 本回收站书籍，并一次性生成真实只读 SQLite 索引缓存模板后按书定制发布
+    // 构造 1,000 本在架书籍 + 20 本回收站书籍，并为每本书生成独立的 SQLite 索引
     const buildStart = performance.now()
     const created: Array<{
       id: string; title: string; author: string | null; hash: string; text: string; deletedAt: string | null
@@ -267,22 +267,14 @@ describe('F17-07 快速查询取消、增量更新可见性、回收站过滤与
 
     for (const book of created) {
       const cacheFile = path.join(cacheDir, `${book.id}.sqlite`)
-      const conn = new DatabaseConnection(cacheFile, 1000, 'DELETE').open()
-      try {
-        const docs = [
-          ...chunkTxtDocument({ id: 'body', bookId: book.id, text: book.text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash),
-          ...chunkTxtDocument({ id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash, { field: 'title' }),
-          ...(book.author
-            ? chunkTxtDocument({ id: `${book.id}:author`, bookId: book.id, text: book.author, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash, { field: 'author' })
-            : []),
-        ]
-        new SearchRepository(conn).replaceBook(
-          { id: book.id, contentHash: book.hash },
-          docs,
-        )
-      } finally {
-        conn.close()
-      }
+      const docs = [
+        ...chunkTxtDocument({ id: 'body', bookId: book.id, text: book.text, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash),
+        ...chunkTxtDocument({ id: `${book.id}:title`, bookId: book.id, text: book.title, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash, { field: 'title' }),
+        ...(book.author
+          ? chunkTxtDocument({ id: `${book.id}:author`, bookId: book.id, text: book.author, locator: { schemaVersion: 1, format: 'txt', offset: 0 } }, book.hash, { field: 'author' })
+          : []),
+      ]
+      seedSearchCache(cacheFile, { id: book.id, contentHash: book.hash }, docs)
     }
     const setupMs = performance.now() - buildStart
 
