@@ -50,8 +50,9 @@ test('Q25-02 保存全局主题、六项排版与翻页模式，冷重启后跨�
     const { page } = first
     await page.getByRole('button', { name: '打开《全局样书甲》' }).click()
     await page.getByRole('button', { name: '主题' }).click()
-    await page.getByRole('radio', { name: '护眼' }).click()
-    await page.getByRole('button', { name: '关闭' }).click()
+    const themeDialog = page.getByRole('dialog', { name: '阅读主题' })
+    await themeDialog.getByRole('radio', { name: '护眼' }).click()
+    await themeDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
 
     await page.getByRole('button', { name: '排版', exact: true }).click()
@@ -318,8 +319,9 @@ test('Q25-05 连续切换主题、单书字号宽度、左右分页与重置继�
 
     // 1. 切换深色主题，原句位置保持不变
     await page.getByRole('button', { name: '主题' }).click()
-    await page.getByRole('radio', { name: '深色' }).click()
-    await page.getByRole('button', { name: '关闭' }).click()
+    const themeDialog = page.getByRole('dialog', { name: '阅读主题' })
+    await themeDialog.getByRole('radio', { name: '深色' }).click()
+    await themeDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(anchorRow).toBeInViewport()
     await expect.poll(topOffset).toBeLessThan(4)
 

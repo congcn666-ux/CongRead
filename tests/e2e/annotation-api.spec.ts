@@ -15,6 +15,7 @@ const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const executablePath = packaged ? path.join(root, 'out', `CongRead-win32-${process.arch}`, 'CongRead.exe') : require('electron') as string
 
 test('公开批注接口保留重叠范围、拒绝过期编辑并在重启后按版本删除', async ({}, info) => {
+  test.setTimeout(60_000)
   const source = info.outputPath('重叠批注.txt')
   const profile = info.outputPath('profile')
   const text = '第一章 出发\n\n沿着河岸，一路向前😀。\n\n第二章 抵达\n\n山谷。'

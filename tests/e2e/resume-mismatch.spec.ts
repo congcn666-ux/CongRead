@@ -106,12 +106,13 @@ test('Q22-04 三格式续读失配时保留原记录并提示恢复方式，确�
 
     // 切换深色主题截图核验对比度
     await page.getByRole('button', { name: '主题' }).click()
-    await page.getByRole('radio', { name: '深色' }).click()
-    await page.getByRole('button', { name: '关闭' }).click()
+    const themeDialog = page.getByRole('dialog', { name: '阅读主题' })
+    await themeDialog.getByRole('radio', { name: '深色' }).click()
+    await themeDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await page.screenshot({ path: path.join(shotDir, 'txt-dark.png') })
     await page.getByRole('button', { name: '主题' }).click()
-    await page.getByRole('radio', { name: '浅色' }).click()
-    await page.getByRole('button', { name: '关闭' }).click()
+    await themeDialog.getByRole('radio', { name: '浅色' }).click()
+    await themeDialog.getByRole('button', { name: '关闭', exact: true }).click()
 
     // 760px 窄窗截图核验换行不截断
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(760, 720))

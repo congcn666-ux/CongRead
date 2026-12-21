@@ -179,6 +179,8 @@ test('真实目录事实改变后点击旧条目不会跳转或保存旧 Locator
     await panel.getByRole('button', { name: titles[0], exact: true }).press('Enter')
     await expect(panel.getByRole('button', { name: titles[0], exact: true })).toBeHidden()
     await expect(panel.getByRole('button', { name: '关闭目录' })).toBeFocused()
+    await expect(panel.getByTestId('chapter-list-scroll')).toHaveAttribute('aria-busy', 'false')
+    await expect(panel.getByRole('button', { name: volume, exact: true })).toBeVisible()
     await page.keyboard.press('Tab')
     await expect(panel.getByRole('button', { name: volume, exact: true })).toBeFocused()
     await page.waitForTimeout(1_700)

@@ -19,6 +19,8 @@ jobs:
       - run: npm test
       - run: npm run test:docs
       - run: npm run test:gitignore
+      - name: Warm up Windows PowerShell C# compiler for background test guard
+        run: powershell -NoLogo -NoProfile -NonInteractive -Command "Add-Type -TypeDefinition 'public static class CongReadCiWarmup { public static int Ok() { return 1; } }'; [CongReadCiWarmup]::Ok()"
       - name: Full desktop regression
         id: desktop
         env:
