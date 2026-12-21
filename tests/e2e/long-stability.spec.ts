@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
+import { text as performanceTxt } from './performance-sample'
 import {
   captureMainSample,
   launchStabilityApp,
@@ -117,15 +118,20 @@ test('Q08-02 长时滚动记录内存趋势与最后阅读位置（含重启续�
     }
     domSnapshots.push(await page.evaluate(() => document.getElementsByTagName('*').length))
 
-    // 记录滚动结束后视口内首段文字并等待防抖落盘
+    // 单行夹具按首字至少一半可见判定首段，段落框还包含段后留白
     await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     savedTxtParagraph = await page.evaluate(() => {
       const scroller = document.querySelector('[data-testid="reader-scroll"]')
       if (!scroller) return ''
       const box = scroller.getBoundingClientRect()
       const row = Array.from(scroller.querySelectorAll('.text-block')).find(node => {
-        const rect = node.getBoundingClientRect()
-        return rect.top + rect.height / 2 >= box.top && rect.bottom <= box.bottom && (node.textContent?.trim().length ?? 0) > 0
+        const text = node.firstChild
+        if (!(text instanceof Text) || !text.data.trim()) return false
+        const glyph = document.createRange()
+        glyph.setStart(text, 0)
+        glyph.setEnd(text, 1)
+        const rect = glyph.getBoundingClientRect()
+        return rect.top + rect.height / 2 >= box.top && rect.bottom <= box.bottom
       })
       return row?.textContent?.trim() ?? ''
     })
@@ -155,6 +161,8 @@ test('Q08-02 长时滚动记录内存趋势与最后阅读位置（含重启续�
     const pdfBook = books.value.find(b => b.title === 'stability-pdf')!
     savedTxtAnchor = txtBook.progress.anchorOffset
     expect(savedTxtAnchor).toBeGreaterThan(0)
+    const firstVisibleOffset = performanceTxt.indexOf(savedTxtParagraph)
+    expect(savedTxtAnchor).toBe(firstVisibleOffset)
     expect(pdfBook.progress.locator).toMatchObject({ format: 'pdf', pageIndex: savedPdfPage - 1 })
 
     const third = Math.max(1, Math.floor(samples.length / 3))
