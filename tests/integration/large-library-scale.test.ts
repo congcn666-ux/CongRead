@@ -369,5 +369,7 @@ describe('Q24-04 千本模拟书库全库检索耗时采集与命中集合精确
     expect(collected.map(hit => hit.bookId)).toEqual(expectedWithRegularBody)
 
     console.log(JSON.stringify({ scale: 1_000, buildMs, timings, filteredPagedMs, filteredHits: collected.length }))
-  }, 60_000)
+  // Includes building 1,000 separate on-disk FTS databases on the shared
+  // Windows runner. Match the library-search-scale suite's job budget.
+  }, process.env.GITHUB_ACTIONS === 'true' ? 360_000 : 60_000)
 })
