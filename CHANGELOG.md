@@ -4,6 +4,17 @@ All notable changes to CongRead are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-21
+
+### Changed
+
+- Redesigned the bookshelf, reader toolbar, side panels, dialogs, and secondary pages around a unified Porcelain Ink three-theme system (light, sepia, dark) synced with native window startup colors.
+- Grouped library top-bar tools cleanly, replaced default book covers with hardbound bookbinding motifs, added theme swatch previews, and upgraded status filters into segmented controls.
+
+### Fixed
+
+- Removed paint-property button transitions that caused brief gray mid-frames during theme switches, and stabilized background task row heights to eliminate reader viewport shifts when indexing starts or finishes.
+
 ## [0.5.1] - 2026-12-21
 
 ### Added

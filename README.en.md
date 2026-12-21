@@ -8,16 +8,15 @@ CongRead is an offline-first local ebook reader for Windows x64. Import TXT, EPU
 
 You can adjust font, size, line height, paragraph spacing, text width, and alignment. TXT and EPUB books can switch between vertical scrolling and pagination. Press `Ctrl+I` for immersive mode and `F11` for fullscreen. The keyboard button on the toolbar lists shortcuts.
 
-**[Download installer](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-0.5.1.Setup.exe)** · [Download ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-win32-x64-0.5.1.zip) · [Release notes and checksums](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview)
+**[Download installer](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-0.5.2.Setup.exe)** · [Download ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-win32-x64-0.5.2.zip) · [Release notes and checksums](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
 
-Version `0.5.1` is an unsigned preview for Windows x64. Automatic updates are not enabled. Before upgrading, back up your library and download the new installer.
+Version `0.5.2` is an unsigned preview for Windows x64. Automatic updates are not enabled. Before upgrading, back up your library and download the new installer.
 
-## What’s new in 0.5.1
+## What’s new in 0.5.2
 
-- **Per-book settings** — Open a TXT or EPUB book and choose **排版** (Typesetting) → **仅本书** (This book only). Adjust the font and size, then choose **保存** (Save). Choose **恢复继承全局** to use the global settings again.
-- **More accurate resume** — Resume TXT files at the correct paragraph after a restart. The reader keeps your place as you change themes, typography, or window size.
-- **Jump back to excerpts** — Jump from library search or the annotations panel to a highlighted passage. Review a mismatch prompt before replacing saved progress.
-- **Narrow-window layout** — Bound the background task panel height with scrolling on narrow Windows layouts so book card actions stay visible.
+- **Redesigned Porcelain Ink UI & themes** — Reworked the bookshelf, reader, side panels, dialogs, and secondary views with high-contrast Light, Sepia, and Dark palettes synced to native startup colors, plus swatch previews in the theme dialog.
+- **Cleaner library & bookbinding covers** — Grouped top-bar tools, segmented status filters, hardbound geometric default covers, and calmer card hierarchy.
+- **Steadier reading workspace** — Compact font-size capsule in the reader toolbar, stabilized task-row heights to prevent viewport shifts during indexing, alongside per-book typesetting (**仅本书** / **恢复继承全局**) and accurate resume.
 
 ![Library](docs/images/shelf.png)
 
@@ -27,19 +26,19 @@ Version `0.5.1` is an unsigned preview for Windows x64. Automatic updates are no
 
 ## Install
 
-1. Open [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview) and download `CongRead-0.5.1.Setup.exe`.
+1. Open [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview) and download `CongRead-0.5.2.Setup.exe`.
 2. Compare the SHA-256 hash with the release page before running the installer.
 3. Open CongRead from the Start menu.
 
-You can also download `CongRead-win32-x64-0.5.1.zip`, extract it, and run `CongRead.exe`.
+You can also download `CongRead-win32-x64-0.5.2.zip`, extract it, and run `CongRead.exe`.
 
 Requirements: 64-bit Windows 10 or later. CongRead stores imported copies and reading data locally. No account is required.
 
 Run the command for your download in PowerShell from the download folder. Compare the SHA-256 with the matching file on the release page.
 
 ```powershell
-Get-FileHash .\CongRead-0.5.1.Setup.exe -Algorithm SHA256
-Get-FileHash .\CongRead-win32-x64-0.5.1.zip -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.2.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.2.zip -Algorithm SHA256
 ```
 
 ## Features

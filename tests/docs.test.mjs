@@ -85,8 +85,8 @@ for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
     }
   }
 }
-if (packageManifest.version !== '0.5.1' || packageManifest.license !== 'MIT') {
-  throw new Error('package.json 未声明 0.5.1 与 MIT 许可证')
+if (packageManifest.version !== '0.5.2' || packageManifest.license !== 'MIT') {
+  throw new Error('package.json 未声明 0.5.2 与 MIT 许可证')
 }
 if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
   throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')

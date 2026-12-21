@@ -8,16 +8,15 @@ CongRead 是一款离线优先的本地电子书阅读器，面向 Windows x64�
 
 阅读时可调整字体、字号、行高、段距、正文宽度和对齐方式。TXT 和 EPUB 可在纵向滚动与分页之间切换。按 `Ctrl+I` 进入沉浸模式，按 `F11` 切换全屏。工具栏的键盘按钮可查看快捷键。
 
-**[下载安装版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-0.5.1.Setup.exe)** · [下载 ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-win32-x64-0.5.1.zip) · [查看更新与校验值](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview)
+**[下载安装版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-0.5.2.Setup.exe)** · [下载 ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-win32-x64-0.5.2.zip) · [查看更新与校验值](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
 
-Windows x64 版 `0.5.1` 为未签名测试版，自动更新尚未开通。升级前建议在书架选择「备份书库」，再手动下载安装。
+Windows x64 版 `0.5.2` 为未签名测试版，自动更新尚未开通。升级前建议在书架选择「备份书库」，再手动下载安装。
 
-## 0.5.1 更新
+## 0.5.2 更新
 
-- **单书排版**　打开 TXT 或 EPUB，选择「排版」→「仅本书」，调整字体和字号后点「保存」。需要跟随全局设置时，点「恢复继承全局」。
-- **续读更准确**　修复 TXT 重启后段首偏移的问题。切换主题、调整排版或改变窗口大小时，尽量保留正在读的原文。
-- **找回摘录**　从全书库搜索结果或批注面板跳回划线原文。旧位置无法匹配时，先查看提示再决定是否更新进度。
-- **窄窗体验**　限制后台任务栏在窄窗下的高度并保留滚动，避免遮挡书架卡片的操作按钮。
+- **全新「青瓷宣纸」界面与三主题**　重构书架、阅读页、侧栏、弹窗与二级页面，提供素宣（浅色）、玉宣（护眼）、松墨（深色）三套高对比度主题，冷启动原生底色无缝衔接，主题弹窗带纸面色板预览。
+- **书架与封面焕新**　顶部工具区按浏览与维护清晰分组，状态筛选升级为分段控件，无封面书籍采用东方精装书衣版式，空书架与卡片层级更克制清晰。
+- **阅读与稳定性细节**　阅读工具栏新增字号微胶囊控件与清晰分区，固定后台任务首行高度消除建索引时的视口抖动；同时延续 0.5.1 的单书排版（「仅本书」/「恢复继承全局」）、准确续读与摘录回跳能力。
 
 ![书架](docs/images/shelf.png)
 
@@ -27,19 +26,19 @@ Windows x64 版 `0.5.1` 为未签名测试版，自动更新尚未开通。升�
 
 ## 安装
 
-1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview)，下载 `CongRead-0.5.1.Setup.exe`。
+1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)，下载 `CongRead-0.5.2.Setup.exe`。
 2. 下载后先按下方命令核对 SHA-256。确认与发布页一致后再运行安装程序。
 3. 安装完成后从开始菜单打开 CongRead。
 
-也可以下载 `CongRead-win32-x64-0.5.1.zip`，解压后直接运行 `CongRead.exe`。
+也可以下载 `CongRead-win32-x64-0.5.2.zip`，解压后直接运行 `CongRead.exe`。
 
 系统要求：Windows 10 或更高版本的 64 位系统。应用在本地保存导入副本和阅读数据，不需要注册账号。
 
 在下载目录打开 PowerShell，按下载的文件选择一条命令，将结果与发布页中同一文件的 SHA-256 对比。
 
 ```powershell
-Get-FileHash .\CongRead-0.5.1.Setup.exe -Algorithm SHA256
-Get-FileHash .\CongRead-win32-x64-0.5.1.zip -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.2.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.2.zip -Algorithm SHA256
 ```
 
 ## 功能

@@ -21,7 +21,7 @@ describe('Electron 构建入口', () => {
     const lock = JSON.parse(readFileSync(path.resolve('package-lock.json'), 'utf8'))
     expect(lock.version).toBe(manifest.version)
     expect(lock.packages[''].version).toBe(manifest.version)
-    expect(manifest.version).toBe('0.5.1')
+    expect(manifest.version).toBe('0.5.2')
     expect(manifest.license).toBe('MIT')
   })
   it('Windows 打包使用仓库内的应用图标，并保留独立的开发版 DEV 图标', () => {
