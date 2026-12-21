@@ -42,11 +42,32 @@ function observeColdPaint() {
   function sample() {
     const root = document.documentElement
     const shelf = document.querySelector('.library-page') !== null
-    if (root) frames.push({ time: performance.now(), theme: root.dataset.theme ?? null,
+    const time = performance.now()
+    if (root) frames.push({ time, theme: root.dataset.theme ?? null,
       canvas: getComputedStyle(root).backgroundColor, shelf })
-    if (!(shelf && performance.getEntriesByName('first-contentful-paint').length)) requestAnimationFrame(sample)
+    const fcp = performance.getEntriesByName('first-contentful-paint')[0]
+    const last = frames.at(-1)
+    // Wait until a sampled frame reaches FCP; PaintTiming timestamps may be coarsened ahead of rAF's performance.now().
+    if (!(shelf && fcp && last && last.time >= fcp.startTime)) requestAnimationFrame(sample)
   }
   requestAnimationFrame(sample)
+}
+
+async function openObserved(data: string, colorScheme: 'light' | 'dark' | null) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const app = await launch(data, colorScheme)
+    try {
+      await app.context().addInitScript(observeColdPaint)
+      const page = await app.firstWindow()
+      await expect(page.getByRole('heading', { name: '书架还是空的' })).toBeVisible()
+      if (await page.evaluate(() => Array.isArray(window.startupFrames))) return { app, page }
+    } catch (error) {
+      await app.close()
+      throw error
+    }
+    await app.close()
+  }
+  throw new Error('Cold-paint init script missed initial document load')
 }
 
 for (const mode of ['dark', 'sepia', 'light', 'system'] as const) {
@@ -63,17 +84,14 @@ for (const mode of ['dark', 'sepia', 'light', 'system'] as const) {
     } finally { await first.close() }
 
     // Use an opposing media preference for fixed themes, and the real OS preference for system.
-    const reopened = await launch(data, mode === 'system' ? null : mode === 'dark' ? 'light' : 'dark')
+    const { app: reopened, page } = await openObserved(data, mode === 'system' ? null : mode === 'dark' ? 'light' : 'dark')
     try {
-      await reopened.context().addInitScript(observeColdPaint)
-      const page = await reopened.firstWindow()
       const native = await reopened.evaluate(({ app, BrowserWindow, nativeTheme }) => ({
         canvas: BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase(),
         dark: nativeTheme.shouldUseDarkColors, packaged: app.isPackaged, asar: app.getAppPath().endsWith('app.asar'),
       }))
       const resolved = mode === 'system' ? (native.dark ? 'dark' : 'light') : mode
       const palette = palettes[resolved]
-      await expect(page.getByRole('heading', { name: '书架还是空的' })).toBeVisible()
       await page.waitForFunction(() => window.startupFrames?.some((frame) => frame.shelf) &&
         window.startupFrames.at(-1)!.time >= (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? Infinity))
       const cold = await page.evaluate(() => ({ frames: window.startupFrames,
