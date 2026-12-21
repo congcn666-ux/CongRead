@@ -927,6 +927,12 @@ button[aria-disabled="true"] { cursor: var(--cursor-busy); }
   .chapter-trigger, .search-trigger, .bookmark-trigger { padding-inline: var(--space-5); }
   .reader-content { --reader-horizontal-gutters: 48px; }
   .task-status-panel { padding-inline: var(--space-16); }
+  /* Keep a second row of jobs inside the task scroller, below the shelf. */
+  .application-content:has(.library-shell:not([hidden])) + .task-status-panel {
+    max-height: min(20vh, 132px);
+    padding-block: var(--space-8);
+  }
+  .task-cancel-button { grid-column: 2; grid-row: 1; }
   .task-status-list { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 }
 

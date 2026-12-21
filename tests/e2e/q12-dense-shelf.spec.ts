@@ -139,6 +139,29 @@ test('Q12-05 密集书架可滚动，键盘焦点保持可见', async ({}, info)
     const compact = await focusInfo(page)
     if (!compact) throw new Error('书架布局不可用')
     expect(compact.firstCardBottom).toBeLessThanOrEqual(compact.shelfBottom + 1)
+    // A running index job plus three recent tasks needs two rows. Exercise
+    // that layout even when the real indexer has already finished.
+    const busyLayout = await page.locator('.task-status-list').evaluate((list) => {
+      const sample = list.querySelector('.task-status-item')!
+      const extra = sample.cloneNode(true) as HTMLElement
+      const cancel = extra.querySelector('button') ?? document.createElement('button')
+      cancel.className = 'task-cancel-button'
+      cancel.textContent = '取消'
+      extra.append(cancel)
+      list.prepend(extra)
+      try {
+        const card = document.querySelector('.book-card')!.getBoundingClientRect()
+        const shelf = document.querySelector('.library-page')!.getBoundingClientRect()
+        const panel = list.closest('.task-status-panel')!
+        const button = cancel.getBoundingClientRect()
+        return {
+          cardVisible: card.top >= shelf.top - 1 && card.bottom <= shelf.bottom + 1,
+          cancelVisible: button.top >= panel.getBoundingClientRect().top && button.bottom <= panel.getBoundingClientRect().bottom,
+          scrollable: panel.scrollHeight > panel.clientHeight && getComputedStyle(panel).overflowY === 'auto',
+        }
+      } finally { extra.remove() }
+    })
+    expect(busyLayout).toEqual({ cardVisible: true, cancelVisible: true, scrollable: true })
     await page.locator('.library-page').evaluate((shelf) => { shelf.scrollTop = shelf.scrollHeight })
     await page.getByRole('button', { name: `打开《${lastTitle}》` }).focus()
     await page.keyboard.press('Shift+Tab')
@@ -148,7 +171,7 @@ test('Q12-05 密集书架可滚动，键盘焦点保持可见', async ({}, info)
     expect(narrowLast?.cardFullyVisible).toBe(true)
     await page.screenshot({ path: path.join(shots, 'shelf-dense-narrow-760.png') })
     await writeFile(path.join(shots, 'dense-shelf-layout.json'), JSON.stringify({
-      topTitles, lastTitle, topLayout, first, more, lastFocus, narrowTop, narrow, narrowLast,
+      topTitles, lastTitle, topLayout, first, more, lastFocus, narrowTop, narrow, narrowLast, compact, busyLayout,
     }, null, 2))
   } finally {
     await app.close()
