@@ -203,6 +203,23 @@ function attachScrollGeometry(reader: HTMLElement) {
   })
 }
 
+// Always exercise input after the initial positioning frame, while the
+// virtualizer is still refining its measurements.
+async function renderDuringTxtResume() {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  render(<ReaderPage onOpenTheme={() => undefined} />)
+  await screen.findByRole('heading', { name: BOOK_A.title })
+  act(() => { vi.advanceTimersToNextFrame() })
+  expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+  vi.useRealTimers()
+}
+
+function wheelTo(reader: HTMLElement, top: number) {
+  fireEvent.wheel(reader, { deltaY: top - reader.scrollTop })
+  reader.scrollTop = top
+  fireEvent.scroll(reader)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   pdfViewSpies.initialLocators.length = 0
@@ -393,20 +410,16 @@ describe('Q09-02 三格式启动定位解析契约', () => {
 describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () => {
   it('防抖合并滚动保存，并在 blur/beforeunload/visibilitychange/suspend/closeFlush 时立即落盘且清零定时器', async () => {
     const api = setupMockApi()
-    render(<ReaderPage onOpenTheme={() => undefined} />)
-    await screen.findByRole('heading', { name: BOOK_A.title })
+    await renderDuringTxtResume()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const reader = screen.getByTestId('reader-scroll')
     attachScrollGeometry(reader)
 
     // 连续滚动只合并为一次 1500ms 防抖提交
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 800)
     vi.advanceTimersByTime(1000)
-    reader.scrollTop = 0
-    fireEvent.scroll(reader)
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 0)
+    wheelTo(reader, 800)
     expect(api.updateProgress).not.toHaveBeenCalled()
     await act(async () => { vi.advanceTimersByTime(500) })
     expect(api.updateProgress).toHaveBeenCalledTimes(1)
@@ -425,8 +438,7 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     ]
     let expectedCalls = 1
     for (const trigger of triggers) {
-      reader.scrollTop = expectedCalls % 2 === 0 ? 0 : 800
-      fireEvent.scroll(reader)
+      wheelTo(reader, expectedCalls % 2 === 0 ? 800 : 0)
       await act(async () => { await trigger() })
       expectedCalls += 1
       expect(api.updateProgress).toHaveBeenCalledTimes(expectedCalls)
@@ -461,8 +473,7 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     const reader = await screen.findByTestId('reader-scroll')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     attachScrollGeometry(reader)
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 800)
     view.unmount()
 
     expect(powerListeners.size).toBe(0)
@@ -488,11 +499,9 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     attachScrollGeometry(reader)
 
     // 同一本书发起先后两次保存：第二次先成功，第一次后失败也不得报错
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 800)
     fireEvent.blur(window)
-    reader.scrollTop = 0
-    fireEvent.scroll(reader)
+    wheelTo(reader, 0)
     fireEvent.blur(window)
     expect(updateProgress).toHaveBeenCalledTimes(2)
 
@@ -567,14 +576,12 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
       cancelEncoding: vi.fn().mockResolvedValue({ ok: true, value: true }),
     })
 
-    render(<ReaderPage onOpenTheme={() => undefined} />)
-    await screen.findByRole('heading', { name: BOOK_A.title })
+    await renderDuringTxtResume()
     const reader = screen.getByTestId('reader-scroll')
     attachScrollGeometry(reader)
 
     // 先滚动到书尾（与 BOOK_A.progress.anchorOffset=3 不同）
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 800)
     fireEvent.click(screen.getByRole('button', { name: '排版' }))
     const dialog = document.querySelector<HTMLDialogElement>('.encoding-dialog')!
     dialog.showModal = () => { dialog.open = true }
@@ -662,8 +669,7 @@ describe('Q09-02 进度持久化、生命周期落盘与竞态守卫契约', () 
     // 滚动、失焦、休眠、关窗刷新和点击返回书架均不得覆盖原记录
     const reader = screen.getByTestId('reader-scroll')
     attachScrollGeometry(reader)
-    reader.scrollTop = 800
-    fireEvent.scroll(reader)
+    wheelTo(reader, 800)
     fireEvent.blur(window)
     for (const fn of powerListeners) fn('suspend')
     await act(async () => { await runCloseFlush() })
