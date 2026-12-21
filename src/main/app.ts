@@ -101,7 +101,7 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
   const reader = await settings.get().catch(() => null)
   const theme = reader?.themeMode ?? DEFAULT_THEME_MODE
   const palette = theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme
-  const canvas = { light: '#f6f3ec', sepia: '#e9dcc0', dark: '#1d1b18' }
+  const canvas = { light: '#f4f3ef', sepia: '#ebe2ce', dark: '#15181a' }
   const rendererFile = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)
   const mainWindow = new BrowserWindow({
     width: 1180,

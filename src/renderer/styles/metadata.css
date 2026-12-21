@@ -2,9 +2,9 @@
   box-sizing: border-box;
   width: min(500px, calc(100% - 24px));
   max-height: calc(100% - 24px);
-  padding: clamp(var(--space-14), 4vw, var(--space-22));
+  padding: clamp(var(--space-16), 4vw, var(--space-22));
   border: 1px solid var(--color-border);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   overflow: auto;
   font-size: var(--font-size-md);
 }
@@ -12,6 +12,7 @@
 .metadata-dialog h2 {
   margin: 0 0 var(--space-16);
   font-size: var(--font-size-2xl);
+  font-weight: 600;
 }
 
 .metadata-dialog fieldset {
@@ -27,6 +28,8 @@
   display: grid;
   gap: var(--space-5);
   min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
 }
 
 .metadata-dialog :is(input, textarea) {
@@ -34,11 +37,12 @@
   width: 100%;
   min-width: 0;
   padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: inherit;
   font: inherit;
+  font-weight: 400;
 }
 
 .metadata-dialog textarea {
@@ -62,7 +66,7 @@
   flex: none;
   width: 74px;
   height: 98px;
-  border-radius: 4px 9px 9px 4px;
+  border-radius: 3px 8px 8px 3px;
   object-fit: cover;
 }
 
@@ -73,6 +77,8 @@
 
 .metadata-actions {
   margin-top: var(--space-16);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-divider);
 }
 
 .metadata-actions > div {
@@ -80,7 +86,7 @@
 }
 
 .metadata-dialog :is(.primary-button, .secondary-button) {
-  padding: var(--space-8) var(--space-12);
+  padding: var(--space-8) var(--space-14);
 }
 
 .metadata-dialog button:disabled {

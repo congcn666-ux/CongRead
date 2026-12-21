@@ -8,9 +8,9 @@ const packaged = process.env.CONGREAD_E2E_PACKAGED === '1'
 const fixture = path.join(root, 'tests', 'fixtures', '长夜样书.txt')
 const labels = { dark: '深色', sepia: '护眼', light: '浅色', system: '跟随系统' }
 const palettes = {
-  dark: { native: '#1d1b18', canvas: 'rgb(29, 27, 24)', surface: 'rgb(39, 36, 31)', paper: 'rgb(33, 30, 26)' },
-  sepia: { native: '#e9dcc0', canvas: 'rgb(233, 220, 192)', surface: 'rgb(248, 236, 211)', paper: 'rgb(242, 229, 201)' },
-  light: { native: '#f6f3ec', canvas: 'rgb(246, 243, 236)', surface: 'rgb(255, 253, 248)', paper: 'rgb(248, 245, 238)' },
+  dark: { native: '#15181a', canvas: 'rgb(21, 24, 26)', surface: 'rgb(33, 38, 42)', paper: 'rgb(26, 30, 33)' },
+  sepia: { native: '#ebe2ce', canvas: 'rgb(235, 226, 206)', surface: 'rgb(250, 244, 230)', paper: 'rgb(243, 235, 216)' },
+  light: { native: '#f4f3ef', canvas: 'rgb(244, 243, 239)', surface: 'rgb(255, 255, 255)', paper: 'rgb(251, 250, 246)' },
 }
 
 function launch(data: string, colorScheme: 'light' | 'dark' | null = null) {

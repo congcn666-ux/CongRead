@@ -209,21 +209,33 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
     <main className="library-page" {...drop.handlers}>
       {drop.overlay}
       <header className="library-header">
-        <div>
-          <p className="eyebrow">YOUR QUIET SHELF</p>
-          <h1>CongRead</h1>
+        <div className="library-brand">
+          <div className="library-brand-row">
+            <span className="brand-emblem" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4.5 3.5h9.5a2 2 0 0 1 2 2v11H6a1.5 1.5 0 0 0-1.5 1.5V3.5Z" />
+                <path d="M4.5 16.5A1.5 1.5 0 0 1 6 15h10" />
+                <path d="M8 7.5h4.5M8 10.5h3" />
+              </svg>
+            </span>
+            <h1>CongRead</h1>
+          </div>
           <p className="subtitle">回到文字里，接着上次的地方读。</p>
         </div>
         <div className="library-actions">
-          <BackupDialog disabled={loading || restoring} onRestored={refreshShelf} />
-          <button type="button" ref={searchButton} className="secondary-button" disabled={loading || restoring}
-            onClick={() => { setUndo(null); setShowSearch(true) }}>全库搜索</button>
-          <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}
-            onClick={() => { setUndo(null); setShowTrash(true) }}>回收站</button>
-          <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
-          <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
-          <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
-          <UpdateSettingsDialog />
+          <div className="library-action-group">
+            <button type="button" ref={searchButton} className="secondary-button" disabled={loading || restoring}
+              onClick={() => { setUndo(null); setShowSearch(true) }}>全库搜索</button>
+            <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
+            <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}
+              onClick={() => { setUndo(null); setShowTrash(true) }}>回收站</button>
+          </div>
+          <div className="library-action-group">
+            <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
+            <BackupDialog disabled={loading || restoring} onRestored={refreshShelf} />
+            <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
+            <UpdateSettingsDialog />
+          </div>
           {books.length > 0 && <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
             {loading ? '处理中…' : '导入电子书'}
@@ -305,7 +317,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
                         aria-label={`选择《${book.title}》`}
                         onChange={() => toggleSelected(book.id)} />
                     </label>}
-                    <strong>{statusLabels[record.status]}</strong>
+                    <strong className="book-status-badge" data-status={record.status}>{statusLabels[record.status]}</strong>
                     <span title={names}>{names || '无标签'}</span>
                     <button type="button" className="toolbar-button" aria-label={'书籍信息《' + book.title + '》'}
                       aria-haspopup="dialog" onClick={() => setDetails(book)}>书籍信息</button>

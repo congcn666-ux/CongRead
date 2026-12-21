@@ -1,25 +1,29 @@
 .trash-page {
   height: 100%;
   overflow: auto;
-  padding: clamp(var(--space-18), 4vh, var(--space-40)) clamp(var(--space-16), 6vw, var(--space-84));
+  padding: clamp(var(--space-18), 4vh, var(--space-36)) clamp(var(--space-16), 5vw, var(--space-64));
+  scrollbar-color: var(--color-scrollbar) transparent;
+  scrollbar-width: thin;
 }
 .trash-content { max-width: 940px; margin: auto; }
-.trash-page .trash-back { margin-left: calc(-1 * var(--space-8)); padding: var(--space-7) var(--space-8); font-size: var(--font-size-md); }
+.trash-page .trash-back { margin-left: calc(-1 * var(--space-8)); padding: var(--space-6) var(--space-10); font-size: var(--font-size-md); }
 .trash-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-12);
   flex-wrap: wrap;
-  margin: var(--space-12) 0 var(--space-24);
+  margin: var(--space-12) 0 var(--space-22);
+  padding-bottom: var(--space-14);
+  border-bottom: 1px solid var(--color-divider);
 }
-.trash-content h1 { margin: 0; font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Songti SC", serif; }
+.trash-content h1 { margin: 0; font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Source Han Serif SC", "Songti SC", serif; }
 .trash-list {
   list-style: none;
   margin: 0 0 var(--space-16);
-  padding: 0 var(--space-16);
+  padding: 0 var(--space-18);
   border: 1px solid var(--color-divider);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
 .trash-list li {
@@ -39,7 +43,7 @@
   margin: 0 0 var(--space-16);
   padding: var(--space-14) var(--space-16);
   border: 1px solid var(--color-divider);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
 .trash-empty-task-header {
@@ -55,7 +59,7 @@
 .trash-failure-list ul { list-style: none; margin: 0; padding: 0; }
 .trash-failure-list li { padding: var(--space-8) 0; border-top: 1px solid var(--color-divider); overflow-wrap: anywhere; }
 .trash-failure-list small { display: block; margin-top: var(--space-2); color: var(--color-muted); }
-.trash-confirm { width: min(440px, calc(100% - 32px)); border-radius: 16px; border-width: 1px; padding: var(--space-24); }
+.trash-confirm { width: min(440px, calc(100% - 32px)); border-radius: var(--radius-xl); border-width: 1px; padding: var(--space-22); }
 .trash-confirm h2 { margin: 0 0 var(--space-12); font-size: var(--font-size-2xl); overflow-wrap: anywhere; }
 .trash-confirm p { font-size: var(--font-size-md); line-height: var(--leading-relaxed); color: var(--color-muted); }
 .trash-confirm [role="alert"] { color: var(--color-error); }

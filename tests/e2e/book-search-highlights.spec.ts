@@ -29,7 +29,7 @@ async function inspectRanges(page: Page) {
 
 /** Read actual background pixels in the target glyph rectangles at CSS scale. */
 async function pixels(page: Page, targets: readonly Target[], expected = {
-  ordinary: [242, 221, 180], selected: [129, 70, 43],
+  ordinary: [243, 223, 178], selected: [31, 95, 97],
 }) {
   const screenshot = (await page.screenshot({ scale: 'css' })).toString('base64')
   return page.evaluate(async ({ screenshot, targets, expected }) => {
@@ -144,7 +144,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
         shell: getComputedStyle(root).backgroundColor,
         tasks: getComputedStyle(panel).backgroundColor,
       }
-    })).toEqual({ systemDark: true, scheme: 'dark', shell: 'rgb(29, 27, 24)', tasks: 'rgb(39, 36, 31)' })
+    })).toEqual({ systemDark: true, scheme: 'dark', shell: 'rgb(21, 24, 26)', tasks: 'rgb(33, 38, 42)' })
     const shelfPalettes = await page.evaluate(() => {
       const root = document.documentElement, card = document.querySelector('.book-card')!
       const tasks = document.querySelector('.task-status-panel')!
@@ -163,7 +163,7 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     for (const role of ['shell', 'shelf', 'tasks'] as const) {
       expect(new Set(shelfPalettes.map((palette) => palette[role])).size).toBe(3)
     }
-    expect(shelfPalettes[0]!.tasks).toBe('rgb(255, 253, 248)')
+    expect(shelfPalettes[0]!.tasks).toBe('rgb(255, 255, 255)')
     await page.getByRole('button', { name: '关闭错误提示' }).press('Enter')
     await page.emulateMedia({ colorScheme: 'light' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -261,8 +261,8 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     })
     await files.writeFile(info.outputPath('theme-contrast.json'), JSON.stringify(contrastEvidence, null, 2))
     const sepiaColors = await highlightColors(page)
-    expect(sepiaColors.ordinary).not.toBe('rgb(242, 221, 180)')
-    expect(sepiaColors.selected).not.toBe('rgb(129, 70, 43)')
+    expect(sepiaColors.ordinary).not.toBe('rgb(243, 223, 178)')
+    expect(sepiaColors.selected).not.toBe('rgb(31, 95, 97)')
     expect(sepiaColors.ordinary).not.toBe(sepiaColors.selected)
     await expect.poll(async () => {
       const [active, match] = await pixels(page, [first, later], {
@@ -343,8 +343,8 @@ test('正文实际着色区分当前和其他命中，覆盖首20项之外、跨
     await page.emulateMedia({ colorScheme: 'dark', forcedColors: 'none' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     const darkColors = await highlightColors(page)
-    expect(darkColors.ordinary).not.toBe('rgb(242, 221, 180)')
-    expect(darkColors.selected).not.toBe('rgb(129, 70, 43)')
+    expect(darkColors.ordinary).not.toBe('rgb(243, 223, 178)')
+    expect(darkColors.selected).not.toBe('rgb(31, 95, 97)')
     expect(darkColors.ordinary).not.toBe(darkColors.selected)
     await expect.poll(async () => (await pixels(page, [nextBlock], {
       ordinary: rgb(darkColors.ordinary), selected: rgb(darkColors.selected),

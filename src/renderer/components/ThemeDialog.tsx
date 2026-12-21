@@ -37,10 +37,11 @@ export function ThemeDialog({ dialogRef }: { dialogRef: RefObject<HTMLDialogElem
       <h2 id="reader-theme-heading">阅读主题</h2>
       <fieldset className="theme-options" aria-label="主题模式" aria-disabled={savingTheme || undefined}>
         {options.map(({ mode, label }) => (
-          <label key={mode} className="theme-option">
+          <label key={mode} className="theme-option" data-theme-preview={mode}>
             <input type="radio" name="reader-theme" checked={themeMode === mode}
               onChange={() => void choose(mode)} />
-            {label}
+            <span className="theme-swatch" aria-hidden="true" />
+            <span className="theme-option-label">{label}</span>
           </label>
         ))}
       </fieldset>

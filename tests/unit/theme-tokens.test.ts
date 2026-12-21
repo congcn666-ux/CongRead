@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest'
 const css = readFileSync(path.resolve('src/renderer/styles/app.css'), 'utf8')
 
 const TOKEN_NAMES = [
-  'canvas', 'paper', 'surface', 'text', 'reading-text', 'muted', 'accent', 'on-accent',
-  'accent-hover', 'hover', 'active', 'border', 'divider', 'control-border', 'track',
+  'canvas', 'paper', 'surface', 'surface-subtle', 'text', 'reading-text', 'muted', 'accent', 'on-accent',
+  'accent-hover', 'accent-soft', 'hover', 'active', 'border', 'divider', 'control-border', 'track',
   'scrollbar', 'error', 'error-surface', 'error-border', 'focus', 'selection-text',
   'selection-surface', 'match-text', 'match-surface', 'current-match-text',
   'current-match-surface', 'shadow', 'cover-spine', 'cover-text', 'cover-rust',
@@ -62,8 +62,8 @@ function palettes(): Record<ThemeName, Palette> {
 const TEXT_PAIRS: ReadonlyArray<readonly [TokenName, TokenName]> = [
   ['text', 'canvas'], ['text', 'paper'], ['text', 'surface'],
   ['reading-text', 'paper'],
-  ['muted', 'canvas'], ['muted', 'paper'], ['muted', 'surface'],
-  ['accent', 'canvas'], ['accent', 'surface'], ['on-accent', 'accent'],
+  ['muted', 'canvas'], ['muted', 'paper'], ['muted', 'surface'], ['muted', 'surface-subtle'],
+  ['accent', 'canvas'], ['accent', 'surface'], ['accent', 'accent-soft'], ['on-accent', 'accent'],
   ['error', 'canvas'], ['error', 'surface'], ['error', 'error-surface'],
   ['match-text', 'match-surface'], ['current-match-text', 'current-match-surface'],
   ['selection-text', 'selection-surface'],

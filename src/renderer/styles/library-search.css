@@ -1,7 +1,9 @@
 .library-search-page {
   height: 100%;
   overflow: auto;
-  padding: clamp(var(--space-18), 4vh, var(--space-40)) clamp(var(--space-16), 6vw, var(--space-84));
+  padding: clamp(var(--space-18), 4vh, var(--space-36)) clamp(var(--space-16), 5vw, var(--space-64));
+  scrollbar-color: var(--color-scrollbar) transparent;
+  scrollbar-width: thin;
 }
 .library-search-content {
   max-width: 960px;
@@ -9,7 +11,7 @@
 }
 .library-search-page .library-search-back {
   margin-left: calc(-1 * var(--space-8));
-  padding: var(--space-7) var(--space-8);
+  padding: var(--space-6) var(--space-10);
   font-size: var(--font-size-md);
 }
 .library-search-header {
@@ -18,11 +20,13 @@
   justify-content: space-between;
   gap: var(--space-12);
   flex-wrap: wrap;
-  margin: var(--space-12) 0 var(--space-20);
+  margin: var(--space-12) 0 var(--space-18);
+  padding-bottom: var(--space-14);
+  border-bottom: 1px solid var(--color-divider);
 }
 .library-search-content h1 {
   margin: 0;
-  font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Songti SC", serif;
+  font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Source Han Serif SC", "Songti SC", serif;
 }
 .library-search-scope-note {
   margin: 0;
@@ -33,14 +37,14 @@
   display: flex;
   gap: var(--space-10);
   align-items: center;
-  margin-bottom: var(--space-16);
+  margin-bottom: var(--space-14);
 }
 .library-search-input {
   flex: 1 1 280px;
   min-width: 0;
-  padding: var(--space-11) var(--space-14);
+  padding: var(--space-10) var(--space-14);
   border: 1px solid var(--color-control-border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--font-size-lg);
@@ -56,20 +60,20 @@
   padding: var(--space-14) var(--space-16);
   margin-bottom: var(--space-18);
   border: 1px solid var(--color-divider);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
 .library-search-field-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-8);
+  gap: var(--space-6);
   align-items: center;
 }
 .library-search-chip {
-  padding: var(--space-5) var(--space-11);
+  padding: var(--space-5) var(--space-12);
   border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: transparent;
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--font-size-sm);
   cursor: pointer;
@@ -106,23 +110,23 @@
   max-width: 240px;
   padding: var(--space-6) var(--space-10);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-canvas);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
   color: var(--color-text);
   font-size: var(--font-size-sm);
 }
 .library-search-view-tabs {
   display: inline-flex;
-  gap: var(--space-4);
+  gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--color-divider);
-  border-radius: 10px;
-  background: var(--color-canvas);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
 }
 .library-search-view-tabs button {
   padding: var(--space-5) var(--space-10);
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-muted);
   font-size: var(--font-size-sm);
@@ -130,9 +134,8 @@
 }
 .library-search-view-tabs button[aria-pressed="true"] {
   background: var(--color-surface);
-  color: var(--color-text);
+  color: var(--color-accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-shadow) 12%, transparent);
 }
 .library-search-banner {
   display: flex;
@@ -143,7 +146,7 @@
   padding: var(--space-12) var(--space-16);
   margin-bottom: var(--space-16);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
   font-size: var(--font-size-md);
   line-height: var(--leading-snug);
@@ -157,11 +160,12 @@
   margin: 0 0 var(--space-14);
   font-size: var(--font-size-sm);
   color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
 }
 .library-search-group {
-  margin-bottom: var(--space-18);
+  margin-bottom: var(--space-16);
   border: 1px solid var(--color-divider);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
   overflow: hidden;
 }
@@ -171,7 +175,7 @@
   justify-content: space-between;
   gap: var(--space-8);
   padding: var(--space-10) var(--space-16);
-  background: var(--color-paper);
+  background: var(--color-surface-subtle);
   border-bottom: 1px solid var(--color-divider);
 }
 .library-search-group-header h2 {
@@ -184,6 +188,7 @@
   font-size: var(--font-size-xs);
   color: var(--color-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .library-search-hit-list {
   list-style: none;
@@ -206,12 +211,8 @@
   text-align: left;
   cursor: pointer;
 }
-.library-search-hit:hover {
-  background: var(--color-hover);
-}
-.library-search-hit:active {
-  background: var(--color-active);
-}
+.library-search-hit:hover { background: var(--color-hover); }
+.library-search-hit:active { background: var(--color-active); }
 .library-search-hit:focus-visible {
   outline: var(--focus-width) solid var(--color-focus);
   outline-offset: var(--focus-offset-inset);
@@ -227,10 +228,11 @@
 .library-search-badge {
   display: inline-block;
   padding: var(--space-2) var(--space-7);
-  border-radius: 6px;
-  background: var(--color-active);
-  color: var(--color-text);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
   font-size: var(--font-size-xs);
+  font-weight: 500;
 }
 .library-search-snippet {
   margin: 0;

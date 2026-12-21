@@ -2,103 +2,169 @@
   container: stats / size;
   height: 100%;
   overflow: auto;
-  padding: clamp(var(--space-18), 4vh, var(--space-40)) clamp(var(--space-16), 6vw, var(--space-84));
+  padding: clamp(var(--space-18), 4vh, var(--space-36)) clamp(var(--space-16), 5vw, var(--space-64));
   font-variant-numeric: tabular-nums;
+  scrollbar-color: var(--color-scrollbar) transparent;
+  scrollbar-width: thin;
 }
 .stats-content { max-width: 940px; margin: auto; }
-.stats-page .stats-back { margin-left: calc(-1 * var(--space-8)); padding: var(--space-7) var(--space-8); font-size: var(--font-size-md); }
+.stats-page .stats-back { margin-left: calc(-1 * var(--space-8)); padding: var(--space-6) var(--space-10); font-size: var(--font-size-md); }
 .stats-page header, .trend-dates {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-12);
 }
-.stats-content > header { margin: var(--space-12) 0 var(--space-24); }
-.stats-page h1, .stats-page h2 { margin: 0; }
-.stats-page h1 { font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Songti SC", serif; }
-.stats-page h2 { font-size: var(--font-size-2xl); }
-.stats-page [role="group"] {
-  display: flex; gap: var(--space-3); padding: var(--space-4);
-  border-radius: 12px; background: var(--color-track);
+.stats-content > header {
+  margin: var(--space-12) 0 var(--space-22);
+  padding-bottom: var(--space-14);
+  border-bottom: 1px solid var(--color-divider);
 }
-.stats-page [role="group"] button { padding: var(--space-8) var(--space-12); font-size: var(--font-size-md); }
+.stats-page h1, .stats-page h2 { margin: 0; }
+.stats-page h1 { font: 600 var(--font-size-page)/var(--leading-tight) Georgia, "Source Han Serif SC", "Songti SC", serif; }
+.stats-page h2 { font-size: var(--font-size-2xl); font-weight: 600; }
+.stats-page [role="group"] {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.stats-page [role="group"] button {
+  padding: var(--space-6) var(--space-12);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+}
 .stats-page [role="group"] button[aria-pressed="true"] {
-  color: var(--color-accent); font-weight: 600; background: var(--color-surface);
+  color: var(--color-on-accent);
+  font-weight: 600;
+  background: var(--color-accent);
 }
 .reading-totals {
-  display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 0 var(--space-24);
-  padding-block: var(--space-20); border-block: 1px solid var(--color-border);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-14);
+  margin: 0 0 var(--space-20);
 }
-.reading-totals > div + div { border-left: 1px solid var(--color-border); padding-left: 12%; }
+.reading-totals > div {
+  padding: var(--space-18) var(--space-20);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
 .reading-totals dt, .reading-trend header span, .stats-page footer, .stats-empty p {
-  color: var(--color-muted); font-size: var(--font-size-md);
+  color: var(--color-muted); font-size: var(--font-size-sm);
 }
-.reading-totals dd { margin: var(--space-6) 0 0; font-size: var(--font-size-stat); font-weight: 600; overflow-wrap: anywhere; }
+.reading-totals dd {
+  margin: var(--space-8) 0 0;
+  font-size: var(--font-size-stat);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
 .reading-trend {
-  padding: var(--space-20) var(--space-24) var(--space-16); border: 1px solid var(--color-divider); border-radius: 18px;
+  padding: var(--space-20) var(--space-22) var(--space-16);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
 .stats-page small, .trend-dates { color: var(--color-muted); font-size: var(--font-size-xs); font-weight: 400; }
 .stats-page h2 small { margin-left: var(--space-6); }
 .reading-bars {
-  display: flex; height: clamp(110px, 19vh, 210px); overflow-x: auto; margin-top: var(--space-16);
+  display: flex;
+  height: clamp(110px, 19vh, 210px);
+  overflow-x: auto;
+  margin-top: var(--space-16);
   background: repeating-linear-gradient(to top, var(--color-divider) 0 1px, transparent 1px 33.33%);
 }
 .reading-bars button {
-  display: flex; flex: 1 0 18px; align-items: center; justify-content: end;
-  flex-direction: column; border: none; background: transparent; padding: var(--space-4) 0 0; cursor: pointer;
+  display: flex;
+  flex: 1 0 18px;
+  align-items: center;
+  justify-content: end;
+  flex-direction: column;
+  border: none;
+  background: transparent;
+  padding: var(--space-4) 0 0;
+  cursor: pointer;
 }
 .reading-bars button:focus-visible { outline-offset: var(--focus-offset-inset); }
 .reading-bars button span {
-  flex: 1; display: flex; align-items: end; width: min(64%, 42px);
+  flex: 1;
+  display: flex;
+  align-items: end;
+  width: min(60%, 38px);
 }
 .reading-bars button i {
-  width: 100%; min-height: 2px; border-radius: 5px 5px 0 0;
-  background: color-mix(in srgb, var(--color-accent) 64%, var(--color-paper));
+  width: 100%;
+  min-height: 2px;
+  border-radius: 5px 5px 0 0;
+  background: color-mix(in srgb, var(--color-accent) 56%, var(--color-paper));
 }
 .reading-bars button small { flex: none; padding: var(--space-8) 0 var(--space-2); }
 .reading-bars button small:empty { display: none; }
 .reading-bars button:hover i, .reading-bars button[aria-pressed=true] i { background: var(--color-accent); }
-.reading-bars button[aria-pressed=true] small { color: var(--color-accent); font-weight: bold; }
+.reading-bars button[aria-pressed=true] small { color: var(--color-accent); font-weight: 600; }
 .trend-dates { margin-top: var(--space-8); }
-.stats-books { margin-top: var(--space-26); }
-.stats-books h2 { margin-bottom: var(--space-8); }
+.stats-books {
+  margin-top: var(--space-22);
+  padding: var(--space-18) var(--space-22);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+.stats-books h2 { margin-bottom: var(--space-10); }
 .stats-book {
-  display: grid; grid-template-columns: minmax(0, 1fr) 28% 64px; align-items: center; gap: var(--space-12);
-  padding: var(--space-14) 0; border-bottom: 1px solid var(--color-divider);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28% 64px;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  border-top: 1px solid var(--color-divider);
 }
 .stats-book strong { overflow-wrap: anywhere; }
-.stats-book small { display: block; margin-top: var(--space-5); }
-.stats-book progress { width: 100%; height: 9px; accent-color: var(--color-accent); }
-.stats-book > span { text-align: right; font-size: var(--font-size-md); }
+.stats-book small { display: block; margin-top: var(--space-4); }
+.stats-book progress { width: 100%; height: 8px; accent-color: var(--color-accent); }
+.stats-book > span { text-align: right; font-size: var(--font-size-md); font-weight: 500; }
 .stats-empty { padding: 14vh 0; text-align: center; }
 .stats-page footer {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap;
-  margin: var(--space-24) 0 var(--space-8); font-size: var(--font-size-sm); line-height: var(--leading-body);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  flex-wrap: wrap;
+  margin: var(--space-22) 0 var(--space-8);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-body);
 }
 .stats-page .stats-clear { padding: var(--space-8); color: var(--color-error); }
-.stats-confirm { width: min(420px, calc(100% - 32px)); border-radius: 16px; border-width: 1px; padding: var(--space-24); }
+.stats-confirm { width: min(420px, calc(100% - 32px)); border-radius: var(--radius-xl); border-width: 1px; padding: var(--space-22); }
 .stats-confirm p { font-size: var(--font-size-md); line-height: var(--leading-relaxed); color: var(--color-muted); }
 .stats-confirm [role=alert] { color: var(--color-error); }
 .stats-confirm .primary-button { background: var(--color-error); }
+
 @media (max-height: 610px) {
   .stats-page { padding-block: var(--space-10); }
-  .stats-content > header { margin: var(--space-4) 0 var(--space-12); }
-  .reading-totals { padding-block: var(--space-12); margin-bottom: var(--space-12); }
+  .stats-content > header { margin: var(--space-4) 0 var(--space-12); padding-bottom: var(--space-8); }
+  .reading-totals { margin-bottom: var(--space-12); }
+  .reading-totals > div { padding: var(--space-10) var(--space-14); }
   .reading-trend { padding: var(--space-12) var(--space-16); }
   .reading-bars { height: 92px; margin-top: var(--space-10); }
-  .stats-books { margin-top: var(--space-16); }
+  .stats-books { margin-top: var(--space-14); padding: var(--space-14) var(--space-16); }
 }
 @media (max-width: 680px) {
-  .library-page .library-header { flex-wrap: wrap; gap: var(--space-18); }
+  .library-page .library-header { flex-wrap: wrap; gap: var(--space-14); }
   .library-page .library-actions { flex-wrap: wrap; flex-shrink: 1; }
   .stats-page [role="group"] button { padding-inline: var(--space-8); }
-  .reading-totals > div + div { padding-left: var(--space-8); }
+  .reading-totals { gap: var(--space-8); }
+  .reading-totals > div { padding: var(--space-12); }
   .reading-trend { padding: var(--space-14); }
   .reading-bars button small { font-size: var(--font-size-2xs); }
   .stats-book { gap: var(--space-6); }
 }
 /* The task panel can reduce available height without resizing the window. */
 @container stats (max-height: 400px) {
-  .stats-content > header { margin: var(--space-2) 0 var(--space-8); }
-  .reading-totals { padding-block: var(--space-8); margin-bottom: var(--space-8); }
-  .reading-trend { padding-block: var(--space-8); }
+  .stats-content > header { margin: var(--space-2) 0 var(--space-8); padding-bottom: var(--space-6); }
+  .reading-totals { margin-bottom: var(--space-8); }
+  .reading-totals > div { padding: var(--space-8) var(--space-12); }
+  .reading-trend { padding: var(--space-8); }
   .reading-bars { height: clamp(64px, 24cqh, 92px); margin-top: var(--space-8); }
 }
