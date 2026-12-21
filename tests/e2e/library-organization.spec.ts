@@ -208,6 +208,10 @@ test('千本元数据书架启动、组合筛选和排序基准', async ({}, inf
     const filters = page.getByRole('group', { name: '书架筛选' })
     await expect(filters).toBeVisible({ timeout: 15000 })
     await expect(page.getByText('1000 本', { exact: true })).toBeVisible()
+    // DOM visibility can precede GPU rasterization. Include the first painted
+    // shelf in startup so the first filter starts on a frame the user can see.
+    await expect(page.getByRole('article')).toHaveCount(36)
+    await page.screenshot({ path: info.outputPath('initial-shelf.png') })
     const startupMs = Math.round(performance.now() - start)
     const samples = await page.evaluate(async () => {
       const group = document.querySelector('.shelf-filters')!
