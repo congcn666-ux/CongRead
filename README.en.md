@@ -15,8 +15,9 @@ Version `0.5.1` is an unsigned preview for Windows x64. Automatic updates are no
 ## What’s new in 0.5.1
 
 - **Per-book settings** — Open a TXT or EPUB book and choose **排版** (Typesetting) → **仅本书** (This book only). Adjust the font and size, then choose **保存** (Save). Choose **恢复继承全局** to use the global settings again.
-- Resume TXT files at the correct paragraph after a restart. The reader keeps your place as you change typography or resize the window.
-- Jump from library search or the annotations panel to a highlighted passage. Review a mismatch before replacing saved progress.
+- **More accurate resume** — Resume TXT files at the correct paragraph after a restart. The reader keeps your place as you change themes, typography, or window size.
+- **Jump back to excerpts** — Jump from library search or the annotations panel to a highlighted passage. Review a mismatch prompt before replacing saved progress.
+- **Narrow-window layout** — Bound the background task panel height with scrolling on narrow Windows layouts so book card actions stay visible.
 
 ![Library](docs/images/shelf.png)
 
@@ -48,7 +49,8 @@ Get-FileHash .\CongRead-win32-x64-0.5.1.zip -Algorithm SHA256
 - In-book search, library search, bookmarks, highlights and notes, and Markdown or TXT export
 - Categories, tags, reading status, covers and metadata, trash and restore
 - Reading statistics, local backup and restore
-- Light, sepia, and dark themes, typography settings, vertical scrolling or pagination
+- Light, sepia, and dark themes, global and per-book typography settings, vertical scrolling or pagination
+- Full keyboard navigation, high-contrast and display scaling support, and fast filtering and search for large libraries
 
 Scanned PDFs can be viewed and resumed. CongRead does not provide OCR. DRM ebooks, account sync, and online bookstores are not supported.
 
