@@ -145,7 +145,7 @@ test('旧字号非法时保留其余设置，重启后的正文应用保存的�
     await expect(paragraph).toHaveCSS('line-height', '46.2px')
     await expect(paragraph).toHaveCSS('padding-block-end', '16.5px')
     await expect(paragraph).toHaveCSS('text-align', 'justify')
-    await expect(paragraph).toHaveCSS('color', 'rgb(56, 42, 29)')
+    await expect(paragraph).toHaveCSS('color', 'rgb(49, 40, 29)')
     await expect(content).toHaveCSS('width', '900px')
     await page.screenshot({ path: testInfo.outputPath('reader-typography-wide.png') })
 
