@@ -14,6 +14,7 @@ All notable changes to CongRead are recorded here. The format follows [Keep a Ch
 ### Fixed
 
 - TXT paragraph alignment after restarting, changing typography or resizing the reader.
+- Book card actions could be clipped by the task panel on narrow Windows layouts.
 
 ### Changed
 

@@ -51,12 +51,12 @@ const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
 if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
 }
-for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', 'CongRead-0.5.1.Setup.exe', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
+for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
   if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
 }
 for (const [file, markers] of [
-  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'CongRead-0.5.1.Setup.exe', 'Automatic updates are not enabled']],
-  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', 'CongRead-0.5.1.Setup.exe', '自動更新']],
+  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic updates are not enabled']],
+  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新']],
 ]) {
   const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
   for (const marker of markers) {
@@ -73,8 +73,16 @@ if (!gitattributes.includes('* text=auto eol=lf') || !gitattributes.includes('*.
 const packageManifest = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
 for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
   const text = readFileSync(path.join(repositoryRoot, file), 'utf8')
-  for (const asset of [`CongRead-win32-x64-${packageManifest.version}.zip`, `/releases/tag/v${packageManifest.version}-preview`]) {
-    if (!text.includes(asset)) throw new Error(`${file} 缺少 ${asset}`)
+  const version = packageManifest.version
+  const release = 'https://github.com/congcn666-ux/CongRead/releases'
+  for (const marker of [`${release}/tag/v${version}-preview`, '仅本书', '恢复继承全局', '(docs/test-window-behavior.md)']) {
+    if (!text.includes(marker)) throw new Error(`${file} 缺少 ${marker}`)
+  }
+  for (const asset of [`CongRead-${version}.Setup.exe`, `CongRead-win32-x64-${version}.zip`]) {
+    const link = `(${release}/download/v${version}-preview/${asset})`
+    if (!text.includes(link) || !text.includes(`Get-FileHash .\\${asset} -Algorithm SHA256`)) {
+      throw new Error(`${file} 缺少 ${asset} 的下载链接或校验命令`)
+    }
   }
 }
 if (packageManifest.version !== '0.5.1' || packageManifest.license !== 'MIT') {

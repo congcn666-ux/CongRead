@@ -8,11 +8,13 @@ CongRead is an offline-first local ebook reader for Windows x64. Import TXT, EPU
 
 You can adjust font, size, line height, paragraph spacing, text width, and alignment. TXT and EPUB books can switch between vertical scrolling and pagination. Press `Ctrl+I` for immersive mode and `F11` for fullscreen. The keyboard button on the toolbar lists shortcuts.
 
-The current public installer is an unsigned preview of `0.5.1`, not the `1.0.0` release. Code signing is not enabled. Automatic updates are not enabled. Download a new installer to upgrade.
+**[Download installer](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-0.5.1.Setup.exe)** · [Download ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.1-preview/CongRead-win32-x64-0.5.1.zip) · [Release notes and checksums](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.1-preview)
+
+Version `0.5.1` is an unsigned preview for Windows x64. Automatic updates are not enabled. Before upgrading, back up your library and download the new installer.
 
 ## What’s new in 0.5.1
 
-- Set fonts, text size and reading mode for one book. Reset the book to follow your global preferences again.
+- **Per-book settings** — Open a TXT or EPUB book and choose **排版** (Typesetting) → **仅本书** (This book only). Adjust the font and size, then choose **保存** (Save). Choose **恢复继承全局** to use the global settings again.
 - Resume TXT files at the correct paragraph after a restart. The reader keeps your place as you change typography or resize the window.
 - Jump from library search or the annotations panel to a highlighted passage. Review a mismatch before replacing saved progress.
 
@@ -32,10 +34,11 @@ You can also download `CongRead-win32-x64-0.5.1.zip`, extract it, and run `CongR
 
 Requirements: 64-bit Windows 10 or later. CongRead stores imported copies and reading data locally. No account is required.
 
-Each release publishes the installer SHA-256. Verify it in PowerShell with:
+Run the command for your download in PowerShell from the download folder. Compare the SHA-256 with the matching file on the release page.
 
 ```powershell
 Get-FileHash .\CongRead-0.5.1.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.1.zip -Algorithm SHA256
 ```
 
 ## Features
@@ -66,6 +69,7 @@ Use **Hide** to remove a false chapter and **Undo hide** immediately. **Manage h
 ## Data, backup, and uninstall
 
 - After import, CongRead reads only its internal copy. It does not modify or delete your original files.
+- You can restore books from Trash. Emptying Trash removes the internal copies and leaves your original files intact.
 - Progress, bookmarks, notes, covers, and settings are stored in the current Windows user's app data folder, usually `%APPDATA%\CongRead`.
 - You can export a local backup from the app. Backup files are not encrypted.
 - Uninstall from Windows **Settings → Apps → Installed apps**. Uninstalling does not delete your original books.
@@ -97,7 +101,7 @@ npm run verify
 
 This runs strict type checking, unit/component/integration tests, documentation tests, real Electron end-to-end tests, and a 10 MiB search first-page benchmark. Each benchmark round must stay at or under 300 ms. See the [search performance notes](docs/search-performance.md).
 
-Desktop test windows must not steal focus and should stay one layer below the focused window. See the [test window notes](docs/test-window-behavior.md). Ordinary launches do not use that test policy.
+On Windows, test windows cannot take focus and stay below all regular application windows. They hide immediately if that protection fails. See the [test window notes](docs/test-window-behavior.md).
 
 ## Build
 
