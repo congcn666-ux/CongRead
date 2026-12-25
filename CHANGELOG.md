@@ -4,6 +4,18 @@ All notable changes to CongRead are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-25
+
+### Added
+
+- Full Chinese / English bilingual UI with automatic OS locale detection (`Follow system` / `简体中文` / `English`), zero-flicker startup injection, SQLite v8 preference persistence, and dedicated **Language** settings dialog accessible from both the bookshelf and the reader theme dialog.
+- Dedicated English application screenshots for the English primary README alongside refreshed Chinese screenshots for `README.zh-CN.md`.
+
+### Changed
+
+- Switched project license to **MITNC-1.0 (MIT + NO CLAUDE License)**.
+- Promoted the English README to `README.md` with full Chinese (`README.zh-CN.md`) and Japanese (`README.ja.md`) translations, bilingual repository metadata, and hardened `.gitignore` rules for local workspace files.
+
 ## [0.5.2] - 2026-12-21
 
 ### Changed

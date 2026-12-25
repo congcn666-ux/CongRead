@@ -21,7 +21,7 @@ describe('Electron 构建入口', () => {
     const lock = JSON.parse(readFileSync(path.resolve('package-lock.json'), 'utf8'))
     expect(lock.version).toBe(manifest.version)
     expect(lock.packages[''].version).toBe(manifest.version)
-    expect(manifest.version).toBe('0.5.2')
+    expect(manifest.version).toBe('0.5.3')
     expect(manifest.license).toBe('SEE LICENSE IN LICENSE')
     expect(lock.packages[''].license).toBe('SEE LICENSE IN LICENSE')
     const license = readFileSync(path.resolve('LICENSE'), 'utf8')

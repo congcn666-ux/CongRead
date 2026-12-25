@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文** | [日本語](README.ja.md)
 
 [![CI](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml/badge.svg)](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/congcn666-ux/CongRead?include_prereleases&label=preview)](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
+[![Release](https://img.shields.io/github/v/release/congcn666-ux/CongRead?include_prereleases&label=preview)](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1f5f61)](https://github.com/congcn666-ux/CongRead/releases)
 [![Formats](https://img.shields.io/badge/formats-TXT%20%C2%B7%20EPUB%20%C2%B7%20PDF-295a55)](#功能一览)
 [![License](https://img.shields.io/badge/license-MITNC--1.0-374151)](LICENSE)
@@ -12,9 +12,9 @@
 
 在本地书架导入你自己的电子书，按章节目录、全库全文搜索或书签快速跳转，关闭重启后精准回到上次停住的那一句。无需注册账号、无云端强制同步、无广告、无遥测。
 
-**[下载 Windows 安装版（`.exe`）](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-0.5.2.Setup.exe)** · **[下载便携 ZIP 版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-win32-x64-0.5.2.zip)** · [查看更新日志与 SHA-256 校验值](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
+**[下载 Windows 安装版（`.exe`）](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-0.5.3.Setup.exe)** · **[下载便携 ZIP 版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-win32-x64-0.5.3.zip)** · [查看更新日志与 SHA-256 校验值](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)
 
-> Windows x64 版 `0.5.2` 为未签名测试版，自动更新尚未开通。升级前建议先在书架点击「备份书库」，再手动下载安装。
+> Windows x64 版 `0.5.3` 为未签名测试版，自动更新尚未开通。升级前建议先在书架点击「备份书库」，再手动下载安装。
 
 ---
 
@@ -43,25 +43,25 @@
 
 ---
 
-## 0.5.2 更新亮点
+## 0.5.3 更新亮点
 
-- **全新「青瓷宣纸」界面与三主题**　重构书架、阅读页、侧栏、弹窗与二级页面，提供素宣（浅色）、玉宣（护眼）、松墨（深色）三套高对比度主题，冷启动原生底色无缝衔接，主题弹窗带纸面色板预览。
-- **书架与封面焕新**　顶部工具区按浏览与维护清晰分组，状态筛选升级为分段控件，无封面书籍采用东方精装书衣版式，空书架与卡片层级更克制清晰。
-- **阅读与稳定性细节**　阅读工具栏新增字号微胶囊控件与清晰分区，固定后台任务首行高度消除建索引时的视口抖动；同时延续 0.5.1 的单书排版（「仅本书」/「恢复继承全局」）、准确续读与摘录回跳能力。
+- **中英文双语自由切换与系统语言自动判断**　首次启动按操作系统语言自动决定默认简体中文或英文界面；可在书架顶栏「语言」或阅读页主题弹窗中随时在「跟随系统 / 简体中文 / English」间切换，持久化保存且冷启动零闪烁。
+- **MITNC-1.0 许可证与双语文档截图同步**　项目切换至 MITNC-1.0（MIT + NO CLAUDE）许可证；英文主版 README 配套英文版软件截图，中文版 README 配套中文版软件截图。
+- **延续 0.5.2「青瓷宣纸」三主题与阅读体验**　保留素宣/玉宣/松墨高对比度主题、东方精装默认封面、单书排版（「仅本书」/「恢复继承全局」）、准确续读与摘录回跳能力。
 
 ---
 
 ## 安装指南（Windows 10 / 11 64 位）
 
-1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)，下载 `CongRead-0.5.2.Setup.exe`。
+1. 打开 [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)，下载 `CongRead-0.5.3.Setup.exe`。
 2. 在下载目录运行下方 PowerShell 命令核对 SHA-256，确认与发布页一致后再运行安装程序。
 3. 若 Windows SmartScreen 提示“已保护你的电脑”，点击「更多信息」→「仍要运行」；安装完成后即可从开始菜单打开 CongRead。
 
-也可以下载便携版 `CongRead-win32-x64-0.5.2.zip`，核对 SHA-256 后解压并直接运行 `CongRead.exe`。
+也可以下载便携版 `CongRead-win32-x64-0.5.3.zip`，核对 SHA-256 后解压并直接运行 `CongRead.exe`。
 
 ```powershell
-Get-FileHash .\CongRead-0.5.2.Setup.exe -Algorithm SHA256
-Get-FileHash .\CongRead-win32-x64-0.5.2.zip -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.3.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.3.zip -Algorithm SHA256
 ```
 
 系统要求：Windows 10 或更高版本的 64 位系统。书籍副本与阅读记录全部保存在本机，无需账号。

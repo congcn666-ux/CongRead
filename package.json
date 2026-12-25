@@ -1,7 +1,7 @@
 {
   "name": "congread",
   "productName": "CongRead",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Offline-first local ebook reader for Windows supporting TXT, EPUB, and PDF | 离线优先的 Windows 本地电子书阅读器（支持 TXT、EPUB 与 PDF）",
   "keywords": [
     "ebook-reader",

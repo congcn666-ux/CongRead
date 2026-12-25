@@ -8,15 +8,14 @@ CongRead は、Windows x64 向けのオフライン優先ローカル電子書�
 
 フォント、文字サイズ、行間、段落間隔、本文幅、配置を変更できます。TXT と EPUB は縦スクロールとページ送りを切り替えられます。`Ctrl+I` で没入モード、`F11` で全画面表示になります。ツールバーのキーボードボタンからショートカットを確認できます。
 
-**[インストーラー](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-0.5.2.Setup.exe)** · [ZIP 版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-win32-x64-0.5.2.zip) · [変更点とハッシュ値](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
+**[インストーラー](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-0.5.3.Setup.exe)** · [ZIP 版](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-win32-x64-0.5.3.zip) · [変更点とハッシュ値](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)
 
-Windows x64 向けの `0.5.2` は未署名のプレビュー版です。自動更新には対応していません。更新前に本棚をバックアップし、新しいインストーラーをダウンロードしてください。
+Windows x64 向けの `0.5.3` は未署名のプレビュー版です。自動更新には対応していません。更新前に本棚をバックアップし、新しいインストーラーをダウンロードしてください。
 
-## 0.5.2 の変更点
+## 0.5.3 の変更点
 
-- **UI と 3 テーマの全面刷新**　本棚・読書画面・サイドパネル・ダイアログ・各一覧ページを高コントラストなライト／セピア／ダーク配色に刷新し、起動時のネイティブ背景色やテーマ色見本プレビューを統一しました。
-- **整理された本棚と装丁風カバー**　上部ツールを機能別にグループ化し、状態フィルターをセグメント化。表紙未設定の本には上製本風の装丁カバーを採用しました。
-- **安定した読書体験**　読書ツールバーに文字サイズカプセルを備え、バックグラウンド索引処理中の画面揺れを解消。本ごとの設定（「仅本书」／「恢复继承全局」）や正確な再開位置も引き継いでいます。
+- **中国語／英語 UI 切り替えと OS 言語自動判定**　OS の表示言語に応じて中国語／英語を既定選択し、設定から「システムに従う／簡体字中国語／English」を即座に切り替え・永続化できます。
+- **UI と 3 テーマの継続改善**　高コントラストなライト／セピア／ダーク配色、装丁風カバー、本ごとの設定（「仅本书」／「恢复继承全局」）や正確な再開位置を引き継いでいます。
 
 ![本棚](docs/images/shelf.png)
 
@@ -26,19 +25,19 @@ Windows x64 向けの `0.5.2` は未署名のプレビュー版です。自動�
 
 ## インストール
 
-1. [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview) を開き、`CongRead-0.5.2.Setup.exe` をダウンロードします。
+1. [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview) を開き、`CongRead-0.5.3.Setup.exe` をダウンロードします。
 2. 下記のコマンドで SHA-256 を確認し、公開ページの値と一致してからインストーラーを実行します。
 3. スタートメニューから CongRead を開きます。
 
-`CongRead-win32-x64-0.5.2.zip` をダウンロードし、展開して `CongRead.exe` を実行することもできます。
+`CongRead-win32-x64-0.5.3.zip` をダウンロードし、展開して `CongRead.exe` を実行することもできます。
 
 動作環境は 64 ビットの Windows 10 以降です。取り込んだ副本と読書データは端末内に保存され、アカウント登録は不要です。
 
 ダウンロード先のフォルダーで PowerShell を開き、入手したファイルに対応するコマンドを実行します。公開ページの同じファイルの SHA-256 と照合してください。
 
 ```powershell
-Get-FileHash .\CongRead-0.5.2.Setup.exe -Algorithm SHA256
-Get-FileHash .\CongRead-win32-x64-0.5.2.zip -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.3.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.3.zip -Algorithm SHA256
 ```
 
 ## 機能

@@ -51,11 +51,11 @@ if (!readme.includes('(docs/chapter-analysis.md)')) {
 if (existsSync(path.join(repositoryRoot, 'README.en.md'))) {
   throw new Error('README.md 已作为英文主文档，不应保留冗余的 README.en.md')
 }
-for (const requiredText of ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic updates are not enabled', 'docs/images/shelf.png', 'README.zh-CN.md', 'README.ja.md', 'reinstalling CongRead resumes your library automatically', '%APPDATA%\\CongRead Dev']) {
+for (const requiredText of ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic updates are not enabled', 'docs/images/shelf-en.png', 'docs/images/reader-en.png', 'docs/images/notes-en.png', 'README.zh-CN.md', 'README.ja.md', 'reinstalling CongRead resumes your library automatically', '%APPDATA%\\CongRead Dev']) {
   if (!readme.includes(requiredText)) throw new Error(`README.md 缺少当前公开说明：${requiredText}`)
 }
 for (const [file, markers] of [
-  ['README.zh-CN.md', ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'README.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev', '(docs/chapter-analysis.md)']],
+  ['README.zh-CN.md', ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png', 'README.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev', '(docs/chapter-analysis.md)']],
   ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新', 'README.md', 'README.zh-CN.md']],
 ]) {
   const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
@@ -63,7 +63,7 @@ for (const [file, markers] of [
     if (!translated.includes(marker)) throw new Error(`${file} 缺少当前公开说明：${marker}`)
   }
 }
-for (const requiredFile of ['LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', '.gitattributes', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
+for (const requiredFile of ['LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', '.gitattributes', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png', 'docs/images/shelf-en.png', 'docs/images/reader-en.png', 'docs/images/notes-en.png']) {
   if (!existsSync(path.join(repositoryRoot, requiredFile))) throw new Error(`缺少公开项目文件：${requiredFile}`)
 }
 const gitattributes = readFileSync(path.join(repositoryRoot, '.gitattributes'), 'utf8')
@@ -97,8 +97,8 @@ for (const file of ['README.md', 'README.zh-CN.md', 'README.ja.md']) {
     throw new Error(`${file} 未声明 MITNC-1.0 许可证`)
   }
 }
-if (packageManifest.version !== '0.5.2' || packageManifest.license !== 'SEE LICENSE IN LICENSE') {
-  throw new Error('package.json 未声明 0.5.2 与 SEE LICENSE IN LICENSE（MITNC-1.0）许可证')
+if (packageManifest.version !== '0.5.3' || packageManifest.license !== 'SEE LICENSE IN LICENSE') {
+  throw new Error('package.json 未声明 0.5.3 与 SEE LICENSE IN LICENSE（MITNC-1.0）许可证')
 }
 if (!Array.isArray(packageManifest.keywords) || !packageManifest.keywords.includes('ebook-reader') || !packageManifest.keywords.includes('epub-reader')) {
   throw new Error('package.json 缺少用于可发现性的 keywords 列表')

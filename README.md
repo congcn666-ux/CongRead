@@ -3,7 +3,7 @@
 **English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 [![CI](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml/badge.svg)](https://github.com/congcn666-ux/CongRead/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/congcn666-ux/CongRead?include_prereleases&label=preview)](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
+[![Release](https://img.shields.io/github/v/release/congcn666-ux/CongRead?include_prereleases&label=preview)](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1f5f61)](https://github.com/congcn666-ux/CongRead/releases)
 [![Formats](https://img.shields.io/badge/formats-TXT%20%C2%B7%20EPUB%20%C2%B7%20PDF-295a55)](#features)
 [![License](https://img.shields.io/badge/license-MITNC--1.0-374151)](LICENSE)
@@ -13,9 +13,9 @@
 
 Import your own books into a calm local library, jump by chapter, full-text search hit, or bookmark, and pick up on the exact sentence where you left off. No account, no cloud sync, no ads, and no telemetry.
 
-**[Download Windows Installer (`.exe`)](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-0.5.2.Setup.exe)** · **[Download Portable ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.2-preview/CongRead-win32-x64-0.5.2.zip)** · [Release Notes & SHA-256 Checksums](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview)
+**[Download Windows Installer (`.exe`)](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-0.5.3.Setup.exe)** · **[Download Portable ZIP](https://github.com/congcn666-ux/CongRead/releases/download/v0.5.3-preview/CongRead-win32-x64-0.5.3.zip)** · [Release Notes & SHA-256 Checksums](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview)
 
-> Version `0.5.2` is an unsigned preview for Windows x64. Automatic updates are not enabled yet. Before upgrading, back up your library from the bookshelf and download the new installer.
+> Version `0.5.3` is an unsigned preview for Windows x64. Automatic updates are not enabled yet. Before upgrading, back up your library from the bookshelf and download the new installer.
 
 ---
 
@@ -36,33 +36,33 @@ Most desktop ebook readers are either heavy library suites or cloud-tethered app
 
 ## Screenshots
 
-![CongRead Windows desktop ebook reader bookshelf view with Porcelain Ink light theme, hardbound default covers, tags, and reading status filters](docs/images/shelf.png)
+![CongRead Windows desktop ebook reader bookshelf view with Porcelain Ink light theme, hardbound default covers, tags, and reading status filters](docs/images/shelf-en.png)
 
-![CongRead distraction-free desktop reading workspace for TXT and EPUB with custom Chinese typography and compact toolbar](docs/images/reader.png)
+![CongRead distraction-free desktop reading workspace for TXT and EPUB with custom typography and compact toolbar](docs/images/reader-en.png)
 
-![CongRead reading annotations and notes side panel with inline highlights and Markdown or TXT export](docs/images/notes.png)
+![CongRead reading annotations and notes side panel with inline highlights and Markdown or TXT export](docs/images/notes-en.png)
 
 ---
 
-## What’s New in 0.5.2
+## What’s New in 0.5.3
 
-- **Redesigned Porcelain Ink UI & three themes** — Reworked the bookshelf, reader, side panels, dialogs, and secondary views with high-contrast Light, Sepia, and Dark palettes synced to native window startup colors, plus live swatch previews in the theme dialog.
-- **Cleaner library & bookbinding covers** — Grouped top-bar actions, segmented reading-status filters, hardbound geometric default covers for coverless books, and calmer card hierarchy.
-- **Steadier reading workspace** — Compact font-size capsule in the reader toolbar, stabilized background-task row heights to eliminate viewport shifts during indexing, alongside per-book typography (**仅本书** / **恢复继承全局**) and accurate sentence-level resume.
+- **Bilingual Chinese / English UI & automatic OS locale detection** — CongRead automatically launches in English on English/non-Chinese systems and Simplified Chinese on Chinese systems, and lets you freely switch between **Follow system**, **简体中文**, and **English** in **Language** settings (persisted across cold restarts with zero startup flicker).
+- **MITNC-1.0 license & refreshed bilingual docs** — Updated to MITNC-1.0 (MIT + NO CLAUDE) and paired English and Chinese READMEs with matching native-language application screenshots.
+- **Built on the 0.5.2 Porcelain Ink redesign** — Keeps the three high-contrast themes (Light, Sepia, Dark), hardbound geometric default covers, per-book typography (**仅本书** / **恢复继承全局**), and stabilized reader toolbar.
 
 ---
 
 ## Install (Windows 10 / 11 x64)
 
-1. Open [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.2-preview) and download `CongRead-0.5.2.Setup.exe`.
+1. Open [GitHub Releases](https://github.com/congcn666-ux/CongRead/releases/tag/v0.5.3-preview) and download `CongRead-0.5.3.Setup.exe`.
 2. Verify the SHA-256 hash in PowerShell before running the installer.
 3. Launch **CongRead** from the Start menu (for SmartScreen on unsigned previews, click *More info* → *Run anyway*).
 
-Or download the portable archive `CongRead-win32-x64-0.5.2.zip`, verify its SHA-256, extract it, and run `CongRead.exe` directly.
+Or download the portable archive `CongRead-win32-x64-0.5.3.zip`, verify its SHA-256, extract it, and run `CongRead.exe` directly.
 
 ```powershell
-Get-FileHash .\CongRead-0.5.2.Setup.exe -Algorithm SHA256
-Get-FileHash .\CongRead-win32-x64-0.5.2.zip -Algorithm SHA256
+Get-FileHash .\CongRead-0.5.3.Setup.exe -Algorithm SHA256
+Get-FileHash .\CongRead-win32-x64-0.5.3.zip -Algorithm SHA256
 ```
 
 Requirements: 64-bit Windows 10 or later. All books and reading records stay on your device; no account is required.
