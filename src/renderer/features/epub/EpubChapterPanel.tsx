@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { EpubNavigationItem } from '../../../shared/epub'
+import { useTr } from '../../i18n'
 
 interface Props {
   readonly items: readonly EpubNavigationItem[]
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function EpubChapterPanel({ items, activeSpineIndex, onNavigate, onClose }: Props) {
+  const tr = useTr()
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export function EpubChapterPanel({ items, activeSpineIndex, onNavigate, onClose 
     <aside
       id="book-chapters"
       role="region"
-      aria-label="目录"
+      aria-label={tr('目录', 'Contents')}
       className="book-search-panel chapter-panel"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -38,21 +40,21 @@ export function EpubChapterPanel({ items, activeSpineIndex, onNavigate, onClose 
       }}
     >
       <div className="book-search-heading">
-        <h2>目录</h2>
+        <h2>{tr('目录', 'Contents')}</h2>
         <button
           ref={closeRef}
           className="toolbar-button"
           type="button"
-          aria-label="关闭目录"
+          aria-label={tr('关闭目录', 'Close contents')}
           onClick={onClose}
         >
           ×
         </button>
       </div>
       {items.length === 0 ? (
-        <p className="book-search-status" role="status">本书未提供目录。</p>
+        <p className="book-search-status" role="status">{tr('本书未提供目录。', 'This book does not include a table of contents.')}</p>
       ) : (
-        <ol className="book-search-snippets chapter-list" aria-label="章节目录">
+        <ol className="book-search-snippets chapter-list" aria-label={tr('章节目录', 'Table of contents')}>
           {items.map((item, index) => {
             const current = index === activeIndex
             return (

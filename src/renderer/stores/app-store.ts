@@ -1,6 +1,13 @@
 import { create } from 'zustand'
-import type { Book, BookContent, ReaderSettings, ReadingMode, Result, ThemeMode } from '../../shared/models'
-import { DEFAULT_READER_SETTINGS, DEFAULT_THEME_MODE, isThemeMode, sortBooksByRecent } from '../../shared/models'
+import type { Book, BookContent, LanguageMode, ReaderSettings, ReadingMode, Result, ThemeMode } from '../../shared/models'
+import {
+  DEFAULT_LANGUAGE_MODE,
+  DEFAULT_READER_SETTINGS,
+  DEFAULT_THEME_MODE,
+  isLanguageMode,
+  isThemeMode,
+  sortBooksByRecent,
+} from '../../shared/models'
 import type { Locator } from '../../shared/locator'
 import type { SearchField } from '../../shared/search'
 import type { ReaderTypography } from '../../shared/reader-typography'
@@ -40,6 +47,7 @@ interface AppState extends ReaderSettings {
   launchTarget: ReaderLaunchTarget | null
   savingTheme: boolean
   savingReadingMode: boolean
+  savingLanguage: boolean
   bookPreferences: Record<string, BookPreferencesOverride | null>
   loading: boolean
   error: string | null
@@ -59,11 +67,13 @@ interface AppState extends ReaderSettings {
   saveTypography(update: Partial<ReaderTypography>): Promise<string | null>
   setThemeMode(themeMode: ThemeMode): Promise<string | null>
   setReadingMode(readingMode: ReadingMode): Promise<string | null>
+  setLanguage(language: LanguageMode): Promise<string | null>
   updateBook(book: Book): void
   setError(message: string | null): void
 }
 
 const startupTheme = document.documentElement.dataset.theme
+const startupLanguage = document.documentElement.dataset.language
 type TypographySave = { fontSize: number; error: string | null }
 let pendingTypographySave: Promise<TypographySave> | null = null
 
@@ -101,8 +111,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   launchTarget: null,
   ...DEFAULT_READER_SETTINGS,
   themeMode: isThemeMode(startupTheme) ? startupTheme : DEFAULT_THEME_MODE,
+  language: isLanguageMode(startupLanguage) ? startupLanguage : DEFAULT_LANGUAGE_MODE,
   savingTheme: false,
   savingReadingMode: false,
+  savingLanguage: false,
   bookPreferences: {},
   loading: true,
   error: null,
@@ -306,6 +318,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       error = '阅读模式保存失败，请重试。'
     }
     set({ readingMode: error === null ? readingMode : previous, savingReadingMode: false })
+    return error
+  },
+
+  async setLanguage(language) {
+    const { language: previous, savingLanguage } = get()
+    if (savingLanguage || language === previous) return null
+    set({ language, savingLanguage: true })
+
+    let error: string | null = null
+    try {
+      const result = await window.congRead.updateSettings({ language })
+      if (!result.ok) error = result.error.message
+    } catch {
+      error = '语言设置保存失败，请重试。'
+    }
+    set({ language: error === null ? language : previous, savingLanguage: false })
     return error
   },
 

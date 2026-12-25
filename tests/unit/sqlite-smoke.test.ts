@@ -47,11 +47,14 @@ describe('SQLite 驱动烟雾验证', () => {
   it('开发文档与 package 元数据使用相同 Node 下限', () => {
     const packageJson = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8')) as { engines: { node: string }; scripts: Record<string, string> }
     const readme = readFileSync(path.resolve('README.md'), 'utf8')
+    const readmeZh = readFileSync(path.resolve('README.zh-CN.md'), 'utf8')
     expect(packageJson.engines.node).toBe('>=24.12.0')
     expect(packageJson.scripts.package).toContain('node scripts/check-node-version.mjs &&')
     expect(packageJson.scripts.make).toContain('node scripts/check-node-version.mjs &&')
-    expect(readme).toContain('Node.js 24.12 或更高版本')
-    expect(readme).toContain('暂不支持 Node.js 24.16.x')
+    expect(readme).toContain('Node.js 24.12 or newer')
+    expect(readme).toContain('not supported on Node.js 24.16.x')
+    expect(readmeZh).toContain('Node.js 24.12 或更高版本')
+    expect(readmeZh).toContain('暂不支持 Node.js 24.16.x')
   })
 
   it.each([

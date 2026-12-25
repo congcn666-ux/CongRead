@@ -1,6 +1,7 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_CHAPTER_PAGE_SIZE, type ChapterHiddenChoice } from '../../../shared/chapters/contracts'
+import { useLocale, useTr } from '../../i18n'
 import type { useHiddenChapters } from './useHiddenChapters'
 
 interface Props {
@@ -10,6 +11,8 @@ interface Props {
 }
 
 export function HiddenChapterManager({ bookId, hidden, onClose }: Props) {
+  const locale = useLocale()
+  const tr = useTr()
   const [items, setItems] = useState<readonly ChapterHiddenChoice[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -37,14 +40,19 @@ export function HiddenChapterManager({ bookId, hidden, onClose }: Props) {
       cursor: null, pageSize: MAX_CHAPTER_PAGE_SIZE }).then((response) => {
       if (token !== generation.current) return
       if (!response.ok) {
-        setError(response.error.code === 'CONFLICT' ? '已隐藏章节已变化，请重新加载。' : '无法加载已隐藏章节，请重试。')
+        setError(response.error.code === 'CONFLICT'
+          ? (locale === 'en' ? 'Hidden chapters changed. Please reload.' : '已隐藏章节已变化，请重新加载。')
+          : (locale === 'en' ? 'Unable to load hidden chapters. Please try again.' : '无法加载已隐藏章节，请重试。'))
         return
       }
       setItems(response.value.items); setCursor(response.value.nextCursor)
-    }).catch(() => { if (token === generation.current) setError('无法加载已隐藏章节，请重试。') })
-      .finally(() => { if (token === generation.current) { loadedStatus.current = hidden.status; busy.current = false; setLoading(false) } })
+    }).catch(() => {
+      if (token === generation.current) {
+        setError(locale === 'en' ? 'Unable to load hidden chapters. Please try again.' : '无法加载已隐藏章节，请重试。')
+      }
+    }).finally(() => { if (token === generation.current) { loadedStatus.current = hidden.status; busy.current = false; setLoading(false) } })
     return () => { ++generation.current }
-  }, [bookId, hidden.status])
+  }, [bookId, hidden.status, locale])
 
   const loadMore = async () => {
     if (!revision || !cursor || busy.current) return
@@ -55,11 +63,13 @@ export function HiddenChapterManager({ bookId, hidden, onClose }: Props) {
         cursor, pageSize: MAX_CHAPTER_PAGE_SIZE })
       if (token !== generation.current) return
       if (!response.ok) {
-        setError(response.error.code === 'CONFLICT' ? '已隐藏章节已变化，请重新加载。' : '无法加载已隐藏章节，请重试。')
+        setError(response.error.code === 'CONFLICT'
+          ? tr('已隐藏章节已变化，请重新加载。', 'Hidden chapters changed. Please reload.')
+          : tr('无法加载已隐藏章节，请重试。', 'Unable to load hidden chapters. Please try again.'))
         return
       }
       setItems((previous) => [...previous, ...response.value.items]); setCursor(response.value.nextCursor)
-    } catch { if (token === generation.current) setError('无法加载已隐藏章节，请重试。') }
+    } catch { if (token === generation.current) setError(tr('无法加载已隐藏章节，请重试。', 'Unable to load hidden chapters. Please try again.')) }
     finally { if (token === generation.current) { busy.current = false; setLoading(false) } }
   }
   const virtualizer = useVirtualizer({ count: items.length, getScrollElement: () => list.current,
@@ -85,26 +95,30 @@ export function HiddenChapterManager({ bookId, hidden, onClose }: Props) {
     } else if (wanted.current !== null && wanted.current < items.length) moveFocus(wanted.current)
   }, [items, loading, focused])
 
-  return <section className="hidden-chapter-manager" aria-label="已隐藏章节管理"
+  return <section className="hidden-chapter-manager" aria-label={tr('已隐藏章节管理', 'Manage hidden chapters')}
     onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
-    <div className="chapter-manager-heading"><h3>已隐藏章节</h3>
-      <button className="toolbar-button" type="button" ref={back} onClick={onClose}>返回目录</button></div>
-    <p className="chapter-summary">{hidden.status ? `共 ${hidden.status.count} 项` : '正在读取隐藏记录…'}</p>
+    <div className="chapter-manager-heading"><h3>{tr('已隐藏章节', 'Hidden Chapters')}</h3>
+      <button className="toolbar-button" type="button" ref={back} onClick={onClose}>{tr('返回目录', 'Back to Contents')}</button></div>
+    <p className="chapter-summary">{hidden.status
+      ? (locale === 'en' ? `${hidden.status.count} hidden` : `共 ${hidden.status.count} 项`)
+      : tr('正在读取隐藏记录…', 'Loading hidden chapters…')}</p>
     <div className="chapter-list-scroll" ref={list} data-testid="hidden-chapter-list-scroll" aria-busy={loading || hidden.pending}
       onKeyDown={(event) => {
         if (!items.length || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         moveFocus(event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : focused + (event.key === 'ArrowDown' ? 1 : -1))
       }}>
-      <ol className="chapter-list" aria-label="已隐藏章节" style={{ height: virtualizer.getTotalSize() }}>
+      <ol className="chapter-list" aria-label={tr('已隐藏章节', 'Hidden chapters')} style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((row) => {
           const item = items[row.index]
           return <li key={item.startOffset} className="chapter-row hidden-chapter-row" style={{ transform: `translateY(${row.start}px)` }}
             aria-posinset={row.index + 1} aria-setsize={hidden.status?.count}>
             <span className="hidden-chapter-title" title={item.title}>{item.title}
-              {!item.recognized && <small>目前未识别为章节</small>}</span>
-            <button type="button" className="toolbar-button chapter-action" aria-label={`恢复 ${item.title}`}
-              aria-disabled={hidden.pending || loading || loadedStatus.current !== hidden.status} tabIndex={focused === row.index || (focused === -1 && row.index === 0) ? 0 : -1}
+              {!item.recognized && <small>{tr('目前未识别为章节', 'Not currently detected as a chapter')}</small>}</span>
+            <button type="button" className="toolbar-button chapter-action"
+              aria-label={locale === 'en' ? `Restore ${item.title}` : `恢复 ${item.title}`}
+              aria-disabled={hidden.pending || loading || loadedStatus.current !== hidden.status}
+              tabIndex={focused === row.index || (focused === -1 && row.index === 0) ? 0 : -1}
               ref={(element) => { if (element) buttons.current.set(row.index, element); else buttons.current.delete(row.index) }}
               onFocus={() => setFocused(row.index)} onClick={() => {
                 if (hidden.pending || loading || loadedStatus.current !== hidden.status || !loadedStatus.current) return
@@ -114,17 +128,21 @@ export function HiddenChapterManager({ bookId, hidden, onClose }: Props) {
                     pendingFocus.current = row.index; back.current?.focus()
                   }
                 })
-              }}>恢复</button>
+              }}>{tr('恢复', 'Restore')}</button>
           </li>
         })}
       </ol>
-      {loading && <p className="chapter-message" role="status">正在加载已隐藏章节…</p>}
-      {!loading && !error && hidden.status?.count === 0 && <p className="chapter-message">没有已隐藏章节。</p>}
+      {loading && <p className="chapter-message" role="status">{tr('正在加载已隐藏章节…', 'Loading hidden chapters…')}</p>}
+      {!loading && !error && hidden.status?.count === 0 && <p className="chapter-message">{tr('没有已隐藏章节。', 'No hidden chapters.')}</p>}
     </div>
     <div className="chapter-manager-footer">
       {error && <p className="chapter-error" role="alert">{error}</p>}
-      {cursor && <button type="button" className="secondary-button" disabled={loading || hidden.pending} onClick={() => void loadMore()}>加载更多已隐藏章节</button>}
-      <button type="button" className="toolbar-button" disabled={hidden.pending} onClick={() => { setError(null); void hidden.refresh() }}>重新加载已隐藏章节</button>
+      {cursor && <button type="button" className="secondary-button" disabled={loading || hidden.pending} onClick={() => void loadMore()}>
+        {tr('加载更多已隐藏章节', 'Load more hidden chapters')}
+      </button>}
+      <button type="button" className="toolbar-button" disabled={hidden.pending} onClick={() => { setError(null); void hidden.refresh() }}>
+        {tr('重新加载已隐藏章节', 'Reload hidden chapters')}
+      </button>
     </div>
   </section>
 }

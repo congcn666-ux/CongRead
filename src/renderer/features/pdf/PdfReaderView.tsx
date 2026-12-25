@@ -1,4 +1,5 @@
 import { PdfLinkLayer } from './PdfLinkLayer'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import {
   forwardRef,
   useCallback,
@@ -206,6 +207,8 @@ function PdfPageSurface<V extends PdfViewportLike>({
     return () => { stale = true }
   }, [controller, pageIndex, scale])
 
+  const locale = useLocale()
+  const tr = useTr()
   const renderedWidth = state.cssWidth ?? width
   const renderedHeight = state.cssHeight ?? height
   const highlightedRuns = useMemo(
@@ -329,18 +332,18 @@ function PdfPageSurface<V extends PdfViewportLike>({
       )}
       {state.status === 'rendering' && (
         <div className="pdf-page-status" role="status">
-          正在渲染第 {pageIndex + 1} 页…
+          {locale === 'en' ? `Rendering page ${pageIndex + 1}…` : `正在渲染第 ${pageIndex + 1} 页…`}
         </div>
       )}
       {state.status === 'error' && (
         <div className="pdf-page-status pdf-page-status-error" role="alert">
-          <span>{state.error?.message ?? '页面渲染失败，请重试。'}</span>
+          <span>{state.error?.message ? localizeMessage(state.error.message, locale) : tr('页面渲染失败，请重试。', 'Page rendering failed. Please try again.')}</span>
           <button
             type="button"
             className="pdf-page-retry"
             onClick={() => controller.retryPage(pageIndex)}
           >
-            重试第 {pageIndex + 1} 页
+            {locale === 'en' ? `Retry page ${pageIndex + 1}` : `重试第 ${pageIndex + 1} 页`}
           </button>
         </div>
       )}
@@ -379,6 +382,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
   onDisplayModeChange,
   onTextLayerStateChange,
 }, ref) {
+  const locale = useLocale()
+  const tr = useTr()
   const pageCount = document && Number.isSafeInteger(document.numPages) && document.numPages > 0 ? document.numPages : 0
   const effectiveDpr = devicePixelRatio ?? (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
   const isInitialPageOutOfRange = Boolean(
@@ -831,7 +836,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     <div
       className="pdf-reader"
       role="region"
-      aria-label="PDF 阅读"
+      aria-label={tr('PDF 阅读', 'PDF reader')}
       data-book-id={bookId}
       data-content-hash={contentHash}
       data-display-mode={displayMode}
@@ -839,8 +844,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
       onKeyDown={handleKeyDown}
       tabIndex={0}
     >
-      <div className="pdf-toolbar" role="toolbar" aria-label="PDF 阅读控制">
-        <div className="pdf-toolbar-group" role="group" aria-label="显示模式">
+      <div className="pdf-toolbar" role="toolbar" aria-label={tr('PDF 阅读控制', 'PDF controls')}>
+        <div className="pdf-toolbar-group" role="group" aria-label={tr('显示模式', 'Display mode')}>
           <button
             type="button"
             className="pdf-tool-btn"
@@ -848,7 +853,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
             disabled={pageCount <= 0}
             onClick={() => setDisplayMode('single')}
           >
-            单页
+            {tr('单页', 'Single')}
           </button>
           <button
             type="button"
@@ -857,15 +862,15 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
             disabled={pageCount <= 0}
             onClick={() => setDisplayMode('continuous')}
           >
-            连续
+            {tr('连续', 'Continuous')}
           </button>
         </div>
 
-        <div className="pdf-toolbar-group" role="group" aria-label="缩放控制">
+        <div className="pdf-toolbar-group" role="group" aria-label={tr('缩放控制', 'Zoom controls')}>
           <button
             type="button"
             className="pdf-tool-btn"
-            aria-label="缩小"
+            aria-label={tr('缩小', 'Zoom out')}
             disabled={!canZoomOut}
             onClick={() => setCustomScale(stepPdfZoom(effectiveScale, 'out'))}
           >
@@ -873,7 +878,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
           </button>
           <select
             className="pdf-zoom-select"
-            aria-label="缩放比例"
+            aria-label={tr('缩放比例', 'Zoom level')}
             disabled={pageCount <= 0}
             value={presetValue}
             onChange={event => {
@@ -886,7 +891,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
               }
             }}
           >
-            <option value="fit-width">适合宽度（{formatPdfZoomPercent(effectiveScale)}）</option>
+            <option value="fit-width">{locale === 'en' ? `Fit width (${formatPdfZoomPercent(effectiveScale)})` : `适合宽度（${formatPdfZoomPercent(effectiveScale)}）`}</option>
             {presetValue === 'custom' && (
               <option value="custom">{formatPdfZoomPercent(effectiveScale)}</option>
             )}
@@ -899,7 +904,7 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
           <button
             type="button"
             className="pdf-tool-btn"
-            aria-label="放大"
+            aria-label={tr('放大', 'Zoom in')}
             disabled={!canZoomIn}
             onClick={() => setCustomScale(stepPdfZoom(effectiveScale, 'in'))}
           >
@@ -912,27 +917,27 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
             disabled={pageCount <= 0}
             onClick={() => setZoomMode('fit-width')}
           >
-            适合宽度
+            {tr('适合宽度', 'Fit width')}
           </button>
         </div>
 
-        <form className="pdf-toolbar-group pdf-page-nav" onSubmit={handlePageSubmit} aria-label="页码导航">
+        <form className="pdf-toolbar-group pdf-page-nav" onSubmit={handlePageSubmit} aria-label={tr('页码导航', 'Page navigation')}>
           <button
             type="button"
             className="pdf-tool-btn"
-            aria-label="上一页"
+            aria-label={tr('上一页', 'Previous page')}
             disabled={pageCount <= 0 || currentPageIndex <= 0}
             onClick={() => previousPage()}
           >
-            上一页
+            {tr('上一页', 'Prev')}
           </button>
           <label className="pdf-page-input-wrap">
-            <span className="pdf-sr-only">跳转页码</span>
+            <span className="pdf-sr-only">{tr('跳转页码', 'Go to page')}</span>
             <input
               type="text"
               inputMode="numeric"
               className="pdf-page-input"
-              aria-label="跳转页码"
+              aria-label={tr('跳转页码', 'Go to page')}
               aria-invalid={pageInputError !== null}
               disabled={pageCount <= 0}
               value={pageInput}
@@ -947,16 +952,18 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
             />
           </label>
           <span className="pdf-page-indicator" role="status" aria-live="polite" data-testid="pdf-page-indicator">
-            {pageCount > 0 ? `第 ${currentPageIndex + 1} / ${pageCount} 页` : '0 / 0 页'}
+            {pageCount > 0
+              ? (locale === 'en' ? `Page ${currentPageIndex + 1} / ${pageCount}` : `第 ${currentPageIndex + 1} / ${pageCount} 页`)
+              : (locale === 'en' ? '0 / 0' : '0 / 0 页')}
           </span>
           <button
             type="button"
             className="pdf-tool-btn"
-            aria-label="下一页"
+            aria-label={tr('下一页', 'Next page')}
             disabled={pageCount <= 0 || currentPageIndex >= pageCount - 1}
             onClick={() => nextPage()}
           >
-            下一页
+            {tr('下一页', 'Next')}
           </button>
         </form>
       </div>
@@ -970,8 +977,8 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
       {pageCount > 0 && (inferredScanned || currentHasText === false) && (
         <div className="pdf-scanned-banner" role="status" data-testid="pdf-scanned-notice">
           {inferredScanned
-            ? '扫描型 PDF：不包含可选择或可搜索的文字层（不提供 OCR）。'
-            : '当前页不包含可选择或可搜索的文字层（不提供 OCR）。'}
+            ? tr('扫描型 PDF：不包含可选择或可搜索的文字层（不提供 OCR）。', 'Scanned PDF: no selectable or searchable text layer (OCR is not provided).')
+            : tr('当前页不包含可选择或可搜索的文字层（不提供 OCR）。', 'This page has no selectable or searchable text layer (OCR is not provided).')}
         </div>
       )}
 
@@ -979,11 +986,11 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
         ref={scrollerRef}
         className="pdf-scroller"
         role="region"
-        aria-label="PDF 页面视图"
+        aria-label={tr('PDF 页面视图', 'PDF viewport')}
         onScroll={handleScroll}
       >
         {pageCount <= 0 || !controller || !document ? (
-          <div className="pdf-viewport-empty" role="status">暂无可显示的 PDF 页面。</div>
+          <div className="pdf-viewport-empty" role="status">{tr('暂无可显示的 PDF 页面。', 'No PDF pages to display.')}</div>
         ) : displayMode === 'single' ? (
           <div className="pdf-viewport pdf-viewport-single" style={{ padding: `${PDF_PAGE_GAP}px` }}>
             {windowPages.map(pageIndex => {

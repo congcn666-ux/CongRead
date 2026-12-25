@@ -15,23 +15,34 @@ import { DEFAULT_SHELF_QUERY, queryShelf, type ShelfQuery } from '../../shared/d
 import { ShelfFilters } from '../features/library/ShelfFilters'
 import type { Book } from '../../shared/models'
 import { sortBooksByRecent } from '../../shared/models'
-import { OrganizeDialog, statusLabels } from '../features/library/OrganizeDialog'
+import { OrganizeDialog } from '../features/library/OrganizeDialog'
 import { useShelf } from '../features/library/useShelf'
 import { useAppStore } from '../stores/app-store'
 import { ErrorBanner } from '../components/ErrorBanner'
+import { LanguageButton } from '../components/LanguageDialog'
 import { ThemeButton } from '../components/ThemeDialog'
 import { UpdateSettingsDialog } from '../features/updates/UpdateSettingsDialog'
+import { getBookStatusLabels, localizeMessage, useLocale, useTr, type ResolvedLocale } from '../i18n'
 
-function formatRecentTime(book: Book): string {
+function formatRecentTime(book: Book, locale: ResolvedLocale): string {
   const date = new Date(book.lastReadAt ?? book.importedAt)
   const today = new Date()
+  const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN'
   if (date.toDateString() === today.toDateString()) {
-    return `今天 ${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+    const time = date.toLocaleTimeString(intlLocale, { hour: '2-digit', minute: '2-digit' })
+    return locale === 'en' ? `Today ${time}` : `今天 ${time}`
   }
-  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+  return date.toLocaleDateString(intlLocale, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): void; active?: boolean }) {
+export function LibraryPage({ onOpenTheme, onOpenLanguage, active = true }: {
+  onOpenTheme(): void
+  onOpenLanguage?: () => void
+  active?: boolean
+}) {
+  const locale = useLocale()
+  const tr = useTr()
+  const statusLabels = getBookStatusLabels(locale)
   const { books, batch, loading, error, importBook, openBook, openBookWithTarget, deleteBook, setError, shelfFocusBookId } = useAppStore()
   const { data, failed, reload, setData } = useShelf(books)
   const [editing, setEditing] = useState<string | null>(null)
@@ -65,14 +76,14 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
     if (!active || showTrash || showStats || showSearch || editing || details || loading) return
     return window.congRead.onFileDrop(count => {
       if (count) void importBook('drop')
-      else setError('未收到本地文件，请拖入电子书或文件夹。')
+      else setError(locale === 'en' ? 'No local files received. Drop ebooks or folders to import.' : '未收到本地文件，请拖入电子书或文件夹。')
     })
-  }, [active, showTrash, showStats, showSearch, editing, details, loading, importBook, setError])
+  }, [active, showTrash, showStats, showSearch, editing, details, loading, importBook, setError, locale])
   useLayoutEffect(() => {
     if (!active || showTrash || showStats || showSearch || editing || details || !shelfFocusBookId) return
     const book = books.find(item => item.id === shelfFocusBookId)
     if (!book) return
-    const target = window.document.querySelector<HTMLButtonElement>(`[aria-label="打开《${CSS.escape(book.title)}》"]`)
+    const target = window.document.querySelector<HTMLButtonElement>(`[data-open-book-id="${CSS.escape(book.id)}"]`)
     target?.focus({ preventScroll: true })
     useAppStore.setState({ shelfFocusBookId: null })
   }, [active, books, details, editing, shelfFocusBookId, showSearch, showStats, showTrash])
@@ -121,7 +132,10 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
   }
 
   const confirmDelete = async (book: Book) => {
-    if (window.confirm(`从书架删除《${book.title}》？\n\n原始文件不会被删除。`)) {
+    const prompt = locale === 'en'
+      ? `Remove "${book.title}" from your library?\n\nYour original file will not be deleted.`
+      : `从书架删除《${book.title}》？\n\n原始文件不会被删除。`
+    if (window.confirm(prompt)) {
       const request = await deleteBook(book.id)
       if (request) setUndo({ title: book.title, request })
     }
@@ -129,15 +143,19 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
 
   const refreshShelf = async () => {
     const result = await window.congRead.listBooks().catch(() => null)
-    if (!result?.ok) throw new Error('书籍已恢复，书架刷新失败，请重新打开书架。')
+    if (!result?.ok) {
+      throw new Error(locale === 'en'
+        ? 'Book restored, but refreshing the library failed. Please reopen your library.'
+        : '书籍已恢复，书架刷新失败，请重新打开书架。')
+    }
     useAppStore.setState({ books: sortBooksByRecent(result.value), error: null })
   }
   const undoDelete = async () => {
     if (!undo || restoring) return
     setRestoring(true)
     const result = await window.congRead.library.restoreBook(undo.request).catch(() => null)
-    if (result?.ok) await refreshShelf().catch((error: Error) => setError(error.message))
-    else setError(result?.error.message ?? '撤销失败，请从回收站恢复。')
+    if (result?.ok) await refreshShelf().catch((err: Error) => setError(err.message))
+    else setError(result ? localizeMessage(result.error.message, locale) : tr('撤销失败，请从回收站恢复。', 'Undo failed. Restore the book from Trash.'))
     focusAfterUndo.current = document.activeElement === document.body || document.activeElement === undoButton.current
     setRestoring(false)
     setUndo(null)
@@ -146,14 +164,18 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
   const handleSelectSearchHit = async (hit: SearchHit): Promise<SearchHitSelectionResult> => {
     const result = await window.congRead.readBook(hit.bookId).catch(() => null)
     if (!result) {
-      return { ok: false, message: '无法打开该书籍，请稍后重试。' }
+      return { ok: false, message: tr('无法打开该书籍，请稍后重试。', 'Unable to open this book. Please try again later.') }
     }
     if (!result.ok) {
       if (result.error.code === 'BOOK_NOT_FOUND') {
         await refreshShelf().catch(() => undefined)
-        return { ok: false, message: '该书籍已被移入回收站或删除，搜索结果已失效。', refresh: true }
+        return {
+          ok: false,
+          message: tr('该书籍已被移入回收站或删除，搜索结果已失效。', 'This book was moved to Trash or deleted. Search results are outdated.'),
+          refresh: true,
+        }
       }
-      return { ok: false, message: result.error.message }
+      return { ok: false, message: localizeMessage(result.error.message, locale) }
     }
     const { text, highlight } = hit.snippet
     openBookWithTarget(result.value, {
@@ -170,7 +192,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
 
   if (showSearch) {
     return (
-      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+      <Suspense fallback={<main className="library-page" aria-busy="true">{tr('正在加载…', 'Loading…')}</main>}>
         <LibrarySearchPage
           books={books}
           onSelectHit={handleSelectSearchHit}
@@ -185,7 +207,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
 
   if (showTrash) {
     return (
-      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+      <Suspense fallback={<main className="library-page" aria-busy="true">{tr('正在加载…', 'Loading…')}</main>}>
         <TrashPage onRestored={refreshShelf} onBack={() => {
           setShowTrash(false)
           requestAnimationFrame(() => trashButton.current?.focus())
@@ -196,7 +218,7 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
 
   if (showStats) {
     return (
-      <Suspense fallback={<main className="library-page" aria-busy="true">正在加载…</main>}>
+      <Suspense fallback={<main className="library-page" aria-busy="true">{tr('正在加载…', 'Loading…')}</main>}>
         <ReadingStatsPage onBack={() => {
           setShowStats(false)
           requestAnimationFrame(() => statsButton.current?.focus())
@@ -220,25 +242,30 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
             </span>
             <h1>CongRead</h1>
           </div>
-          <p className="subtitle">回到文字里，接着上次的地方读。</p>
+          <p className="subtitle">{tr('回到文字里，接着上次的地方读。', 'Pick up right where you left off.')}</p>
         </div>
         <div className="library-actions">
           <div className="library-action-group">
             <button type="button" ref={searchButton} className="secondary-button" disabled={loading || restoring}
-              onClick={() => { setUndo(null); setShowSearch(true) }}>全库搜索</button>
-            <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>阅读统计</button>
+              onClick={() => { setUndo(null); setShowSearch(true) }}>{tr('全库搜索', 'Search')}</button>
+            <button type="button" ref={statsButton} className="secondary-button" onClick={() => setShowStats(true)}>
+              {tr('阅读统计', 'Stats')}
+            </button>
             <button type="button" ref={trashButton} className="secondary-button" disabled={loading || restoring}
-              onClick={() => { setUndo(null); setShowTrash(true) }}>回收站</button>
+              onClick={() => { setUndo(null); setShowTrash(true) }}>{tr('回收站', 'Trash')}</button>
           </div>
           <div className="library-action-group">
-            <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>导入文件夹</button>
+            <button className="secondary-button" type="button" onClick={() => void importBook('folder')} disabled={loading}>
+              {tr('导入文件夹', 'Folder')}
+            </button>
             <BackupDialog disabled={loading || restoring} onRestored={refreshShelf} />
             <ThemeButton className="secondary-button" disabled={loading} onOpen={onOpenTheme} />
+            {onOpenLanguage && <LanguageButton className="secondary-button" disabled={loading} onOpen={onOpenLanguage} />}
             <UpdateSettingsDialog />
           </div>
           {books.length > 0 && <button className="primary-button" type="button" onClick={() => void importBook()} disabled={loading}>
             <span aria-hidden="true">＋</span>
-            {loading ? '处理中…' : '导入电子书'}
+            {loading ? tr('处理中…', 'Importing…') : tr('导入电子书', 'Import')}
           </button>}
         </div>
       </header>
@@ -246,44 +273,54 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
       {batch && <BatchStatus key={batch.id} />}
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       {undo && <div className="trash-undo" role="status">
-        <span>《{undo.title}》已移入回收站</span>
+        <span>{locale === 'en' ? `"${undo.title}" moved to Trash` : `《${undo.title}》已移入回收站`}</span>
         <button className="secondary-button" ref={undoButton} type="button" disabled={restoring}
-          onClick={() => void undoDelete()}>{restoring ? '恢复中…' : '撤销删除'}</button>
+          onClick={() => void undoDelete()}>{restoring ? tr('恢复中…', 'Restoring…') : tr('撤销删除', 'Undo')}</button>
       </div>}
 
       {loading && books.length === 0 ? (
         <section className="empty-state" aria-busy="true">
-          <div className="book-mark" aria-hidden="true">读</div>
-          <h2>正在整理书架…</h2>
+          <div className="book-mark" aria-hidden="true">{tr('读', 'R')}</div>
+          <h2>{tr('正在整理书架…', 'Loading library…')}</h2>
         </section>
       ) : books.length === 0 ? (
         <section className="empty-state">
-          <div className="book-mark" aria-hidden="true">读</div>
-          <h2>书架还是空的</h2>
-          <p>导入本地 TXT、EPUB 或 PDF，安静地开始阅读。</p>
+          <div className="book-mark" aria-hidden="true">{tr('读', 'R')}</div>
+          <h2>{tr('书架还是空的', 'Your library is empty')}</h2>
+          <p>{tr('导入本地 TXT、EPUB 或 PDF，安静地开始阅读。', 'Import local TXT, EPUB, or PDF books for quiet offline reading.')}</p>
           <button className="primary-button" type="button" onClick={() => void importBook()}>
-            选择电子书
+            {tr('选择电子书', 'Choose Ebooks')}
           </button>
           <button className="sample-book" type="button" onClick={() => void importBook('sample')}>
-            添加离线示例《过桥的风》
+            {tr('添加离线示例《过桥的风》', 'Add offline sample book')}
           </button>
         </section>
       ) : (
-        <section aria-label="我的书架">
+        <section aria-label={tr('我的书架', 'My Library')}>
           <div className="section-heading">
-            <h2>我的书架</h2>
-            <span aria-live="polite">{visible.length === books.length ? '' : visible.length + ' / '}{books.length} 本</span>
+            <h2>{tr('我的书架', 'My Library')}</h2>
+            <span aria-live="polite">
+              {visible.length === books.length ? '' : visible.length + ' / '}
+              {locale === 'en' ? `${books.length} ${books.length === 1 ? 'book' : 'books'}` : `${books.length} 本`}
+            </span>
             {!selecting && <button className="secondary-button shelf-select-toggle" type="button"
-              onClick={() => setSelecting(true)}>选择</button>}
+              onClick={() => setSelecting(true)}>{tr('选择', 'Select')}</button>}
           </div>
-          {selecting && <div className="shelf-selection" role="group" aria-label="批量选择">
-            <span role="status" aria-label="选择状态">已选 {selectedIds.length} 本</span>
-            <button className="secondary-button" type="button" onClick={() => setSelectedIds(visible.map(book => book.id))}>全选当前结果</button>
-            <button className="secondary-button" type="button" onClick={stopSelecting}>取消选择</button>
+          {selecting && <div className="shelf-selection" role="group" aria-label={tr('批量选择', 'Batch selection')}>
+            <span role="status" aria-label={tr('选择状态', 'Selection status')}>
+              {locale === 'en' ? `${selectedIds.length} selected` : `已选 ${selectedIds.length} 本`}
+            </span>
+            <button className="secondary-button" type="button" onClick={() => setSelectedIds(visible.map(book => book.id))}>
+              {tr('全选当前结果', 'Select visible')}
+            </button>
+            <button className="secondary-button" type="button" onClick={stopSelecting}>{tr('取消选择', 'Done')}</button>
           </div>}
-          {failed && <div className="shelf-error" role="alert">未能读取书架分类。<button className="secondary-button" onClick={reload}>重试</button></div>}
+          {failed && <div className="shelf-error" role="alert">
+            {tr('未能读取书架分类。', 'Unable to load library filters.')}
+            <button className="secondary-button" onClick={reload}>{tr('重试', 'Retry')}</button>
+          </div>}
           {data && <ShelfFilters query={query} tags={data.tags} onChange={changeQuery} />}
-          {!visible.length && <p className="shelf-empty" role="status">没有符合条件的书籍</p>}
+          {!visible.length && <p className="shelf-empty" role="status">{tr('没有符合条件的书籍', 'No matching books')}</p>}
           <div className="book-grid">
             {visible.slice(0, limit).map(book => {
               const record = data?.books.get(book.id)
@@ -296,49 +333,59 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
                   <button
                     className="book-open"
                     type="button"
-                    aria-label={`打开《${book.title}》`}
+                    data-open-book-id={book.id}
+                    aria-label={locale === 'en' ? `Open "${book.title}"` : `打开《${book.title}》`}
                     onClick={() => openBook(book.id)}
                   >
                     <BookCover key={record?.coverAssetId ?? 'default'} book={book} assetId={record?.coverAssetId} />
                     <div className="book-details">
                       <h3>{book.title}</h3>
                       {record?.author && <p>{record.author}</p>}
-                      <p>{book.progress.percentage > 0 ? `已读 ${book.progress.percentage.toFixed(1)}%`
-                        : record && record.status !== 'unread' ? '阅读进度 0%' : '尚未开始'}</p>
-                      <div className="progress-track" aria-label={`阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
+                      <p>{book.progress.percentage > 0
+                        ? (locale === 'en' ? `${book.progress.percentage.toFixed(1)}% read` : `已读 ${book.progress.percentage.toFixed(1)}%`)
+                        : record && record.status !== 'unread'
+                          ? tr('阅读进度 0%', 'Progress 0%')
+                          : tr('尚未开始', 'Not started')}</p>
+                      <div className="progress-track" aria-label={locale === 'en'
+                        ? `Reading progress ${book.progress.percentage.toFixed(1)}%`
+                        : `阅读进度 ${book.progress.percentage.toFixed(1)}%`}>
                         <span style={{ width: `${book.progress.percentage}%` }} />
                       </div>
-                      <time dateTime={book.lastReadAt ?? book.importedAt}>{formatRecentTime(book)}</time>
+                      <time dateTime={book.lastReadAt ?? book.importedAt}>{formatRecentTime(book, locale)}</time>
                     </div>
                   </button>
                   {record && <div className="book-organization">
                     {selecting && <label className="book-select">
                       <input type="checkbox" checked={selectedIds.includes(book.id)}
-                        aria-label={`选择《${book.title}》`}
+                        aria-label={locale === 'en' ? `Select "${book.title}"` : `选择《${book.title}》`}
                         onChange={() => toggleSelected(book.id)} />
                     </label>}
                     <strong className="book-status-badge" data-status={record.status}>{statusLabels[record.status]}</strong>
-                    <span title={names}>{names || '无标签'}</span>
-                    <button type="button" className="toolbar-button" aria-label={'书籍信息《' + book.title + '》'}
-                      aria-haspopup="dialog" onClick={() => setDetails(book)}>书籍信息</button>
-                    <button type="button" className="toolbar-button" aria-label={'整理《' + book.title + '》'}
-                      aria-haspopup="dialog" onClick={() => setEditing(book.id)}>整理</button>
+                    <span title={names}>{names || tr('无标签', 'No tags')}</span>
+                    <button type="button" className="toolbar-button"
+                      aria-label={locale === 'en' ? `Book details for "${book.title}"` : '书籍信息《' + book.title + '》'}
+                      aria-haspopup="dialog" onClick={() => setDetails(book)}>{tr('书籍信息', 'Details')}</button>
+                    <button type="button" className="toolbar-button"
+                      aria-label={locale === 'en' ? `Organize "${book.title}"` : '整理《' + book.title + '》'}
+                      aria-haspopup="dialog" onClick={() => setEditing(book.id)}>{tr('整理', 'Organize')}</button>
                   </div>}
                   <button
                     className="delete-button"
                     disabled={restoring}
                     type="button"
                     onClick={() => void confirmDelete(book)}
-                    aria-label={`删除《${book.title}》`}
-                    title="从书架删除"
+                    aria-label={locale === 'en' ? `Delete "${book.title}"` : `删除《${book.title}》`}
+                    title={tr('从书架删除', 'Remove from library')}
                   >
-                    删除
+                    {tr('删除', 'Remove')}
                   </button>
                 </article>
               )
             })}
           </div>
-          {visible.length > limit && <button className="secondary-button shelf-more" onClick={() => setLimit(limit + 36)}>显示更多</button>}
+          {visible.length > limit && <button className="secondary-button shelf-more" onClick={() => setLimit(limit + 36)}>
+            {tr('显示更多', 'Show more')}
+          </button>}
           {data && current && <OrganizeDialog key={current.id} book={current} data={data} onChange={next => {
             setData(next)
             if (query.tags !== 'untagged' && query.tags.some(id => !next.tags.has(id))) {
@@ -353,7 +400,9 @@ export function LibraryPage({ onOpenTheme, active = true }: { onOpenTheme(): voi
         }))
         setDetails(null)
       }} />}
-      <footer className="privacy-note">书籍与阅读记录只保存在这台设备上</footer>
+      <footer className="privacy-note">
+        {tr('书籍与阅读记录只保存在这台设备上', 'Your books and reading records stay strictly on this device')}
+      </footer>
     </main>
   )
 }

@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import type { PdfLocator } from '../../../shared/locator'
 import { pdfError, readPdfSummary, type PdfError, type PdfSummary } from '../../../shared/pdf/inspection'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import { PdfReaderView, type PdfReaderViewHandle, type PdfResumeMismatch, type PdfSearchHighlight } from './PdfReaderView'
 import type { PdfDocumentLike } from './renderer'
 import './pdf-view.css'
@@ -91,10 +92,12 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
     }
   }, [bytes])
 
+  const locale = useLocale()
+  const tr = useTr()
   if (loading) {
     return (
       <div className="pdf-reader">
-        <div className="pdf-book-loading" role="status" aria-busy="true">正在加载 PDF 文档…</div>
+        <div className="pdf-book-loading" role="status" aria-busy="true">{tr('正在加载 PDF 文档…', 'Loading PDF document…')}</div>
       </div>
     )
   }
@@ -103,7 +106,7 @@ export const PdfBookView = forwardRef<PdfReaderViewHandle, PdfBookViewProps>(fun
     return (
       <div className="pdf-reader">
         <div className="pdf-viewport-empty" role="alert">
-          {loadError?.message ?? '无法打开 PDF 文档。'}
+          {loadError?.message ? localizeMessage(loadError.message, locale) : tr('无法打开 PDF 文档。', 'Unable to open PDF document.')}
         </div>
       </div>
     )

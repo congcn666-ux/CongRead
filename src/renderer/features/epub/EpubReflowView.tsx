@@ -12,6 +12,7 @@ import {
   type MouseEvent,
 } from 'react'
 import type { EpubRenderPayload, EpubRenderedChapter } from '../../../shared/epub'
+import { useLocale, useTr } from '../../i18n'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import { createEpubLocator, type EpubLocator } from '../../../shared/locator'
 import type { ReaderTypography } from '../../../shared/reader-typography'
@@ -316,6 +317,8 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
   { payload, typography, marks, onNavigateInternal, onVisibleLocatorChange },
   ref,
 ) {
+  const locale = useLocale()
+  const tr = useTr()
   const rootRef = useRef<HTMLDivElement>(null)
   const chapterRefs = useRef(new Map<number, HTMLElement>())
   const [noticeDismissed, setNoticeDismissed] = useState(false)
@@ -580,8 +583,10 @@ export const EpubReflowView = forwardRef<EpubReflowHandle, EpubReflowViewProps>(
       {combinedCss ? <style data-epub-scoped-css="true">{combinedCss}</style> : null}
       {totalMissingCount > 0 && !noticeDismissed ? (
         <div className="epub-resource-notice" role="status">
-          <span>本书有 {totalMissingCount} 项插图或样式资源缺失，其余正文可继续阅读。</span>
-          <button type="button" onClick={() => setNoticeDismissed(true)}>知道了</button>
+          <span>{locale === 'en'
+            ? `${totalMissingCount} embedded image or stylesheet resources are missing. You can keep reading the text.`
+            : `本书有 ${totalMissingCount} 项插图或样式资源缺失，其余正文可继续阅读。`}</span>
+          <button type="button" onClick={() => setNoticeDismissed(true)}>{tr('知道了', 'Dismiss')}</button>
         </div>
       ) : null}
       {payload.chapters.map(chapter => (

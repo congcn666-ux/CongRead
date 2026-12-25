@@ -76,7 +76,17 @@ import {
 } from '../shared/ipc'
 import { copyTaskSnapshot, isTaskId, type TaskSnapshot } from '../shared/domain'
 import { isUpdatePromptSnapshot, type UpdatePromptSnapshot } from '../shared/updates'
-import { isThemeMode, THEME_ARGUMENT, type ReaderSettingsUpdate, type SourceEncoding } from '../shared/models'
+import {
+  DEFAULT_LANGUAGE_MODE,
+  isLanguageMode,
+  isThemeMode,
+  LOCALE_ARGUMENT,
+  resolveLocale,
+  SYSTEM_LOCALE_ARGUMENT,
+  THEME_ARGUMENT,
+  type ReaderSettingsUpdate,
+  type SourceEncoding,
+} from '../shared/models'
 import type { BookPreferencesOverride } from '../shared/reader-preferences'
 import {
   isTaskSnapshotsEvent,
@@ -88,13 +98,23 @@ import {
 } from '../shared/validation'
 
 const theme = process.argv.find((arg) => arg.startsWith(THEME_ARGUMENT))?.slice(THEME_ARGUMENT.length)
-if (isThemeMode(theme) && theme !== 'system') {
-  // At document start the HTML parser may not have created <html> yet.
-  if (document.documentElement) document.documentElement.dataset.theme = theme
-  else {
+const localeArg = process.argv.find((arg) => arg.startsWith(LOCALE_ARGUMENT))?.slice(LOCALE_ARGUMENT.length)
+const systemLocaleArg = process.argv.find((arg) => arg.startsWith(SYSTEM_LOCALE_ARGUMENT))?.slice(SYSTEM_LOCALE_ARGUMENT.length)
+
+function applyStartupDocumentAttributes(root: HTMLElement): void {
+  if (isThemeMode(theme) && theme !== 'system') root.dataset.theme = theme
+  const language = isLanguageMode(localeArg) ? localeArg : DEFAULT_LANGUAGE_MODE
+  root.dataset.language = language
+  if (systemLocaleArg) root.dataset.systemLocale = systemLocaleArg
+  root.lang = resolveLocale(language, systemLocaleArg ?? navigator.language)
+}
+
+if (typeof document !== 'undefined') {
+  if (document.documentElement) applyStartupDocumentAttributes(document.documentElement)
+  else if (typeof MutationObserver !== 'undefined') {
     const observer = new MutationObserver(() => {
       if (!document.documentElement) return
-      document.documentElement.dataset.theme = theme
+      applyStartupDocumentAttributes(document.documentElement)
       observer.disconnect()
     })
     observer.observe(document, { childList: true })

@@ -421,7 +421,7 @@ function validateImportedData(
   FROM reading_progress ORDER BY book_id`).all()
   if (!jsonEqual(progress, expectedProgress)) return fail('VALIDATION_FAILED')
 
-  const { themeMode, readingMode, ...typography } = captured.discovery.settings
+  const { themeMode, readingMode, language: _language, ...typography } = captured.discovery.settings
   const expectedSettings = {
     schemaVersion: DEFAULT_READER_SETTINGS_RECORD.schemaVersion,
     theme: toStoredTheme(themeMode),

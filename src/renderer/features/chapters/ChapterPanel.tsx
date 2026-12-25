@@ -2,6 +2,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChapterItem } from '../../../shared/chapters/contracts'
 import { MAX_CHAPTER_PAGE_SIZE } from '../../../shared/chapters/contracts'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import { ChapterAnalysisStatus } from './ChapterAnalysisStatus'
 import { useChapterStatus } from './useChapterStatus'
 import { useCurrentChapter, type ChapterPositionSource } from './useCurrentChapter'
@@ -22,6 +23,8 @@ export function ChapterPanel(props: Props) {
 }
 
 function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose, onNavigate }: Props) {
+  const locale = useLocale()
+  const tr = useTr()
   const { status, loading: statusLoading, error: statusError, subscriptionError, checkVersion,
     refresh, cancel, cancelling, cancelError } = useChapterStatus(bookId)
   const [items, setItems] = useState<readonly ChapterItem[]>([])
@@ -65,7 +68,6 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
     if (directoryKey === null || (appliedDirectory.current === directoryKey && !forceReload.current)) return
     appliedDirectory.current = directoryKey
     forceReload.current = false
-    // Replacing virtual rows must not discard keyboard focus into the page body.
     if (listRef.current?.contains(document.activeElement)) closeRef.current?.focus()
     const token = ++generation.current
     ++navigation.current
@@ -79,13 +81,12 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
         const page = await window.congRead.chapters.page({ schemaVersion: 1, bookId,
           revision: facts.revision, cursor: null, pageSize: MAX_CHAPTER_PAGE_SIZE })
         if (token !== generation.current) return
-        if (!page.ok) { setError(page.error.message); return }
+        if (!page.ok) { setError(localizeMessage(page.error.message, locale)); return }
         setItems(page.value.items); setCursor(page.value.nextCursor)
-      } catch { if (token === generation.current) setError('无法加载目录，请重试。') }
+      } catch { if (token === generation.current) setError(locale === 'en' ? 'Unable to load table of contents. Please try again.' : '无法加载目录，请重试。') }
       finally { if (token === generation.current) { busy.current = false; setLoading(false); setLoadedGeneration(token) } }
     }
     void load()
-    // Status progress checks deliberately keep this effect's page request alive.
   }, [bookId, directoryKey, checkVersion])
 
   useEffect(() => {
@@ -106,10 +107,10 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
       if (token !== generation.current) return
       if (!page.ok) {
         if (page.error.code === 'CONFLICT') { refreshDirectory(); return }
-        setError(page.error.message); return
+        setError(localizeMessage(page.error.message, locale)); return
       }
       setItems((previous) => [...previous, ...page.value.items]); setCursor(page.value.nextCursor)
-    } catch { if (token === generation.current) setError('无法加载更多章节，请重试。') }
+    } catch { if (token === generation.current) setError(tr('无法加载更多章节，请重试。', 'Unable to load more chapters. Please try again.')) }
     finally { if (token === generation.current) { busy.current = false; setLoading(false) } }
   }
 
@@ -157,24 +158,33 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
       const message = await onNavigate(item, status.facts.revision, current)
       if (!current()) return
       if (message === 'conflict') { setJumping(false); refreshDirectory(); return }
-      setError(message)
-    } catch { if (current()) setError('无法跳转到该章节，请重试。') }
+      setError(message ? localizeMessage(message, locale) : null)
+    } catch { if (current()) setError(tr('无法跳转到该章节，请重试。', 'Unable to jump to this chapter. Please try again.')) }
     finally { if (current()) setJumping(false) }
   }
 
+  const cancelLabel = tr('取消章节分析', 'Cancel chapter analysis')
+
   return (
-    <nav className="chapter-panel" aria-label="书籍目录" id="book-chapters"
+    <nav className="chapter-panel" aria-label={tr('书籍目录', 'Table of contents')} id="book-chapters"
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
-      <div className="chapter-panel-heading"><h2>目录</h2>
-        <button ref={closeRef} className="toolbar-button" type="button" aria-label="关闭目录" onClick={onClose}>×</button>
+      <div className="chapter-panel-heading"><h2>{tr('目录', 'Contents')}</h2>
+        <button ref={closeRef} className="toolbar-button" type="button" aria-label={tr('关闭目录', 'Close contents')} onClick={onClose}>×</button>
       </div>
       {managing ? <HiddenChapterManager bookId={bookId} hidden={hidden} onClose={() => {
         setManaging(false); manageRef.current?.focus()
       }} /> : <>
-      {status?.facts.state === 'ready' && <p className="chapter-summary">共 {status.facts.visibleCount} 项</p>}
-      {status?.facts.state === 'ready' && positionSource && <p className="chapter-current" role="status" aria-label="当前章节">
-        {status.facts.visibleCount === 0 ? '当前书籍没有可用章节。' : currentChapter === undefined ? '正在确认当前章节…'
-          : currentChapter === null ? '当前位置：前言或章节之外' : `当前章节：${currentChapter.title}`}
+      {status?.facts.state === 'ready' && <p className="chapter-summary">
+        {locale === 'en' ? `${status.facts.visibleCount} chapters` : `共 ${status.facts.visibleCount} 项`}
+      </p>}
+      {status?.facts.state === 'ready' && positionSource && <p className="chapter-current" role="status" aria-label={tr('当前章节', 'Current chapter')}>
+        {status.facts.visibleCount === 0
+          ? tr('当前书籍没有可用章节。', 'No chapters available.')
+          : currentChapter === undefined
+            ? tr('正在确认当前章节…', 'Locating current chapter…')
+            : currentChapter === null
+              ? tr('当前位置：前言或章节之外', 'Current position: Preface or outside chapters')
+              : (locale === 'en' ? `Current: ${currentChapter.title}` : `当前章节：${currentChapter.title}`)}
       </p>}
       <div className="chapter-list-scroll" ref={listRef} data-testid="chapter-list-scroll" aria-busy={loading || statusLoading}
         onKeyDown={(event) => {
@@ -182,7 +192,7 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
           event.preventDefault()
           moveFocus(event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : focused + (event.key === 'ArrowDown' ? 1 : -1))
         }}>
-        <ol className="chapter-list" aria-label="章节" style={{ height: virtualizer.getTotalSize() }}>
+        <ol className="chapter-list" aria-label={tr('章节', 'Chapters')} style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((row) => {
             const item = items[row.index]
             return <li key={item.id} className="chapter-row" style={{ transform: `translateY(${row.start}px)` }}
@@ -192,7 +202,8 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
                 ref={(element) => { if (element) buttons.current.set(row.index, element); else buttons.current.delete(row.index) }}
                 tabIndex={focused === row.index || (focused === -1 && row.index === 0) ? 0 : -1}
                 onFocus={() => setFocused(row.index)} onClick={() => void navigate(item)}>{item.title}</button>
-              <button type="button" className="toolbar-button chapter-action" aria-label={`隐藏 ${item.title}`}
+              <button type="button" className="toolbar-button chapter-action"
+                aria-label={locale === 'en' ? `Hide ${item.title}` : `隐藏 ${item.title}`}
                 aria-disabled={hidden.pending || !contentMatches} tabIndex={focused === row.index || (focused === -1 && row.index === 0) ? 0 : -1}
                 onFocus={() => setFocused(row.index)} onClick={(event) => {
                   if (hidden.pending || !contentMatches || facts?.state !== 'ready') return
@@ -204,19 +215,23 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
                       pendingRemovalFocus.current = { index: row.index, generation: generation.current + 1 }; manageRef.current?.focus()
                     }
                   })
-                }}>隐藏</button>
+                }}>{tr('隐藏', 'Hide')}</button>
             </li>
           })}
         </ol>
-        {(statusLoading || (loading && status)) && <p className="chapter-message" role="status">正在加载目录…</p>}
-        {!loading && !error && status?.facts.state === 'ready' && status.facts.visibleCount === 0 && <p className="chapter-message">未识别到章节，可继续阅读正文。</p>}
+        {(statusLoading || (loading && status)) && <p className="chapter-message" role="status">{tr('正在加载目录…', 'Loading contents…')}</p>}
+        {!loading && !error && status?.facts.state === 'ready' && status.facts.visibleCount === 0 && (
+          <p className="chapter-message">{tr('未识别到章节，可继续阅读正文。', 'No chapters detected. You can keep reading.')}</p>
+        )}
       </div>
       </>}
       <div className="chapter-panel-footer">
         {identity && facts?.state !== 'unsupported' && <button ref={manageRef} type="button" className="toolbar-button" aria-expanded={managing}
-          onClick={() => setManaging(true)}>管理已隐藏章节</button>}
-        {!contentMatches && identity && facts && facts.state !== 'unsupported' && <p className="chapter-error" role="alert">书籍内容已变化，请关闭阅读器后重新打开。</p>}
-        {hidden.pending && <p className="chapter-message" role="status">正在更新章节…</p>}
+          onClick={() => setManaging(true)}>{tr('管理已隐藏章节', 'Manage hidden chapters')}</button>}
+        {!contentMatches && identity && facts && facts.state !== 'unsupported' && (
+          <p className="chapter-error" role="alert">{tr('书籍内容已变化，请关闭阅读器后重新打开。', 'Book content changed. Close and reopen the reader.')}</p>
+        )}
+        {hidden.pending && <p className="chapter-message" role="status">{tr('正在更新章节…', 'Updating chapters…')}</p>}
         {hidden.error && <p className="chapter-error" role="alert">{hidden.error}</p>}
         {hidden.notice && <p className="chapter-message" role="status">{hidden.notice}</p>}
         {hidden.undo && <button type="button" className="secondary-button" aria-disabled={hidden.pending}
@@ -225,23 +240,27 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
             void hidden.restore(hidden.undo, hidden.undo.revision, () => {
               if (document.activeElement?.getAttribute('data-chapter-undo') === 'true') manageRef.current?.focus()
             })
-          }} data-chapter-undo="true">撤销隐藏</button>}
+          }} data-chapter-undo="true">{tr('撤销隐藏', 'Undo hide')}</button>}
         {error && <p className="chapter-error" role="alert">{error}</p>}
         {statusError && <p className="chapter-error" role="alert">{statusError}</p>}
         {subscriptionError && <p className="chapter-error">{subscriptionError}</p>}
         {currentError && <p className="chapter-error">{currentError}</p>}
         {status && <ChapterAnalysisStatus facts={status.facts} task={status.task} cancelling={cancelling}
           cancelError={cancelError} onCancelUnavailable={focusClose} onCancel={() => {
-            if (document.activeElement?.getAttribute('aria-label') === '取消章节分析') focusClose()
+            if (document.activeElement?.getAttribute('aria-label') === cancelLabel) focusClose()
             void cancel()
           }} />}
-        {jumping && <p className="chapter-message" role="status">正在定位章节…</p>}
-        {!managing && currentChapter && <button type="button" className="toolbar-button" onClick={() => void navigate(currentChapter)}>跳转到当前章起点</button>}
-        {!managing && cursor && <button type="button" className="secondary-button" disabled={loading} onClick={() => void loadMore()}>加载更多章节</button>}
+        {jumping && <p className="chapter-message" role="status">{tr('正在定位章节…', 'Jumping to chapter…')}</p>}
+        {!managing && currentChapter && <button type="button" className="toolbar-button" onClick={() => void navigate(currentChapter)}>
+          {tr('跳转到当前章起点', 'Jump to chapter start')}
+        </button>}
+        {!managing && cursor && <button type="button" className="secondary-button" disabled={loading} onClick={() => void loadMore()}>
+          {tr('加载更多章节', 'Load more chapters')}
+        </button>}
         {!managing && !statusLoading && <button type="button" className="toolbar-button" onClick={() => {
           if (currentError) setCurrentRetry((version) => version + 1)
           if (error) refreshDirectory(); else refresh()
-        }}>重新加载目录</button>}
+        }}>{tr('重新加载目录', 'Reload contents')}</button>}
       </div>
     </nav>
   )

@@ -3,7 +3,13 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { handleSquirrelStartup } from './squirrel-startup'
 import { IPC_CHANNELS } from '../shared/ipc-contract'
-import { DEFAULT_THEME_MODE, THEME_ARGUMENT } from '../shared/models'
+import {
+  DEFAULT_LANGUAGE_MODE,
+  DEFAULT_THEME_MODE,
+  LOCALE_ARGUMENT,
+  SYSTEM_LOCALE_ARGUMENT,
+  THEME_ARGUMENT,
+} from '../shared/models'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { registerFullscreenIpc } from './ipc/register-fullscreen-ipc'
 import { registerTaskIpc } from './ipc/register-task-ipc'
@@ -97,9 +103,22 @@ function resolveAppIcon(): string | undefined {
   }, existsSync)
 }
 
+function resolveSystemLocale(): string {
+  if (process.env.CONGREAD_E2E_MODE === '1' && process.env.CONGREAD_SYSTEM_LOCALE?.trim()) {
+    return process.env.CONGREAD_SYSTEM_LOCALE.trim()
+  }
+  try {
+    const electronLocale = app.getLocale()
+    if (electronLocale?.trim()) return electronLocale.trim()
+  } catch { /* Fall back to Intl locale. */ }
+  return Intl.DateTimeFormat().resolvedOptions().locale || 'en-US'
+}
+
 async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: () => void): Promise<void> {
   const reader = await settings.get().catch(() => null)
   const theme = reader?.themeMode ?? DEFAULT_THEME_MODE
+  const language = reader?.language ?? DEFAULT_LANGUAGE_MODE
+  const systemLocale = resolveSystemLocale()
   const palette = theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme
   const canvas = { light: '#f4f3ef', sepia: '#ebe2ce', dark: '#15181a' }
   const rendererFile = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)
@@ -115,7 +134,11 @@ async function createWindow(settings: SettingsRepositoryContract, onFirstLoad?: 
     ...backgroundTestWindowOptions(),
     webPreferences: {
       ...backgroundTestWebPreferences(),
-      additionalArguments: [THEME_ARGUMENT + theme],
+      additionalArguments: [
+        THEME_ARGUMENT + theme,
+        LOCALE_ARGUMENT + language,
+        SYSTEM_LOCALE_ARGUMENT + systemLocale,
+      ],
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,

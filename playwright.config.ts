@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test'
 
+if (!process.env.CONGREAD_SYSTEM_LOCALE) {
+  process.env.CONGREAD_SYSTEM_LOCALE = 'zh-CN'
+}
+
 export default defineConfig({
   testDir: './tests/e2e',
   timeout: 30_000,

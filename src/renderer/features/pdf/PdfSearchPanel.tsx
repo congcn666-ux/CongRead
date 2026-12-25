@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { pdfError } from '../../../shared/pdf/inspection'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import type { PdfDocumentLike } from './renderer'
 import { searchPdfDocumentText, type PdfSearchHit, type PdfSearchResult } from './search'
 import { indexPdfDocumentText, type PdfDocumentTextIndex } from './text-layer'
@@ -31,6 +32,8 @@ export function PdfSearchPanel({
   onReturnOrigin,
   onClose,
 }: PdfSearchPanelProps) {
+  const locale = useLocale()
+  const tr = useTr()
   const [textIndex, setTextIndex] = useState<PdfDocumentTextIndex | null>(cachedIndex)
   const [indexing, setIndexing] = useState<boolean>(() => !cachedIndex && document !== null)
   const [progress, setProgress] = useState<{ completed: number; total: number } | null>(null)
@@ -120,7 +123,7 @@ export function PdfSearchPanel({
   const runSearch = (raw = value) => {
     const trimmed = raw.trim()
     if (!trimmed) {
-      setValidationError('请输入要查找的关键词。')
+      setValidationError(tr('请输入要查找的关键词。', 'Enter a keyword to search.'))
       setResult(null)
       setSelectedIndex(null)
       callbacksRef.current.onClearHighlight?.()
@@ -149,22 +152,28 @@ export function PdfSearchPanel({
     onClose()
   }
 
-  let statusMessage = '输入搜索词，在本书正文中查找。'
+  let statusMessage = tr('输入搜索词，在本书正文中查找。', 'Enter text to search inside this PDF.')
   if (scannedPdf) {
-    statusMessage = '此 PDF 为扫描件，没有文字层，无法搜索正文（不提供 OCR）。'
+    statusMessage = tr('此 PDF 为扫描件，没有文字层，无法搜索正文（不提供 OCR）。', 'This PDF is scanned and has no text layer to search (OCR is not provided).')
   } else if (indexError) {
-    statusMessage = indexError
+    statusMessage = localizeMessage(indexError, locale)
   } else if (!document && !textIndex) {
-    statusMessage = '正在等待 PDF 文档加载…'
+    statusMessage = tr('正在等待 PDF 文档加载…', 'Waiting for PDF document…')
   } else if (indexing) {
     statusMessage = progress && progress.total > 0
-      ? `正在提取 PDF 文字索引（${progress.completed} / ${progress.total} 页）…`
-      : '正在提取 PDF 文字索引…'
+      ? (locale === 'en'
+        ? `Extracting PDF text (${progress.completed} / ${progress.total} pages)…`
+        : `正在提取 PDF 文字索引（${progress.completed} / ${progress.total} 页）…`)
+      : tr('正在提取 PDF 文字索引…', 'Extracting PDF text…')
   } else if (validationError) {
     statusMessage = validationError
   } else if (result) {
     if (result.total === 0) {
-      statusMessage = '未找到匹配内容。'
+      statusMessage = tr('未找到匹配内容。', 'No matches found.')
+    } else if (locale === 'en') {
+      const position = selectedIndex === null ? 'not located yet' : `match ${selectedIndex + 1}`
+      const truncatedNote = result.truncated ? ` (showing first ${result.hits.length})` : ''
+      statusMessage = `${result.total} matches (${position}).${truncatedNote}`
     } else {
       const position = selectedIndex === null ? '尚未定位' : `当前第 ${selectedIndex + 1} 处`
       const truncatedNote = result.truncated ? `（仅显示前 ${result.hits.length} 项）` : ''
@@ -178,7 +187,7 @@ export function PdfSearchPanel({
     <aside
       className="book-search-panel"
       role="region"
-      aria-label="书内搜索"
+      aria-label={tr('书内搜索', 'Search in book')}
       id="book-search"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -189,14 +198,14 @@ export function PdfSearchPanel({
       }}
     >
       <div className="book-search-heading">
-        <h2>书内搜索</h2>
-        <button ref={closeRef} className="toolbar-button" type="button" aria-label="关闭搜索" onClick={close}>
+        <h2>{tr('书内搜索', 'Search in Book')}</h2>
+        <button ref={closeRef} className="toolbar-button" type="button" aria-label={tr('关闭搜索', 'Close search')} onClick={close}>
           ×
         </button>
       </div>
       {!scannedPdf && (
         <form className="book-search-form" onSubmit={handleSubmit}>
-          <label htmlFor="book-search-input">搜索正文</label>
+          <label htmlFor="book-search-input">{tr('搜索正文', 'Find in text')}</label>
           <div className="book-search-input-row">
             <input
               ref={inputRef}
@@ -222,7 +231,7 @@ export function PdfSearchPanel({
               }}
             />
             <button type="submit" className="secondary-button" disabled={!textIndex || indexing}>
-              查找
+              {tr('查找', 'Find')}
             </button>
           </div>
         </form>
@@ -230,56 +239,46 @@ export function PdfSearchPanel({
       <p
         className={'book-search-status' + (isError ? ' book-search-error' : '')}
         role="status"
-        aria-label="搜索状态"
+        aria-label={tr('搜索状态', 'Search status')}
         aria-atomic="true"
         id="book-search-status"
       >
         {statusMessage}
       </p>
       {indexError && (
-        <button
-          className="secondary-button book-search-retry"
-          type="button"
-          onClick={() => setRetryToken(token => token + 1)}
-        >
-          重新提取文字
+        <button className="secondary-button book-search-retry" type="button" onClick={() => setRetryToken(token => token + 1)}>
+          {tr('重新提取文字', 'Retry text extraction')}
         </button>
       )}
       {canReturnOrigin && onReturnOrigin && (
         <button className="secondary-button book-search-return" type="button" onClick={onReturnOrigin}>
-          返回原位置
+          {tr('返回原位置', 'Return to previous position')}
         </button>
       )}
       {!!result?.hits.length && (
         <>
           <div className="book-search-navigation">
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => selectHit((selectedIndex ?? 0) - 1)}
-            >
-              上一项
+            <button className="secondary-button" type="button" onClick={() => selectHit((selectedIndex ?? 0) - 1)}>
+              {tr('上一项', 'Previous')}
             </button>
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => selectHit((selectedIndex ?? -1) + 1)}
-            >
-              下一项
+            <button className="secondary-button" type="button" onClick={() => selectHit((selectedIndex ?? -1) + 1)}>
+              {tr('下一项', 'Next')}
             </button>
           </div>
-          <ol ref={listRef} className="book-search-snippets" aria-label="搜索结果">
+          <ol ref={listRef} className="book-search-snippets" aria-label={tr('搜索结果', 'Search results')}>
             {result.hits.map((hit, idx) => (
               <li key={hit.id}>
                 <button
                   className="book-search-hit"
                   type="button"
                   aria-current={selectedIndex === idx ? 'location' : undefined}
-                  aria-label={`第${idx + 1}处匹配（第 ${hit.pageIndex + 1} 页）：${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`}
+                  aria-label={locale === 'en'
+                    ? `Match ${idx + 1} (Page ${hit.pageIndex + 1}): ${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`
+                    : `第${idx + 1}处匹配（第 ${hit.pageIndex + 1} 页）：${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`}
                   onClick={() => selectHit(idx)}
                 >
                   <span className="book-search-number" aria-hidden="true">
-                    {idx + 1}. 第 {hit.pageIndex + 1} 页
+                    {locale === 'en' ? `${idx + 1}. p. ${hit.pageIndex + 1}` : `${idx + 1}. 第 ${hit.pageIndex + 1} 页`}
                   </span>{' '}
                   {hit.snippet.before}
                   <mark>{hit.snippet.match}</mark>

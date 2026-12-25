@@ -10,8 +10,18 @@ if (process.platform === 'win32') {
   process.env.TMP = canonicalTemp
 }
 
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.systemLocale = 'zh-CN'
+  document.documentElement.lang = 'zh-CN'
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  if (typeof document !== 'undefined') {
+    delete document.documentElement.dataset.language
+    document.documentElement.dataset.systemLocale = 'zh-CN'
+    document.documentElement.lang = 'zh-CN'
+  }
 })
 

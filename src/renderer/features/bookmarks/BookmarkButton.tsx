@@ -1,13 +1,7 @@
 import { useState } from 'react'
 import { LOCATOR_SCHEMA_VERSION, type EpubLocator, type Locator } from '../../../shared/locator/types'
+import { useTr } from '../../i18n'
 import type { ChapterPositionSource } from '../chapters/useCurrentChapter'
-
-const statusText = {
-  idle: '',
-  saving: '正在添加…',
-  added: '已添加书签',
-  failed: '添加失败，请重试',
-}
 
 export function BookmarkButton({
   positionSource,
@@ -20,7 +14,14 @@ export function BookmarkButton({
   getCustomBookmark?: () => { readonly locator: Locator; readonly quote: string | null } | null
   onAdded(): void
 }) {
-  const [status, setStatus] = useState<keyof typeof statusText>('idle')
+  const tr = useTr()
+  const [status, setStatus] = useState<'idle' | 'saving' | 'added' | 'failed'>('idle')
+  const statusText = {
+    idle: '',
+    saving: tr('正在添加…', 'Adding…'),
+    added: tr('已添加书签', 'Bookmark added'),
+    failed: tr('添加失败，请重试', 'Failed to add bookmark'),
+  }
 
   const addBookmark = async () => {
     if (status === 'saving') return
@@ -51,8 +52,8 @@ export function BookmarkButton({
   return (
     <div className="bookmark-control">
       <button className="toolbar-button bookmark-trigger" type="button" aria-disabled={status === 'saving' || undefined}
-        onClick={() => void addBookmark()}>添加书签</button>
-      <span className="bookmark-status" role="status" aria-label="书签状态">{statusText[status]}</span>
+        onClick={() => void addBookmark()}>{tr('添加书签', 'Add Bookmark')}</button>
+      <span className="bookmark-status" role="status" aria-label={tr('书签状态', 'Bookmark status')}>{statusText[status]}</span>
     </div>
   )
 }

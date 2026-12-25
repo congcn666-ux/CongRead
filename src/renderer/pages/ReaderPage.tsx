@@ -33,6 +33,7 @@ import { useReadingActivity } from '../features/reading-stats/useReadingActivity
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
 import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
+import { useLocale, useTr } from '../i18n'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
 import { TypographyPanel } from '../features/typography/TypographyPanel'
 import { resolveTypographyDraft, type TypographyDraft } from '../features/typography/typography-draft'
@@ -81,9 +82,12 @@ function visibleLineOffset(scroll: HTMLElement, index: number): number | null {
 }
 
 export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpenTheme(): void; ref?: Ref<ReaderViewHandle> }) {
+  const locale = useLocale()
+  const tr = useTr()
   const {
     selectedBookId,
     themeMode,
+    language,
     fontFamily,
     fontSize,
     lineHeight,
@@ -107,6 +111,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
     selectedBookId: state.selectedBookId,
     readerReturn: state.readerReturn,
     themeMode: state.themeMode,
+    language: state.language,
     fontFamily: state.fontFamily,
     fontSize: state.fontSize,
     lineHeight: state.lineHeight,
@@ -177,7 +182,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   const currentBookOverride = selectedBookId ? (bookPreferences[selectedBookId] ?? null) : null
   const hasBookOverride = hasBookPreferencesOverride(currentBookOverride)
   const effectivePreferences = resolveEffectiveReaderPreferences(
-    { ...globalTypography, themeMode, readingMode },
+    { ...globalTypography, themeMode, readingMode, language },
     currentBookOverride,
   )
   const effectiveTypography = {
@@ -196,7 +201,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       ? { ...effectiveTypography, ...typographyForm.changes }
       : {
           ...resolveEffectiveReaderPreferences(
-            { ...globalTypography, ...typographyForm.changes, themeMode, readingMode },
+            { ...globalTypography, ...typographyForm.changes, themeMode, readingMode, language },
             currentBookOverride,
           ),
         })
@@ -1114,19 +1119,19 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
   }
 
   if (loading || (content && content.book.id !== selectedBookId)) {
-    return <main className="reader-loading" aria-busy="true">正在打开书籍…</main>
+    return <main className="reader-loading" aria-busy="true">{tr('正在打开书籍…', 'Opening book…')}</main>
   }
 
   if (!content) {
-    const heading = openError?.code === 'DRM_NOT_SUPPORTED' ? '暂不支持加密书籍'
-      : openError?.code === 'DECODE_FAILED' ? '书籍文件已损坏'
-      : openError?.code === 'UNSUPPORTED_FILE' ? '暂不支持该格式'
-      : '无法打开书籍'
+    const heading = openError?.code === 'DRM_NOT_SUPPORTED' ? tr('暂不支持加密书籍', 'DRM-protected books are not supported')
+      : openError?.code === 'DECODE_FAILED' ? tr('书籍文件已损坏', 'Book file is corrupted')
+      : openError?.code === 'UNSUPPORTED_FILE' ? tr('暂不支持该格式', 'Unsupported file format')
+      : tr('无法打开书籍', 'Unable to open book')
     return (
       <main className="reader-loading">
         <h2>{heading}</h2>
-        <ErrorBanner message={error ?? openError?.message ?? '无法打开书籍。'} onDismiss={() => setError(null)} />
-        <button className="secondary-button" type="button" onClick={() => void returnToLibrary()}>返回书架</button>
+        <ErrorBanner message={error ?? openError?.message ?? tr('无法打开书籍。', 'Unable to open book.')} onDismiss={() => setError(null)} />
+        <button className="secondary-button" type="button" onClick={() => void returnToLibrary()}>{tr('返回书架', 'Back to Library')}</button>
       </main>
     )
   }
@@ -1162,7 +1167,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         <div
           className="reading-progress-track"
           role="progressbar"
-          aria-label="阅读进度"
+          aria-label={tr('阅读进度', 'Reading progress')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={readingPercentage}
@@ -1171,16 +1176,16 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           <span style={{ width: `${readingPercentage}%` }} />
         </div>
         <div className="reader-navigation"><button className="toolbar-button back-button" type="button" onClick={() => void leaveReader()}>
-          <span aria-hidden="true">←</span> {readerReturn === 'search' ? '搜索结果' : '书架'}
+          <span aria-hidden="true">←</span> {readerReturn === 'search' ? tr('搜索结果', 'Results') : tr('书架', 'Library')}
         </button>
         <button ref={chapterTriggerRef} className="toolbar-button chapter-trigger" type="button" aria-expanded={chaptersOpen}
-          aria-controls="book-chapters" onClick={() => togglePanel('chapters')}>目录</button>
+          aria-controls="book-chapters" onClick={() => togglePanel('chapters')}>{tr('目录', 'Contents')}</button>
         <button ref={searchTriggerRef} className="toolbar-button search-trigger" type="button" aria-expanded={searchOpen}
-          aria-controls="book-search" onClick={() => togglePanel('search')}>搜索</button>
+          aria-controls="book-search" onClick={() => togglePanel('search')}>{tr('搜索', 'Search')}</button>
         <button ref={bookmarkTriggerRef} className="toolbar-button bookmark-trigger" type="button" aria-expanded={bookmarksOpen}
-          aria-controls="book-bookmarks" onClick={() => togglePanel('bookmarks')}>书签</button>
+          aria-controls="book-bookmarks" onClick={() => togglePanel('bookmarks')}>{tr('书签', 'Bookmarks')}</button>
         <button ref={annotationTrigger} className="toolbar-button annotation-trigger" aria-expanded={panel === 'annotations'}
-          aria-controls="book-annotations" onClick={() => togglePanel('annotations')}>批注</button>
+          aria-controls="book-annotations" onClick={() => togglePanel('annotations')}>{tr('批注', 'Notes')}</button>
         <BookmarkButton key={`${content.book.id}:${content.book.contentHash}`} positionSource={chapterPositionSource}
           getEpubBookmark={content.epub ? () => {
             const locator = pendingEpubLocatorRef.current
@@ -1197,9 +1202,10 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         <h1 title={content.book.title}>{content.book.title}</h1>
         <div className="reader-tools">
           <button ref={immersiveTrigger} className="toolbar-button immersive-trigger" type="button"
-            title="沉浸阅读" onClick={toggleImmersive}>沉浸</button>
+            title={tr('沉浸阅读', 'Immersive reading')} onClick={toggleImmersive}>{tr('沉浸', 'Focus')}</button>
           <button className="toolbar-button fullscreen-trigger" type="button"
-            aria-label={fullscreen ? '退出全屏' : '进入全屏'} title={fullscreen ? '退出全屏' : '进入全屏'}
+            aria-label={fullscreen ? tr('退出全屏', 'Exit fullscreen') : tr('进入全屏', 'Enter fullscreen')}
+            title={fullscreen ? tr('退出全屏', 'Exit fullscreen') : tr('进入全屏', 'Enter fullscreen')}
             onClick={() => window.congRead.toggleFullscreen()}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor"
               strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1211,12 +1217,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           <ThemeButton className="toolbar-button theme-trigger" onOpen={onOpenTheme} />
           <button ref={typographyTriggerRef} className="toolbar-button typography-trigger" type="button"
             aria-expanded={panel === 'typography'} aria-controls="reader-typography"
-            onClick={() => panel === 'typography' ? closeTypography() : openPanel('typography')}>排版</button>
-          <div className="font-controls" aria-label="字号设置">
+            onClick={() => panel === 'typography' ? closeTypography() : openPanel('typography')}>{tr('排版', 'Type')}</button>
+          <div className="font-controls" aria-label={tr('字号设置', 'Font size')}>
             <button
               className="toolbar-button font-small"
               type="button"
-              aria-label="减小字号"
+              aria-label={tr('减小字号', 'Decrease font size')}
               disabled={Boolean(typographyForm) || effectiveTypography.fontSize <= MIN_FONT_SIZE}
               onClick={() => changeSize(-2)}
             >A</button>
@@ -1224,13 +1230,13 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
             <button
               className="toolbar-button font-large"
               type="button"
-              aria-label="增大字号"
+              aria-label={tr('增大字号', 'Increase font size')}
               disabled={Boolean(typographyForm) || effectiveTypography.fontSize >= MAX_FONT_SIZE}
               onClick={() => changeSize(2)}
             >A</button>
           </div>
           <button type="button" className="toolbar-button shortcut-trigger" aria-haspopup="dialog"
-            aria-controls="reader-shortcuts" aria-label="快捷键说明" title="快捷键说明"
+            aria-controls="reader-shortcuts" aria-label={tr('快捷键说明', 'Keyboard shortcuts')} title={tr('快捷键说明', 'Keyboard shortcuts')}
             onClick={() => shortcuts.current?.showModal()}>
             <svg width="21" height="16" viewBox="0 0 21 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <rect x="1" y="1" width="19" height="14" rx="2.5" />
@@ -1241,7 +1247,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
         </div>
       </header>
       {immersive && <button type="button" className="toolbar-button toolbar-recall" onClick={toggleImmersive}
-        aria-label="退出沉浸，显示工具栏" title="显示工具栏">
+        aria-label={tr('退出沉浸，显示工具栏', 'Exit immersive mode and show toolbar')} title={tr('显示工具栏', 'Show toolbar')}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
           <path d="M2 3h12M3 7l5 5 5-5" />
         </svg>
@@ -1251,20 +1257,20 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       {resumeMismatch && resumeBannerVisible && (
         <div className="resume-mismatch-banner" data-testid="resume-mismatch-banner" role="alert">
           <div className="resume-mismatch-copy">
-            <strong>无法回到上次阅读位置，已保留原记录，暂不自动覆盖。</strong>
+            <strong>{tr('无法回到上次阅读位置，已保留原记录，暂不自动覆盖。', 'Unable to restore your last reading position. The saved record is preserved.')}</strong>
             <span>
               {resumeMismatch.savedSummary}
-              {resumeMismatch.savedQuote ? ` · 原句：“${resumeMismatch.savedQuote}”` : ''}
+              {resumeMismatch.savedQuote ? (locale === 'en' ? ` · Quote: "${resumeMismatch.savedQuote}"` : ` · 原句：“${resumeMismatch.savedQuote}”`) : ''}
             </span>
           </div>
           <div className="resume-mismatch-actions">
-            <button type="button" className="secondary-button" onClick={() => openPanel('chapters')}>打开目录</button>
-            <button type="button" className="secondary-button" onClick={() => openPanel('search')}>搜索正文</button>
-            <button type="button" className="primary-button" onClick={adoptCurrentPosition}>从当前位置继续</button>
+            <button type="button" className="secondary-button" onClick={() => openPanel('chapters')}>{tr('打开目录', 'Open Contents')}</button>
+            <button type="button" className="secondary-button" onClick={() => openPanel('search')}>{tr('搜索正文', 'Search Book')}</button>
+            <button type="button" className="primary-button" onClick={adoptCurrentPosition}>{tr('从当前位置继续', 'Continue from here')}</button>
             <button type="button" className="toolbar-button" onClick={() => {
               setResumeBannerVisible(false)
               focusReadingSurface()
-            }}>暂不覆盖</button>
+            }}>{tr('暂不覆盖', 'Keep saved')}</button>
           </div>
         </div>
       )}
@@ -1402,7 +1408,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           '--paged-bottom-clip': `${pagination.bottomClipPx}px`,
           '--paged-viewport-height': `${pagination.viewportHeightPx || 600}px`,
         } as CSSProperties) : undefined}
-        aria-label="阅读正文"
+        aria-label={tr('阅读正文', 'Reading content')}
         onWheel={(event) => {
           if (!isPaged) return manualInput(event)
           if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
@@ -1490,10 +1496,12 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
       {isPaged && pagination.snapshot && (
         <footer className="reader-page-footer" data-testid="reader-page-footer" role="status" aria-live="polite">
           <button type="button" disabled={pagination.snapshot.calculating || pagination.snapshot.atStart}
-            onClick={() => turnPage(-1)}>上一页</button>
-          <span>第 {pagination.snapshot.currentPage} / {pagination.snapshot.totalPages} 页</span>
+            onClick={() => turnPage(-1)}>{tr('上一页', 'Prev')}</button>
+          <span>{locale === 'en'
+            ? `Page ${pagination.snapshot.currentPage} / ${pagination.snapshot.totalPages}`
+            : `第 ${pagination.snapshot.currentPage} / ${pagination.snapshot.totalPages} 页`}</span>
           <button type="button" disabled={pagination.snapshot.calculating || pagination.snapshot.atEnd}
-            onClick={() => turnPage(1)}>下一页</button>
+            onClick={() => turnPage(1)}>{tr('下一页', 'Next')}</button>
         </footer>
       )}
       </>

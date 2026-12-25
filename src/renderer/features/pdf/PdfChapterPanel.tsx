@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { PdfLocator } from '../../../shared/locator'
 import type { PdfOutlineItem } from '../../../shared/pdf/inspection'
+import { useLocale, useTr } from '../../i18n'
 
 interface FlatOutlineEntry {
   readonly key: string
@@ -44,6 +45,8 @@ export function PdfChapterPanel({
   onNavigate,
   onClose,
 }: PdfChapterPanelProps) {
+  const locale = useLocale()
+  const tr = useTr()
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -70,7 +73,7 @@ export function PdfChapterPanel({
     <aside
       id="book-chapters"
       role="region"
-      aria-label="目录"
+      aria-label={tr('目录', 'Contents')}
       className="book-search-panel chapter-panel"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -80,36 +83,33 @@ export function PdfChapterPanel({
       }}
     >
       <div className="book-search-heading">
-        <h2>目录</h2>
+        <h2>{tr('目录', 'Contents')}</h2>
         <button
           ref={closeRef}
           className="toolbar-button"
           type="button"
-          aria-label="关闭目录"
+          aria-label={tr('关闭目录', 'Close contents')}
           onClick={onClose}
         >
           ×
         </button>
       </div>
       {loading ? (
-        <p className="book-search-status" role="status">正在读取目录…</p>
+        <p className="book-search-status" role="status">{tr('正在读取目录…', 'Loading contents…')}</p>
       ) : flatItems.length === 0 ? (
-        <p className="book-search-status" role="status">本书未提供目录。</p>
+        <p className="book-search-status" role="status">{tr('本书未提供目录。', 'This PDF does not include an outline.')}</p>
       ) : (
         <>
           {truncated && (
-            <p className="book-search-status" role="status">目录条目过多，仅显示前部分内容。</p>
+            <p className="book-search-status" role="status">{tr('目录条目过多，仅显示前部分内容。', 'Outline truncated due to length.')}</p>
           )}
-          <ol className="book-search-snippets chapter-list" aria-label="章节目录">
+          <ol className="book-search-snippets chapter-list" aria-label={tr('章节目录', 'Table of contents')}>
             {flatItems.map((entry) => {
               const indent = `${12 + Math.min(entry.level, 5) * 16}px`
               if (!entry.locator) {
                 return (
                   <li key={entry.key}>
-                    <span
-                      className="chapter-item pdf-outline-group"
-                      style={{ paddingLeft: indent }}
-                    >
+                    <span className="chapter-item pdf-outline-group" style={{ paddingLeft: indent }}>
                       {entry.title}
                     </span>
                   </li>
@@ -127,7 +127,9 @@ export function PdfChapterPanel({
                     onClick={() => onNavigate(target)}
                   >
                     <span className="pdf-outline-title">{entry.title}</span>
-                    <span className="pdf-outline-page">第 {target.pageIndex + 1} 页</span>
+                    <span className="pdf-outline-page">
+                      {locale === 'en' ? `p. ${target.pageIndex + 1}` : `第 ${target.pageIndex + 1} 页`}
+                    </span>
                   </button>
                 </li>
               )

@@ -85,6 +85,7 @@ describe('首版数据库结构', () => {
       { version: 5, name: 'update_check_on_startup' },
       { version: 6, name: 'shelf_pagination_indexes' },
       { version: 7, name: 'book_preferences_overrides' },
+      { version: 8, name: 'language_preference' },
     ])
   })
 

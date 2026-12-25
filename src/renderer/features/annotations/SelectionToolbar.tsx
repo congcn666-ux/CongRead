@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BookContent, TextBlock } from '../../../shared/models'
 import type { AnnotationMarkKind } from '../../../shared/ipc/contracts'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import { captureAnnotationSelection, capturePdfAnnotationSelection, type AnnotationSelection } from './selection'
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
 }
 
 export function SelectionToolbar({ scrollRef, stageRef, content, blocks, onCreated }: Props) {
+  const locale = useLocale()
+  const tr = useTr()
   const [target, setTarget] = useState<{ selection: AnnotationSelection | 'too-long', rect: DOMRect } | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -111,13 +114,13 @@ export function SelectionToolbar({ scrollRef, stageRef, content, blocks, onCreat
     setError('')
     try {
       const result = await window.congRead.annotations.create({ ...target.selection, kind, note })
-      if (!result.ok) return setError(result.error.message)
+      if (!result.ok) return setError(localizeMessage(result.error.message, locale))
       if (group.current?.isConnected) {
         onCreated()
         dismiss()
       }
     } catch {
-      setError('批注未保存，请重试')
+      setError(tr('批注未保存，请重试', 'Annotation could not be saved. Try again.'))
     } finally {
       setSaving(false)
     }
@@ -127,27 +130,29 @@ export function SelectionToolbar({ scrollRef, stageRef, content, blocks, onCreat
   const { rect, selection } = target
   const above = rect.top > 80
   return <>
-    <div ref={group} role="group" aria-label="选区批注" className="selection-toolbar"
+    <div ref={group} role="group" aria-label={tr('选区批注', 'Selection annotations')} className="selection-toolbar"
       style={{ left: Math.max(124, Math.min(innerWidth - 124, rect.left + rect.width / 2)), top: above ? rect.top - 8 : Math.min(innerHeight - 80, rect.bottom + 8),
         transform: above ? 'translate(-50%, -100%)' : 'translateX(-50%)' }}
       onPointerDown={event => event.preventDefault()}>
-      {selection === 'too-long' ? <span role="status">请选择不超过 {MAX_TEXT_SNIPPET_LENGTH} 个字符</span> : <>
-        <button disabled={saving} onClick={() => void save('highlight')}>高亮</button>
-        <button disabled={saving} onClick={() => void save('underline')}>下划线</button>
-        <button disabled={saving} onClick={() => { setError(''); setNote('') }}>写笔记</button>
+      {selection === 'too-long' ? <span role="status">
+        {locale === 'en' ? `Select up to ${MAX_TEXT_SNIPPET_LENGTH} characters` : `请选择不超过 ${MAX_TEXT_SNIPPET_LENGTH} 个字符`}
+      </span> : <>
+        <button disabled={saving} onClick={() => void save('highlight')}>{tr('高亮', 'Highlight')}</button>
+        <button disabled={saving} onClick={() => void save('underline')}>{tr('下划线', 'Underline')}</button>
+        <button disabled={saving} onClick={() => { setError(''); setNote('') }}>{tr('写笔记', 'Add Note')}</button>
         {!editing && error && <span role="alert">{error}</span>}
       </>}
     </div>
     {selection !== 'too-long' && editing && <dialog ref={dialog} className="theme-dialog annotation-note"
-      aria-label="写笔记" onCancel={event => { event.preventDefault(); if (!saving) dismiss() }}>
-      <h2>写笔记</h2>
+      aria-label={tr('写笔记', 'Add Note')} onCancel={event => { event.preventDefault(); if (!saving) dismiss() }}>
+      <h2>{tr('写笔记', 'Add Note')}</h2>
       <blockquote>{selection.quote}</blockquote>
-      <textarea aria-label="笔记内容" placeholder="记录你的想法" value={note} disabled={saving}
+      <textarea aria-label={tr('笔记内容', 'Note text')} placeholder={tr('记录你的想法', 'Write your note')} value={note} disabled={saving}
         maxLength={MAX_TEXT_SNIPPET_LENGTH} onChange={event => setNote(event.target.value)} />
       {error && <p role="alert">{error}</p>}
       <div className="theme-dialog-actions">
-        <button className="secondary-button" disabled={saving} onClick={dismiss}>取消</button>
-        <button className="primary-button" disabled={!note.trim() || saving} onClick={() => void save('note')}>保存笔记</button>
+        <button className="secondary-button" disabled={saving} onClick={dismiss}>{tr('取消', 'Cancel')}</button>
+        <button className="primary-button" disabled={!note.trim() || saving} onClick={() => void save('note')}>{tr('保存笔记', 'Save Note')}</button>
       </div>
     </dialog>}
   </>

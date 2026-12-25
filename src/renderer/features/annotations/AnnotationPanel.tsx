@@ -4,9 +4,8 @@ import type { Locator } from '../../../shared/locator'
 import { ExportBook } from './ExportBook'
 import type { SearchIndexState } from '../../../shared/search'
 import { MAX_TEXT_SNIPPET_LENGTH } from '../../../shared/validation'
+import { localizeMessage, useLocale, useTr, type ResolvedLocale } from '../../i18n'
 import { requestSearchIndexStatus } from '../../services/search-index-status'
-
-const labels = { highlight: '高亮', underline: '下划线', note: '笔记' }
 
 export interface AnnotationPanelTarget {
   readonly offset: number
@@ -26,14 +25,15 @@ interface Props {
   onNavigateLocator?: (locator: Locator) => void
 }
 
-function formatAnnotationSource(item: AnnotationRecord, bookTitle?: string): string {
+function formatAnnotationSource(item: AnnotationRecord, locale: ResolvedLocale, bookTitle?: string): string {
   const location = item.chapterTitle?.trim()
     || (item.start.format === 'pdf'
-      ? `第 ${item.start.pageIndex + 1} 页`
+      ? (locale === 'en' ? `Page ${item.start.pageIndex + 1}` : `第 ${item.start.pageIndex + 1} 页`)
       : item.start.format === 'epub'
-        ? `第 ${item.start.spineIndex + 1} 节`
-        : '未分章')
-  return bookTitle ? `《${bookTitle}》 · ${location}` : location
+        ? (locale === 'en' ? `Section ${item.start.spineIndex + 1}` : `第 ${item.start.spineIndex + 1} 节`)
+        : (locale === 'en' ? 'No chapter' : '未分章'))
+  if (!bookTitle) return location
+  return locale === 'en' ? `${bookTitle} · ${location}` : `《${bookTitle}》 · ${location}`
 }
 
 function foldAscii(text: string): string {
@@ -48,12 +48,27 @@ function markMatchesTarget(item: AnnotationRecord, matchedText: string): boolean
 }
 
 const INDEX_REFRESH_DELAY_MS = 150
-const indexMessages = {
-  failed: '搜索索引更新失败。', stale: '搜索索引有待更新。', unindexed: '搜索索引尚未建立。',
-  queued: '搜索索引更新已排队。', indexing: '正在更新搜索索引…', unavailable: '暂时无法读取搜索索引状态。',
-} as const
 
 function AnnotationIndexStatus({ bookId, contentHash, page }: { bookId: string; contentHash: string; page: Props['page'] }) {
+  const locale = useLocale()
+  const tr = useTr()
+  const indexMessages = locale === 'en'
+    ? {
+        failed: 'Search index update failed.',
+        stale: 'Search index needs an update.',
+        unindexed: 'Search index has not been built yet.',
+        queued: 'Search index update is queued.',
+        indexing: 'Updating search index…',
+        unavailable: 'Unable to read search index status right now.',
+      }
+    : {
+        failed: '搜索索引更新失败。',
+        stale: '搜索索引有待更新。',
+        unindexed: '搜索索引尚未建立。',
+        queued: '搜索索引更新已排队。',
+        indexing: '正在更新搜索索引…',
+        unavailable: '暂时无法读取搜索索引状态。',
+      }
   const [state, setState] = useState<SearchIndexState | 'unavailable'>()
   const [retrying, setRetrying] = useState(false)
   const controls = useRef<{ refresh(): void; retry(rebuild: boolean): void }>(null)
@@ -114,9 +129,9 @@ function AnnotationIndexStatus({ bookId, contentHash, page }: { bookId: string; 
   const unavailable = state === 'unavailable'
   const canRetry = state !== 'queued' && state !== 'indexing'
   return <div className="book-search-status">
-    <p role="status">{retrying ? '正在请求重试搜索索引…' : indexMessages[state]}</p>
+    <p role="status">{retrying ? tr('正在请求重试搜索索引…', 'Requesting search index retry…') : indexMessages[state]}</p>
     {canRetry && <button className="secondary-button" disabled={retrying} onClick={() => controls.current?.retry(!unavailable)}>
-      {unavailable ? '重查索引状态' : '重试搜索索引'}
+      {unavailable ? tr('重查索引状态', 'Recheck status') : tr('重试搜索索引', 'Retry indexing')}
     </button>}
   </div>
 }
@@ -124,12 +139,17 @@ function AnnotationIndexStatus({ bookId, contentHash, page }: { bookId: string; 
 function MarkDialog({ item, removing, onClose, reload }: {
   item: AnnotationRecord; removing: boolean; onClose: () => void; reload: () => void
 }) {
+  const locale = useLocale()
+  const tr = useTr()
+  const labels: Record<AnnotationMarkKind, string> = locale === 'en'
+    ? { highlight: 'Highlight', underline: 'Underline', note: 'Note' }
+    : { highlight: '高亮', underline: '下划线', note: '笔记' }
   const dialog = useRef<HTMLDialogElement>(null)
   const [kind, setKind] = useState<AnnotationMarkKind>(item.kind === 'bookmark' ? 'note' : item.kind)
   const [note, setNote] = useState(item.note ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const title = removing ? '删除批注' : '编辑批注'
+  const title = removing ? tr('删除批注', 'Delete Annotation') : tr('编辑批注', 'Edit Annotation')
   useEffect(() => { dialog.current?.showModal() }, [])
 
   async function submit() {
@@ -140,13 +160,13 @@ function MarkDialog({ item, removing, onClose, reload }: {
         : await window.congRead.annotations.update({ ...target, kind, note: kind === 'note' ? note : null })
       if (!result.ok) {
         if (result.error.code === 'CONFLICT') reload()
-        return setError(result.error.message)
+        return setError(localizeMessage(result.error.message, locale))
       }
       reload()
       dialog.current?.close()
       onClose()
     } catch {
-      setError('操作失败，请重试。')
+      setError(tr('操作失败，请重试。', 'Operation failed. Please try again.'))
     } finally {
       setBusy(false)
     }
@@ -156,24 +176,29 @@ function MarkDialog({ item, removing, onClose, reload }: {
     onCancel={event => { event.preventDefault(); if (!busy) { dialog.current?.close(); onClose() } }}>
     <h2>{title}</h2>
     <blockquote>{item.quote}</blockquote>
-    {removing ? <p>删除后无法恢复。</p> : <>
-      <label>批注类型 <select value={kind} disabled={busy} onChange={event => setKind(event.target.value as AnnotationMarkKind)}>
+    {removing ? <p>{tr('删除后无法恢复。', 'This cannot be undone.')}</p> : <>
+      <label>{tr('批注类型 ', 'Type ')}<select value={kind} disabled={busy} onChange={event => setKind(event.target.value as AnnotationMarkKind)}>
         {Object.entries(labels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
       </select></label>
-      {kind === 'note' ? <textarea aria-label="笔记内容" value={note} maxLength={MAX_TEXT_SNIPPET_LENGTH}
+      {kind === 'note' ? <textarea aria-label={tr('笔记内容', 'Note text')} value={note} maxLength={MAX_TEXT_SNIPPET_LENGTH}
         disabled={busy} onChange={event => setNote(event.target.value)} />
-        : item.note && <p>更改类型后将移除笔记内容。</p>}
+        : item.note && <p>{tr('更改类型后将移除笔记内容。', 'Changing the type will remove the note text.')}</p>}
     </>}
     {error && <p role="alert">{error}</p>}
     <div className="theme-dialog-actions">
-      <button className="secondary-button" disabled={busy} onClick={() => { dialog.current?.close(); onClose() }}>取消</button>
+      <button className="secondary-button" disabled={busy} onClick={() => { dialog.current?.close(); onClose() }}>{tr('取消', 'Cancel')}</button>
       <button className="primary-button" disabled={busy || (!removing && kind === 'note' && !note.trim())}
-        onClick={() => void submit()}>{removing ? '确认删除' : '保存'}</button>
+        onClick={() => void submit()}>{removing ? tr('确认删除', 'Confirm delete') : tr('保存', 'Save')}</button>
     </div>
   </dialog>
 }
 
 export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor, onNavigate, locatorFor, onNavigateLocator }: Props) {
+  const locale = useLocale()
+  const tr = useTr()
+  const labels: Record<AnnotationMarkKind, string> = locale === 'en'
+    ? { highlight: 'Highlight', underline: 'Underline', note: 'Note' }
+    : { highlight: '高亮', underline: '下划线', note: '笔记' }
   const close = useRef<HTMLButtonElement>(null)
   const highlightedRef = useRef<HTMLLIElement | null>(null)
   const [action, setAction] = useState<{ item: AnnotationRecord; removing: boolean }>()
@@ -200,16 +225,18 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
     if (matchedId) highlightedRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [matchedId])
 
-  return <aside id="book-annotations" role="region" aria-label="批注列表" className="book-search-panel annotation-panel">
+  return <aside id="book-annotations" role="region" aria-label={tr('批注列表', 'Notes & highlights')} className="book-search-panel annotation-panel">
     <div className="book-search-heading">
-      <h2>批注</h2>
-      <button className="toolbar-button" ref={close} aria-label="关闭批注" onClick={onClose}>×</button>
+      <h2>{tr('批注', 'Notes')}</h2>
+      <button className="toolbar-button" ref={close} aria-label={tr('关闭批注', 'Close notes')} onClick={onClose}>×</button>
     </div>
     {book && <AnnotationIndexStatus key={`${book.id}:${book.contentHash}`} bookId={book.id} contentHash={book.contentHash} page={page} />}
-    {targetMissing && <p className="book-search-status" role="status">该批注可能已被删除或修改，已为你显示当前批注列表。</p>}
-    {!page ? <p role="status">正在读取批注…</p> : page.error ?
-      <div role="alert">{page.error} <button className="secondary-button" onClick={reload}>重试</button></div> :
-      !marks.length && <p className="book-search-status">还没有批注。</p>}
+    {targetMissing && <p className="book-search-status" role="status">
+      {tr('该批注可能已被删除或修改，已为你显示当前批注列表。', 'This annotation may have been edited or removed. Showing the current list.')}
+    </p>}
+    {!page ? <p role="status">{tr('正在读取批注…', 'Loading notes…')}</p> : page.error ?
+      <div role="alert">{localizeMessage(page.error, locale)} <button className="secondary-button" onClick={reload}>{tr('重试', 'Retry')}</button></div> :
+      !marks.length && <p className="book-search-status">{tr('还没有批注。', 'No highlights or notes yet.')}</p>}
     {page && <ul className="book-search-snippets">
       {marks.slice(0, visibleLimit).map(item => {
         const locator = locatorFor?.(item) ?? null
@@ -222,7 +249,9 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
           {item.note && <p>{item.note}</p>}
           {!canNavigate && (
             <p className="book-search-status">
-              原文位置可能已变化（出处：{formatAnnotationSource(item, book?.title)}）。摘录已保留，仍可编辑批注。
+              {locale === 'en'
+                ? `Original passage may have moved (source: ${formatAnnotationSource(item, locale, book?.title)}). The excerpt is preserved and editable.`
+                : `原文位置可能已变化（出处：${formatAnnotationSource(item, locale, book?.title)}）。摘录已保留，仍可编辑批注。`}
             </p>
           )}
           <div>
@@ -230,13 +259,15 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
               onClick={() => {
                 if (locator && onNavigateLocator) onNavigateLocator(locator)
                 else if (offset !== null) onNavigate(offset)
-              }}>跳回原文</button>
-            <button className="toolbar-button" onClick={() => setAction({ item, removing: false })}>编辑</button>
-            <button className="toolbar-button" onClick={() => setAction({ item, removing: true })}>删除</button>
+              }}>{tr('跳回原文', 'Jump to passage')}</button>
+            <button className="toolbar-button" onClick={() => setAction({ item, removing: false })}>{tr('编辑', 'Edit')}</button>
+            <button className="toolbar-button" onClick={() => setAction({ item, removing: true })}>{tr('删除', 'Delete')}</button>
           </div>
         </li>
       })}
-      {visibleLimit < marks.length && <li><button className="secondary-button" onClick={() => setLimit(visibleLimit + 30)}>显示更多</button></li>}
+      {visibleLimit < marks.length && <li><button className="secondary-button" onClick={() => setLimit(visibleLimit + 30)}>
+        {tr('显示更多', 'Show more')}
+      </button></li>}
     </ul>}
     {book && <ExportBook key={book.id} bookId={book.id} />}
     {action && <MarkDialog {...action} reload={reload} onClose={() => setAction(undefined)} />}

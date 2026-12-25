@@ -362,4 +362,9 @@ CREATE TABLE book_preferences (
 ) STRICT;
 `,
   }),
+  Object.freeze({
+    version: 8,
+    name: 'language_preference',
+    sql: "ALTER TABLE reader_settings ADD COLUMN language TEXT NOT NULL DEFAULT 'system' CHECK(language IN ('system', 'zh-CN', 'en'));\n",
+  }),
 ])

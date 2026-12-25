@@ -29,6 +29,24 @@ export type ThemeMode = (typeof THEME_MODES)[number]
 export const DEFAULT_THEME_MODE = 'system'
 export const THEME_ARGUMENT = '--congread-theme='
 
+export const LANGUAGE_MODES = ['system', 'zh-CN', 'en'] as const
+export type LanguageMode = (typeof LANGUAGE_MODES)[number]
+export type ResolvedLocale = 'zh-CN' | 'en'
+export const DEFAULT_LANGUAGE_MODE: LanguageMode = 'system'
+export const LOCALE_ARGUMENT = '--congread-locale='
+export const SYSTEM_LOCALE_ARGUMENT = '--congread-system-locale='
+
+export function isLanguageMode(value: unknown): value is LanguageMode {
+  return LANGUAGE_MODES.some((mode) => mode === value)
+}
+
+export function resolveLocale(language: LanguageMode, systemLocale?: string | null): ResolvedLocale {
+  if (language === 'zh-CN' || language === 'en') return language
+  const candidate = (systemLocale ?? '').trim().toLowerCase()
+  if (candidate === 'zh' || candidate.startsWith('zh-') || candidate.startsWith('zh_')) return 'zh-CN'
+  return 'en'
+}
+
 export const READING_MODES = ['scroll', 'paged'] as const
 export type ReadingMode = (typeof READING_MODES)[number]
 export const DEFAULT_READING_MODE: ReadingMode = 'scroll'
@@ -79,6 +97,7 @@ export interface LibraryData {
 export interface ReaderSettings extends ReaderTypography {
   themeMode: ThemeMode
   readingMode: ReadingMode
+  language: LanguageMode
 }
 
 export type ReaderSettingsUpdate = Partial<ReaderSettings>
@@ -87,6 +106,7 @@ export const DEFAULT_READER_SETTINGS = Object.freeze({
   ...DEFAULT_READER_TYPOGRAPHY,
   themeMode: DEFAULT_THEME_MODE,
   readingMode: DEFAULT_READING_MODE,
+  language: DEFAULT_LANGUAGE_MODE,
 } as const satisfies ReaderSettings)
 
 export interface SettingsData {
@@ -149,6 +169,7 @@ export function applyReaderSettingsUpdate(current: ReaderSettings, {
   textAlign = current.textAlign,
   themeMode = current.themeMode,
   readingMode = current.readingMode,
+  language = current.language,
 }: ReaderSettingsUpdate): ReaderSettings {
   return {
     fontFamily,
@@ -159,6 +180,7 @@ export function applyReaderSettingsUpdate(current: ReaderSettings, {
     textAlign,
     themeMode,
     readingMode: isReadingMode(readingMode) ? readingMode : current.readingMode,
+    language: isLanguageMode(language) ? language : current.language,
   }
 }
 
@@ -247,14 +269,16 @@ export function parseSettingsData(value: unknown): SettingsData | null {
   const reader = data.reader as Record<string, unknown>
   const themeMode = reader.themeMode === undefined ? DEFAULT_THEME_MODE : reader.themeMode
   const readingMode = reader.readingMode === undefined ? DEFAULT_READING_MODE : reader.readingMode
+  const language = reader.language === undefined ? DEFAULT_LANGUAGE_MODE : reader.language
   if (
     Object.keys(reader).some((key) => !Object.hasOwn(DEFAULT_READER_SETTINGS, key)) ||
     !isThemeMode(themeMode) ||
-    !isReadingMode(readingMode)
+    !isReadingMode(readingMode) ||
+    !isLanguageMode(language)
   ) return null
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
-    reader: { ...normalizeReaderTypography(reader), themeMode, readingMode },
+    reader: { ...normalizeReaderTypography(reader), themeMode, readingMode, language },
   }
 }
 

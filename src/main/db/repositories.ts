@@ -19,8 +19,16 @@ import {
   isTxtLocatorWithinBounds,
   type Locator,
 } from '../../shared/locator'
-import type { Book, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
-import { DEFAULT_THEME_MODE, applyReaderSettingsUpdate, calculatePercentage, isSourceEncoding, sortBooksByRecent } from '../../shared/models'
+import type { Book, LanguageMode, ReaderSettings, ReaderSettingsUpdate, ThemeMode } from '../../shared/models'
+import {
+  DEFAULT_LANGUAGE_MODE,
+  DEFAULT_THEME_MODE,
+  applyReaderSettingsUpdate,
+  calculatePercentage,
+  isLanguageMode,
+  isSourceEncoding,
+  sortBooksByRecent,
+} from '../../shared/models'
 import { DEFAULT_READER_TYPOGRAPHY, isReaderTypography, type ReaderTypography } from '../../shared/reader-typography'
 import {
   hasBookPreferencesOverride,
@@ -55,7 +63,7 @@ const BOOK_ROW_KEYS = new Set([
 
 const SETTINGS_ROW_KEYS = new Set([
   'schemaVersion', 'theme', 'fontFamily', 'fontSize', 'lineHeight', 'paragraphSpacing', 'contentWidth',
-  'textAlign', 'readingMode', 'updatedAt',
+  'textAlign', 'readingMode', 'language', 'updatedAt',
 ])
 
 const BOOK_SELECT = `
@@ -73,11 +81,28 @@ SELECT
 FROM books b
 LEFT JOIN reading_progress p ON p.book_id = b.id`
 
-const SETTINGS_SELECT = `SELECT
+const SETTINGS_SELECT_V1 = `SELECT
   schema_version AS schemaVersion, theme AS theme, font_family AS fontFamily, font_size AS fontSize,
   line_height AS lineHeight, paragraph_spacing AS paragraphSpacing, content_width AS contentWidth,
   text_align AS textAlign, reading_mode AS readingMode, updated_at AS updatedAt
 FROM reader_settings WHERE id = 1`
+
+const SETTINGS_SELECT_V8 = `SELECT
+  schema_version AS schemaVersion, theme AS theme, font_family AS fontFamily, font_size AS fontSize,
+  line_height AS lineHeight, paragraph_spacing AS paragraphSpacing, content_width AS contentWidth,
+  text_align AS textAlign, reading_mode AS readingMode, language AS language, updated_at AS updatedAt
+FROM reader_settings WHERE id = 1`
+
+function hasLanguageColumn(database: DatabaseSync): boolean {
+  const columns = database.prepare("SELECT name FROM pragma_table_info('reader_settings')").all() as { name?: string }[]
+  return columns.some((column) => column.name === 'language')
+}
+
+function selectSettingsRow(database: DatabaseSync): unknown {
+  if (hasLanguageColumn(database)) return database.prepare(SETTINGS_SELECT_V8).get()
+  const row = database.prepare(SETTINGS_SELECT_V1).get() as Record<string, unknown> | undefined
+  return row === undefined ? undefined : { ...row, language: DEFAULT_LANGUAGE_MODE }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -151,6 +176,7 @@ export interface ReaderSettingsRecord extends ReaderTypography {
   schemaVersion: number
   theme: Exclude<ThemeMode, 'sepia'> | 'eye-care'
   readingMode: 'scroll' | 'paged'
+  language: LanguageMode
   updatedAt: string
 }
 
@@ -159,14 +185,15 @@ export const DEFAULT_READER_SETTINGS_RECORD: Readonly<Omit<ReaderSettingsRecord,
   theme: DEFAULT_THEME_MODE,
   ...DEFAULT_READER_TYPOGRAPHY,
   readingMode: 'scroll',
+  language: DEFAULT_LANGUAGE_MODE,
 })
 
 export function toStoredTheme(themeMode: ThemeMode): ReaderSettingsRecord['theme'] {
   return themeMode === 'sepia' ? 'eye-care' : themeMode
 }
 
-function toReaderSettings({ schemaVersion, theme, readingMode, updatedAt, ...typography }: ReaderSettingsRecord): ReaderSettings {
-  return { ...typography, themeMode: theme === 'eye-care' ? 'sepia' : theme, readingMode }
+function toReaderSettings({ schemaVersion, theme, readingMode, language, updatedAt, ...typography }: ReaderSettingsRecord): ReaderSettings {
+  return { ...typography, themeMode: theme === 'eye-care' ? 'sepia' : theme, readingMode, language }
 }
 
 function parseBookRow(value: unknown): StoredBook {
@@ -756,7 +783,8 @@ function parseSettingsRow(value: unknown): ReaderSettingsRecord {
   if (
     value.schemaVersion !== 1 || !['system', 'light', 'eye-care', 'dark'].includes(value.theme as string) ||
     !isReaderTypography(value) ||
-    (value.readingMode !== 'scroll' && value.readingMode !== 'paged') || !isIsoTimestamp(value.updatedAt)
+    (value.readingMode !== 'scroll' && value.readingMode !== 'paged') ||
+    !isLanguageMode(value.language) || !isIsoTimestamp(value.updatedAt)
   ) return corrupt()
   return value as unknown as ReaderSettingsRecord
 }
@@ -773,6 +801,24 @@ function validateSettingsRecord(value: ReaderSettingsRecord): void {
 }
 
 function saveSettingsRecord(database: DatabaseSync, settings: ReaderSettingsRecord): void {
+  if (hasLanguageColumn(database)) {
+    database.prepare(`INSERT INTO reader_settings (
+      id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
+      content_width, text_align, reading_mode, language, updated_at
+    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      schema_version = excluded.schema_version, theme = excluded.theme, font_family = excluded.font_family,
+      font_size = excluded.font_size, line_height = excluded.line_height,
+      paragraph_spacing = excluded.paragraph_spacing, content_width = excluded.content_width,
+      text_align = excluded.text_align, reading_mode = excluded.reading_mode, language = excluded.language,
+      updated_at = excluded.updated_at`)
+      .run(
+        settings.schemaVersion, settings.theme, settings.fontFamily, settings.fontSize, settings.lineHeight,
+        settings.paragraphSpacing, settings.contentWidth, settings.textAlign, settings.readingMode,
+        settings.language, settings.updatedAt,
+      )
+    return
+  }
   database.prepare(`INSERT INTO reader_settings (
     id, schema_version, theme, font_family, font_size, line_height, paragraph_spacing,
     content_width, text_align, reading_mode, updated_at
@@ -794,7 +840,7 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
 
   async getRecord(): Promise<ReaderSettingsRecord> {
     return this.connection.run((database) => {
-      const row = database.prepare(SETTINGS_SELECT).get()
+      const row = selectSettingsRow(database)
       const timestamp = this.now()
       if (row === undefined) {
         if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
@@ -834,15 +880,16 @@ export class SqliteReaderSettingsRepository implements SettingsRepositoryContrac
     const timestamp = this.now()
     if (!isIsoTimestamp(timestamp)) throw new StorageError('FAILED')
     return this.connection.transaction((database) => {
-      const row = database.prepare(SETTINGS_SELECT).get()
+      const row = selectSettingsRow(database)
       const current = row === undefined ? { ...DEFAULT_READER_SETTINGS_RECORD, updatedAt: timestamp } : parseSettingsRow(row)
       const settingsResult = applyReaderSettingsUpdate(toReaderSettings(current), settings)
-      const { themeMode, readingMode, ...typography } = settingsResult
+      const { themeMode, readingMode, language, ...typography } = settingsResult
       const updated = {
         ...current,
         ...typography,
         theme: toStoredTheme(themeMode),
         readingMode,
+        language,
         updatedAt: timestamp,
       }
       saveSettingsRecord(database, updated)

@@ -1,5 +1,7 @@
+import { useCallback, useRef } from 'react'
 import type { ChapterFacts } from '../../../shared/chapters/contracts'
 import type { TaskSnapshot } from '../../../shared/domain'
+import { useLocale, useTr, type ResolvedLocale } from '../../i18n'
 
 interface Props {
   facts: ChapterFacts
@@ -10,7 +12,17 @@ interface Props {
   onCancelUnavailable(): void
 }
 
-function taskLabel(task: TaskSnapshot): string {
+function taskLabel(task: TaskSnapshot, locale: ResolvedLocale): string {
+  if (locale === 'en') {
+    if (task.state === 'queued') return 'Chapter analysis queued. You can keep reading.'
+    if (task.state === 'cancelling') return 'Cancelling chapter analysis. You can keep reading.'
+    if (task.state === 'cancelled') return 'Chapter analysis cancelled. You can keep reading.'
+    if (task.state === 'failed') return 'Chapter analysis failed. You can keep reading.'
+    if (task.state === 'succeeded') return 'Chapter analysis complete.'
+    if (task.phase === 'committing') return 'Saving table of contents (cannot cancel). You can keep reading.'
+    if (task.phase === 'finalizing') return 'Finalizing table of contents (cannot cancel). You can keep reading.'
+    return 'Analyzing chapters. You can keep reading.'
+  }
   if (task.state === 'queued') return '等待章节分析，可继续阅读正文。'
   if (task.state === 'cancelling') return '正在取消章节分析，可继续阅读正文。'
   if (task.state === 'cancelled') return '章节分析已取消，可继续阅读正文。'
@@ -22,29 +34,33 @@ function taskLabel(task: TaskSnapshot): string {
 }
 
 export function ChapterAnalysisStatus({ facts, task, cancelling, cancelError, onCancel, onCancelUnavailable }: Props) {
+  const locale = useLocale()
+  const tr = useTr()
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   const keepFocus = useCallback((element: HTMLButtonElement | null) => {
     if (!element && cancelRef.current === document.activeElement) onCancelUnavailable()
     cancelRef.current = element
   }, [onCancelUnavailable])
-  if (facts.state === 'unsupported') return <p className="chapter-message">当前书籍暂不支持目录，可继续阅读正文。</p>
+  if (facts.state === 'unsupported') {
+    return <p className="chapter-message">{tr('当前书籍暂不支持目录，可继续阅读正文。', 'Table of contents is not supported for this book. You can keep reading.')}</p>
+  }
   const active = task && ['queued', 'running', 'cancelling'].includes(task.state)
   const percentage = task && task.totalUnits !== null && task.totalUnits > 0
     ? Math.round(task.completedUnits / task.totalUnits * 100) : null
   return <div className="chapter-analysis">
     {task && <p className="chapter-message" role="status">{cancelling && task.canCancel
-      ? '正在取消章节分析，可继续阅读正文。' : taskLabel(task)}</p>}
-    {active && <div role="progressbar" className="chapter-analysis-progress" aria-label="章节分析进度"
+      ? tr('正在取消章节分析，可继续阅读正文。', 'Cancelling chapter analysis. You can keep reading.') : taskLabel(task, locale)}</p>}
+    {active && <div role="progressbar" className="chapter-analysis-progress" aria-label={tr('章节分析进度', 'Chapter analysis progress')}
       aria-valuemin={0} aria-valuemax={100} {...(percentage === null
-        ? { 'aria-valuetext': '进度未知' } : { 'aria-valuenow': percentage, 'aria-valuetext': `${percentage}%` })}>
-      {percentage === null ? '处理中…' : `${percentage}%`}
+        ? { 'aria-valuetext': tr('进度未知', 'Progress unknown') } : { 'aria-valuenow': percentage, 'aria-valuetext': `${percentage}%` })}>
+      {percentage === null ? tr('处理中…', 'Processing…') : `${percentage}%`}
     </div>}
     {facts.state !== 'ready' && (!task || task.state === 'succeeded') &&
       <p className="chapter-message">{facts.state === 'stale'
-        ? '目录尚未就绪，需要重新分析，可继续阅读正文。' : '目录尚未就绪，尚未分析，可继续阅读正文。'}</p>}
-    {task?.canCancel && <button ref={keepFocus} className="toolbar-button" type="button" aria-label="取消章节分析"
-      disabled={cancelling} onClick={onCancel}>{cancelling ? '正在取消…' : '取消章节分析'}</button>}
+        ? tr('目录尚未就绪，需要重新分析，可继续阅读正文。', 'Table of contents is outdated and needs re-analysis. You can keep reading.')
+        : tr('目录尚未就绪，尚未分析，可继续阅读正文。', 'Table of contents is not ready yet. You can keep reading.')}</p>}
+    {task?.canCancel && <button ref={keepFocus} className="toolbar-button" type="button" aria-label={tr('取消章节分析', 'Cancel chapter analysis')}
+      disabled={cancelling} onClick={onCancel}>{cancelling ? tr('正在取消…', 'Cancelling…') : tr('取消章节分析', 'Cancel analysis')}</button>}
     {cancelError && <p className="chapter-error" role="alert">{cancelError}</p>}
   </div>
 }
-import { useCallback, useRef } from 'react'
