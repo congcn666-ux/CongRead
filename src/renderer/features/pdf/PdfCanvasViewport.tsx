@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import {
   DEFAULT_PDF_OVERSCAN,
   PdfPageRenderController,
@@ -34,6 +35,8 @@ interface PageSlotProps<V extends PdfViewportLike> {
 function PdfCanvasPageSlot<V extends PdfViewportLike>({
   pageIndex, controller, state, fallbackWidth, fallbackHeight,
 }: PageSlotProps<V>) {
+  const locale = useLocale()
+  const tr = useTr()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const attachRef = useCallback((node: HTMLCanvasElement | null) => {
     const previous = canvasRef.current
@@ -50,7 +53,7 @@ function PdfCanvasPageSlot<V extends PdfViewportLike>({
   return (
     <section
       className="pdf-page-frame"
-      aria-label={`第 ${pageIndex + 1} 页`}
+      aria-label={locale === 'en' ? `Page ${pageIndex + 1}` : `第 ${pageIndex + 1} 页`}
       data-page-index={pageIndex}
       data-render-status={state.status}
       style={{ width: `${width}px`, height: `${height}px` }}
@@ -58,18 +61,18 @@ function PdfCanvasPageSlot<V extends PdfViewportLike>({
       <canvas ref={attachRef} className="pdf-page-canvas" aria-hidden="true" />
       {state.status === 'rendering' && (
         <div className="pdf-page-status" role="status">
-          正在渲染第 {pageIndex + 1} 页…
+          {locale === 'en' ? `Rendering page ${pageIndex + 1}…` : `正在渲染第 ${pageIndex + 1} 页…`}
         </div>
       )}
       {state.status === 'error' && (
         <div className="pdf-page-status pdf-page-status-error" role="alert">
-          <span>{state.error?.message ?? '页面渲染失败，请重试。'}</span>
+          <span>{state.error?.message ? localizeMessage(state.error.message, locale) : tr('页面渲染失败，请重试。', 'Failed to render page. Please try again.')}</span>
           <button
             type="button"
             className="pdf-page-retry"
             onClick={() => controller.retryPage(pageIndex)}
           >
-            重试第 {pageIndex + 1} 页
+            {locale === 'en' ? `Retry page ${pageIndex + 1}` : `重试第 ${pageIndex + 1} 页`}
           </button>
         </div>
       )}
@@ -88,6 +91,7 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
   defaultPageSize = DEFAULT_PLACEHOLDER,
   onControllerReady,
 }: PdfCanvasViewportProps<V>) {
+  const tr = useTr()
   const effectiveDpr = devicePixelRatio ?? (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
   const [, setRevision] = useState(0)
   const [controller, setController] = useState<PdfPageRenderController<V> | null>(null)
@@ -148,16 +152,16 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
 
   if (!document || document.numPages <= 0) {
     return (
-      <div className="pdf-viewport" role="region" aria-label="PDF 页面视图">
-        <div className="pdf-viewport-empty" role="status">暂无可显示的 PDF 页面。</div>
+      <div className="pdf-viewport" role="region" aria-label={tr('PDF 页面视图', 'PDF page view')}>
+        <div className="pdf-viewport-empty" role="status">{tr('暂无可显示的 PDF 页面。', 'No PDF pages to display.')}</div>
       </div>
     )
   }
 
   if (windowPages.length === 0) {
     return (
-      <div className="pdf-viewport" role="region" aria-label="PDF 页面视图">
-        <div className="pdf-viewport-empty" role="status">当前视口没有可显示的页面。</div>
+      <div className="pdf-viewport" role="region" aria-label={tr('PDF 页面视图', 'PDF page view')}>
+        <div className="pdf-viewport-empty" role="status">{tr('当前视口没有可显示的页面。', 'No pages visible in the current viewport.')}</div>
       </div>
     )
   }
@@ -166,7 +170,7 @@ export function PdfCanvasViewport<V extends PdfViewportLike = PdfViewportLike>({
   const fallbackHeight = Math.round(defaultPageSize.height * scale)
 
   return (
-    <div className="pdf-viewport" role="region" aria-label="PDF 页面视图">
+    <div className="pdf-viewport" role="region" aria-label={tr('PDF 页面视图', 'PDF page view')}>
       {controller && windowPages.map(pageIndex => (
         <PdfCanvasPageSlot
           key={pageIndex}

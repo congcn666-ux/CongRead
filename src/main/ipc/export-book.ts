@@ -6,16 +6,19 @@ import type { BookExport } from '../services/export/book'
 import { serializeMarkdown } from '../services/export/markdown'
 import { serializeText } from '../services/export/text'
 import { AppError } from '../services/errors'
+import type { MainLocaleResolver } from './locale'
 import { assertTrustedSender } from './trusted-sender'
 
 type WriteExport = (destination: string, text: string, check: () => void) => Promise<void>
 
-function suggestedName(title: string, format: string) {
+function suggestedName(title: string, format: string, locale: 'zh-CN' | 'en') {
   const clean = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim()
-  return '阅读笔记-' + [...clean].slice(0, 60).join('') + '.' + format
+  const prefix = locale === 'en' ? 'Reading-Notes-' : '阅读笔记-'
+  return prefix + [...clean].slice(0, 60).join('') + '.' + format
 }
 
-export function exportBookHandler(read: ((bookId: string) => BookExport) | undefined, write: WriteExport, disposed: () => boolean) {
+export function exportBookHandler(read: ((bookId: string) => BookExport) | undefined, write: WriteExport,
+  disposed: () => boolean, getLocale?: MainLocaleResolver) {
   let busy = false
   return async (event: IpcMainInvokeEvent, input: unknown): Promise<AnnotationExportResponse> => {
     const denied = { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此导出请求。' } } as const
@@ -35,9 +38,16 @@ export function exportBookHandler(read: ((bookId: string) => BookExport) | undef
       const owner = BrowserWindow.fromWebContents(event.sender)
       if (!owner) return denied
       const book = read(bookId)
+      const locale = getLocale ? await getLocale() : 'zh-CN'
       const result = await dialog.showSaveDialog(owner, {
-        title: '导出笔记与摘录', defaultPath: suggestedName(book.title, format),
-        filters: [{ name: format === 'md' ? 'Markdown 文档' : 'TXT 文本', extensions: [format] }],
+        title: locale === 'en' ? 'Export Notes & Excerpts' : '导出笔记与摘录',
+        defaultPath: suggestedName(book.title, format, locale),
+        filters: [{
+          name: format === 'md'
+            ? (locale === 'en' ? 'Markdown Document' : 'Markdown 文档')
+            : (locale === 'en' ? 'TXT Text' : 'TXT 文本'),
+          extensions: [format],
+        }],
         properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
       })
       check()

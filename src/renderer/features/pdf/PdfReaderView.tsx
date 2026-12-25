@@ -236,7 +236,7 @@ function PdfPageSurface<V extends PdfViewportLike>({
   return (
     <section
       className="pdf-page-frame"
-      aria-label={`第 ${pageIndex + 1} 页`}
+      aria-label={locale === 'en' ? `Page ${pageIndex + 1}` : `第 ${pageIndex + 1} 页`}
       data-page-index={pageIndex}
       data-render-status={state.status}
       data-has-text={textExtraction ? String(textExtraction.hasText) : 'unknown'}
@@ -304,7 +304,7 @@ function PdfPageSurface<V extends PdfViewportLike>({
         ref={textLayer}
         className="pdf-text-layer"
         data-pdf-text-page={pageIndex}
-        aria-label={`第 ${pageIndex + 1} 页文字层`}
+        aria-label={locale === 'en' ? `Page ${pageIndex + 1} text layer` : `第 ${pageIndex + 1} 页文字层`}
       >
         {textExtraction?.runs.map(run => (
           <span
@@ -801,11 +801,13 @@ export const PdfReaderView = forwardRef<PdfReaderViewHandle, PdfReaderViewProps>
     event.preventDefault()
     const parsed = parsePdfPageInput(pageInput, pageCount)
     if (parsed === null) {
-      setPageInputError(pageCount > 0 ? `请输入 1 到 ${pageCount} 之间的页码。` : '当前没有可跳转的页面。')
+      setPageInputError(pageCount > 0
+        ? (locale === 'en' ? `Enter a page number between 1 and ${pageCount}.` : `请输入 1 到 ${pageCount} 之间的页码。`)
+        : (locale === 'en' ? 'No pages available to jump to.' : '当前没有可跳转的页面。'))
       return
     }
     goToPage(parsed)
-  }, [pageInput, pageCount, goToPage])
+  }, [pageInput, pageCount, goToPage, locale])
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (pageCount <= 0 || isEditableElement(event.target)) return

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AnnotationRecord } from '../../../shared/ipc/contracts'
 import type { Locator } from '../../../shared/locator'
-import { useLocale, useTr } from '../../i18n'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 import { ExportBook } from '../annotations/ExportBook'
 
 interface Props {
@@ -93,14 +93,15 @@ export function BookmarkPanel({ bookId, refresh, offsetFor, onNavigate, locatorF
         const locator = locatorFor?.(item) ?? null
         const offset = locator ? null : offsetFor(item)
         const canNavigate = locator !== null || offset !== null
-        const fallbackLabel = item.quote || item.chapterTitle || tr('正文', 'Body')
+        const chapterLabel = item.chapterTitle ? localizeMessage(item.chapterTitle, locale) : null
+        const fallbackLabel = item.quote || chapterLabel || tr('正文', 'Body')
         return <li key={item.id} className="bookmark-item">
           <button type="button" className="book-search-hit" disabled={busy || !canNavigate}
             onClick={() => {
               if (locator && onNavigateLocator) onNavigateLocator(locator)
               else if (offset !== null) onNavigate(offset)
             }} aria-label={locale === 'en' ? `Jump to bookmark: ${fallbackLabel}` : '跳转到书签：' + fallbackLabel}>
-            <strong>{item.chapterTitle ?? tr('正文', 'Body')}</strong>
+            <strong>{chapterLabel ?? tr('正文', 'Body')}</strong>
             {item.quote && <span className="bookmark-excerpt">{item.quote}</span>}
             <time dateTime={item.createdAt}>{dateFormat.format(new Date(item.createdAt))}</time>
           </button>

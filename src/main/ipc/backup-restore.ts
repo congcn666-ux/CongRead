@@ -7,6 +7,7 @@ import type { RepositoryContext } from '../services/repository-contracts'
 import type { TaskCoordinator } from '../services/tasks/coordinator'
 import { commitRestore } from '../services/backup/commit-restore'
 import { cancelled, runBackupTask, stagingProgress } from './backup-task'
+import type { MainLocaleResolver } from './locale'
 import { assertTrustedSender } from './trusted-sender'
 
 type Session = Awaited<ReturnType<NonNullable<RepositoryContext['prepareRestore']>>>
@@ -32,7 +33,7 @@ async function cleanup(session: Session, keepSnapshot = false) {
 }
 
 export function restoreHandlers(profile: string, prepare: RepositoryContext['prepareRestore'], disposed: () => boolean,
-  coordinator: TaskCoordinator | undefined, changed?: (id: string) => void) {
+  coordinator: TaskCoordinator | undefined, changed?: (id: string) => void, getLocale?: MainLocaleResolver) {
   let pending: Pending | undefined
   let busy = false
   function take() {
@@ -66,9 +67,12 @@ export function restoreHandlers(profile: string, prepare: RepositoryContext['pre
         if (!owner || (pending && pending.owner !== event.sender)) return denied
         await dispose()
         check()
-        const result = await dialog.showOpenDialog(owner, { title: '选择书库备份',
+        const locale = getLocale ? await getLocale() : 'zh-CN'
+        const result = await dialog.showOpenDialog(owner, {
+          title: locale === 'en' ? 'Choose Library Backup' : '选择书库备份',
           properties: ['openFile', 'dontAddToRecent'],
-          filters: [{ name: 'CongRead 书库备份', extensions: [BACKUP_FILE_EXTENSION.slice(1)] }] })
+          filters: [{ name: locale === 'en' ? 'CongRead Library Backup' : 'CongRead 书库备份', extensions: [BACKUP_FILE_EXTENSION.slice(1)] }],
+        })
         check()
         if (result.canceled || !result.filePaths.length) return cancelled
         const sessionId = randomUUID()

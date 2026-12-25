@@ -33,7 +33,7 @@ import { useReadingActivity } from '../features/reading-stats/useReadingActivity
 import { moveReadingView, readerCommandFor } from '../features/shortcuts/reader-commands'
 import { ShortcutDialog } from '../features/shortcuts/ShortcutDialog'
 import { BookSearchPanel } from '../features/search/BookSearchPanel'
-import { useLocale, useTr } from '../i18n'
+import { localizeMessage, useLocale, useTr } from '../i18n'
 import { useReaderSearchHighlights } from '../features/search/useReaderSearchHighlights'
 import { TypographyPanel } from '../features/typography/TypographyPanel'
 import { resolveTypographyDraft, type TypographyDraft } from '../features/typography/typography-draft'
@@ -1259,7 +1259,7 @@ export const ReaderPage = memo(function ReaderPage({ onOpenTheme, ref }: { onOpe
           <div className="resume-mismatch-copy">
             <strong>{tr('无法回到上次阅读位置，已保留原记录，暂不自动覆盖。', 'Unable to restore your last reading position. The saved record is preserved.')}</strong>
             <span>
-              {resumeMismatch.savedSummary}
+              {localizeMessage(resumeMismatch.savedSummary, locale)}
               {resumeMismatch.savedQuote ? (locale === 'en' ? ` · Quote: "${resumeMismatch.savedQuote}"` : ` · 原句：“${resumeMismatch.savedQuote}”`) : ''}
             </span>
           </div>

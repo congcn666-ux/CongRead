@@ -72,8 +72,8 @@ interface AppState extends ReaderSettings {
   setError(message: string | null): void
 }
 
-const startupTheme = document.documentElement.dataset.theme
-const startupLanguage = document.documentElement.dataset.language
+const startupTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined
+const startupLanguage = typeof document !== 'undefined' ? document.documentElement.dataset.language : undefined
 type TypographySave = { fontSize: number; error: string | null }
 let pendingTypographySave: Promise<TypographySave> | null = null
 

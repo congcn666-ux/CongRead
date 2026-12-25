@@ -11,6 +11,7 @@ import type { BookImportService } from '../services/book-import-service'
 import { AppError, asResult } from '../services/errors'
 import { collectDrop, collectFolder, type ImportCandidate } from '../services/import/scan'
 import { importCandidates, importSelection, type BatchOptions } from '../services/import/selection'
+import type { MainLocaleResolver } from './locale'
 import { assertTrustedSender } from './trusted-sender'
 
 const MAX_DROP_PATH_LENGTH = 32_767
@@ -58,7 +59,8 @@ const SAMPLE_TEXT = `第一章 桥上的铃
 
 　　里屋有人应了一声。阿澄这才知道，那天她们等的是哪一班船。`
 
-export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs) {
+export function batchHandlers(books: BookImportService, userData: string, jobs?: SqliteImportJobs,
+  getLocale?: MainLocaleResolver) {
   let active: { id: string; sender: Electron.WebContents; controller: AbortController; done: Promise<unknown> } | undefined
   let closed = false
   let report: { sender: Electron.WebContents; id: string; text: string; failed: ImportCandidate[] } | undefined
@@ -79,11 +81,17 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
       if (!dropped && !folder && process.env.CONGREAD_E2E_MODE === '1' && testPath) {
         return books.import(path.resolve(testPath), { signal })
       }
+      const locale = !dropped && getLocale ? await getLocale() : 'zh-CN'
       const { canceled, filePaths } = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(folder ? {
-        title: '导入文件夹', properties: ['openDirectory'],
+        title: locale === 'en' ? 'Import Folder' : '导入文件夹', properties: ['openDirectory'],
       } : {
-        title: '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
-        filters: [
+        title: locale === 'en' ? 'Import Ebooks' : '导入电子书（可多选）', properties: ['openFile', 'multiSelections'],
+        filters: locale === 'en' ? [
+          { name: 'Supported Ebooks (TXT / EPUB / PDF)', extensions: ['txt', 'epub', 'pdf'] },
+          { name: 'TXT Text', extensions: ['txt'] },
+          { name: 'EPUB Ebook', extensions: ['epub'] },
+          { name: 'PDF Document', extensions: ['pdf'] },
+        ] : [
           { name: '支持的电子书（TXT / EPUB / PDF）', extensions: ['txt', 'epub', 'pdf'] },
           { name: 'TXT 文本', extensions: ['txt'] },
           { name: 'EPUB 电子书', extensions: ['epub'] },
@@ -152,9 +160,11 @@ export function batchHandlers(books: BookImportService, userData: string, jobs?:
           return true
         }
         if (action !== 'save') throw new AppError('INVALID_REQUEST', '未知的导出方式。')
+        const locale = getLocale ? await getLocale() : 'zh-CN'
         const { canceled, filePath } = await dialog.showSaveDialog({
-          title: '导出错误码', defaultPath: '导入错误码.txt',
-          filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
+          title: locale === 'en' ? 'Export Error Codes' : '导出错误码',
+          defaultPath: locale === 'en' ? 'import-error-codes.txt' : '导入错误码.txt',
+          filters: [{ name: locale === 'en' ? 'TXT Text' : 'TXT 文本', extensions: ['txt'] }],
           properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
         })
         if (canceled) return false

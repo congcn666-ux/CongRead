@@ -44,7 +44,7 @@ test('英文系统环境下默认显示英文界面，导入与阅读全流程�
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
     await page.screenshot({ path: path.join(screenshotDir, 'shelf-en-760.png') })
 
-    // Open book and check English reader workspace & typography panel
+    // Open book and check English reader workspace, typography, search error, and shortcuts dialog
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
     await page.getByRole('button', { name: 'Open "长夜样书"' }).click()
     await expect(page.getByRole('button', { name: 'Contents' })).toBeVisible({ timeout: 15_000 })
@@ -52,6 +52,52 @@ test('英文系统环境下默认显示英文界面，导入与阅读全流程�
     await page.getByRole('button', { name: 'Type' }).click()
     await expect(page.getByRole('heading', { name: 'Typography' })).toBeVisible()
     await page.screenshot({ path: path.join(screenshotDir, 'reader-en-1180.png') })
+
+    // Verify search validation error is localized in English
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchRegion = page.getByRole('region', { name: 'Search in book' })
+    await expect(searchRegion).toBeVisible()
+    await searchRegion.getByRole('textbox').fill('   ')
+    await searchRegion.getByRole('button', { name: 'Find' }).click()
+    await expect(searchRegion.getByText('Enter a search term (whitespace only is not allowed).')).toBeVisible()
+    await searchRegion.getByRole('button', { name: 'Close search' }).click()
+
+    // Verify keyboard shortcuts dialog has zero Chinese text in English mode
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    const shortcutDialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+    await expect(shortcutDialog).toBeVisible()
+    const shortcutText = await shortcutDialog.innerText()
+    expect(shortcutText).toContain('Scroll up')
+    expect(shortcutText).toContain('Immersive reading')
+    expect(shortcutText).not.toMatch(/[\u4e00-\u9fff]/)
+    await shortcutDialog.getByRole('button', { name: 'Close keyboard shortcuts' }).click()
+
+    // Return to library and check Backup, Stats, Trash, Updates dialogs contain no Chinese chrome
+    await page.getByRole('button', { name: /Library/ }).click()
+    await expect(page.getByRole('heading', { name: 'My Library' })).toBeVisible()
+    await page.getByRole('button', { name: 'Backup' }).click()
+    const backupDialog = page.getByRole('dialog', { name: 'Backup & Restore' })
+    await expect(backupDialog).toBeVisible()
+    expect(await backupDialog.innerText()).not.toMatch(/[\u4e00-\u9fff]/)
+    await backupDialog.getByRole('button', { name: 'Close' }).click()
+
+    await page.getByRole('button', { name: 'Stats' }).click()
+    await expect(page.getByRole('heading', { name: 'Reading Statistics' })).toBeVisible()
+    expect(await page.getByRole('main').innerText()).not.toMatch(/[\u4e00-\u9fff]/)
+    await page.getByRole('button', { name: /Back to Library/ }).click()
+    await expect(page.getByRole('heading', { name: 'My Library' })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Trash' }).click()
+    await expect(page.getByRole('heading', { name: 'Trash' })).toBeVisible()
+    expect(await page.getByRole('main').innerText()).not.toMatch(/[\u4e00-\u9fff]/)
+    await page.getByRole('button', { name: /Back to Library/ }).click()
+    await expect(page.getByRole('heading', { name: 'My Library' })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Updates' }).click()
+    const updatesDialog = page.getByRole('dialog', { name: 'App Updates' })
+    await expect(updatesDialog).toBeVisible()
+    expect(await updatesDialog.innerText()).not.toMatch(/[\u4e00-\u9fff]/)
+    await updatesDialog.getByRole('button', { name: 'Close' }).click()
   } finally {
     await app.close()
   }

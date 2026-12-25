@@ -7,9 +7,10 @@ import type { RepositoryContext } from '../services/repository-contracts'
 import { assertTrustedSender } from './trusted-sender'
 import { cancelled, runBackupTask, stagingProgress } from './backup-task'
 import type { TaskCoordinator } from '../services/tasks/coordinator'
+import type { MainLocaleResolver } from './locale'
 
 export function backupCreateHandler(profile: string, save: RepositoryContext['saveBackup'], disposed: () => boolean,
-  coordinator?: TaskCoordinator) {
+  coordinator?: TaskCoordinator, getLocale?: MainLocaleResolver) {
   let busy = false
   return async (event: IpcMainInvokeEvent, input: unknown): Promise<BackupCreateResponse> => {
     const denied = { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许此备份请求。' } } as const
@@ -27,10 +28,11 @@ export function backupCreateHandler(profile: string, save: RepositoryContext['sa
     try {
       const owner = BrowserWindow.fromWebContents(event.sender)
       if (!owner) return denied
+      const locale = getLocale ? await getLocale() : 'zh-CN'
       const result = await dialog.showSaveDialog(owner, {
-        title: '保存书库备份（未加密）',
+        title: locale === 'en' ? 'Save Library Backup (Unencrypted)' : '保存书库备份（未加密）',
         defaultPath: 'CongRead-' + new Date().toISOString().slice(0, 10) + BACKUP_FILE_EXTENSION,
-        filters: [{ name: 'CongRead 书库备份', extensions: [BACKUP_FILE_EXTENSION.slice(1)] }],
+        filters: [{ name: locale === 'en' ? 'CongRead Library Backup' : 'CongRead 书库备份', extensions: [BACKUP_FILE_EXTENSION.slice(1)] }],
         properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
       })
       check()

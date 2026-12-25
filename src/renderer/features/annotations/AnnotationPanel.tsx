@@ -26,7 +26,8 @@ interface Props {
 }
 
 function formatAnnotationSource(item: AnnotationRecord, locale: ResolvedLocale, bookTitle?: string): string {
-  const location = item.chapterTitle?.trim()
+  const rawTitle = item.chapterTitle?.trim()
+  const location = (rawTitle ? localizeMessage(rawTitle, locale) : '')
     || (item.start.format === 'pdf'
       ? (locale === 'en' ? `Page ${item.start.pageIndex + 1}` : `第 ${item.start.pageIndex + 1} 页`)
       : item.start.format === 'epub'
@@ -244,7 +245,7 @@ export function AnnotationPanel({ page, book, target, reload, onClose, offsetFor
         const canNavigate = locator !== null || offset !== null
         const highlighted = item.id === matchedId
         return <li key={item.id} ref={highlighted ? highlightedRef : undefined} data-highlighted={highlighted || undefined}>
-          <strong>{labels[item.kind as AnnotationMarkKind]}</strong> {item.chapterTitle}
+          <strong>{labels[item.kind as AnnotationMarkKind]}</strong> {item.chapterTitle ? localizeMessage(item.chapterTitle, locale) : null}
           <blockquote>{item.quote}</blockquote>
           {item.note && <p>{item.note}</p>}
           {!canNavigate && (

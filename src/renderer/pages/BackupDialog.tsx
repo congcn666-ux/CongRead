@@ -81,14 +81,14 @@ export function BackupDialog({ disabled, onRestored }: { disabled: boolean; onRe
         <strong>{tr('普通备份不加密。', 'Backups are unencrypted.')}</strong>
         {tr('文件包含书籍正文、回收站、笔记、阅读记录和设置，请保存在只有你能访问的位置。', ' Archives include book contents, Trash, notes, reading history, and settings. Store them securely.')}
       </p>
-      <p role="status">{busy ? (task?.state === 'cancelling' ? tr('正在取消…', 'Cancelling…') : task?.message ??
-        (busy === 'backup' ? tr('正在创建备份…', 'Creating backup…') : tr('正在准备恢复…', 'Preparing restore…'))) : message}</p>
+      <p role="status">{busy ? (task?.state === 'cancelling' ? tr('正在取消…', 'Cancelling…') : (task?.message ? localizeMessage(task.message, locale) :
+        (busy === 'backup' ? tr('正在创建备份…', 'Creating backup…') : tr('正在准备恢复…', 'Preparing restore…')))) : message}</p>
       {busy && task && <>
         <progress aria-label={tr('任务进度', 'Task progress')} max={task.totalUnits ?? 100} value={task.completedUnits} />
         {task.canCancel ? <button type="button" className="secondary-button" disabled={cancellingIds.has(task.id)}
           onClick={() => void cancel(task.id)}>{tr('取消任务', 'Cancel task')}</button>
           : <p>{tr('正在安全写入，请勿关闭应用。', 'Saving safely. Do not close the app.')}</p>}
-        {cancelErrors.has(task.id) && <p role="alert">{cancelErrors.get(task.id)}</p>}
+        {cancelErrors.has(task.id) && <p role="alert">{localizeMessage(cancelErrors.get(task.id)!, locale)}</p>}
       </>}
       {error && <p role="alert">{error}</p>}
       {preview && <>
@@ -106,8 +106,8 @@ export function BackupDialog({ disabled, onRestored }: { disabled: boolean; onRe
             return item.kind !== 'conflict' ? <p key={index}>{title}</p> :
               <fieldset key={index} disabled={!!busy}>
                 <legend>{title}</legend>
-                {item.differences.map(diff => <p key={diff.field}><strong>{diff.field}</strong><br />
-                  {tr('本机：', 'Local: ')}{diff.local}<br />{tr('备份：', 'Backup: ')}{diff.incoming}</p>)}
+                {item.differences.map(diff => <p key={diff.field}><strong>{localizeMessage(diff.field, locale)}</strong><br />
+                  {tr('本机：', 'Local: ')}{localizeMessage(diff.local, locale)}<br />{tr('备份：', 'Backup: ')}{localizeMessage(diff.incoming, locale)}</p>)}
                 {(['local', 'incoming'] as const).map(side => <label key={side}>
                   <input type="radio" name={'choice-' + index} checked={choices[index] === side}
                     onChange={() => setChoices(previous => ({ ...previous, [index]: side }))} />

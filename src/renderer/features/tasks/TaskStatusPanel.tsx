@@ -6,6 +6,7 @@ import {
   getTaskPhaseLabels,
   getTaskStateLabels,
   getTaskTypeLabels,
+  localizeMessage,
   useLocale,
   useTr,
 } from '../../i18n'
@@ -79,9 +80,10 @@ export function TaskStatusPanel({ taskApi }: TaskStatusPanelProps) {
   if (tasks.length === 0 && subscriptionError === null) return null
   const activeCount = tasks.filter((task) => ACTIVE_STATES.has(task.state)).length
   const liveSummary = tasks.map((task) => {
+    const cancelError = cancelErrors.get(task.id)
     const error = task.state === 'failed' && task.errorCode
       ? errorLabels[task.errorCode]
-      : cancelErrors.get(task.id)
+      : (cancelError ? localizeMessage(cancelError, locale) : undefined)
     return locale === 'en'
       ? `${typeLabels[task.type]}: ${stateLabels[task.state]}, ${phaseLabels[task.phase]}${error ? `, ${error}` : ''}`
       : `${typeLabels[task.type]}：${stateLabels[task.state]}，${phaseLabels[task.phase]}${error ? `，${error}` : ''}`
@@ -92,11 +94,14 @@ export function TaskStatusPanel({ taskApi }: TaskStatusPanelProps) {
         <h2>{tr('后台任务', 'Background tasks')}</h2>
         <span>{activeCount > 0 ? (locale === 'en' ? `${activeCount} running` : `${activeCount} 项进行中`) : tr('最近任务', 'Recent')}</span>
       </div>
-      {subscriptionError ? <p className="task-status-error">{subscriptionError}</p> : null}
+      {subscriptionError ? <p className="task-status-error">{localizeMessage(subscriptionError, locale)}</p> : null}
       <ul className="task-status-list">
         {tasks.map((task) => {
           const cancelling = cancellingIds.has(task.id)
-          const error = task.state === 'failed' && task.errorCode ? errorLabels[task.errorCode] : cancelErrors.get(task.id)
+          const cancelError = cancelErrors.get(task.id)
+          const error = task.state === 'failed' && task.errorCode
+            ? errorLabels[task.errorCode]
+            : (cancelError ? localizeMessage(cancelError, locale) : undefined)
           return (
             <li className={`task-status-item task-state-${task.state}`} key={task.id}>
               <div className="task-status-copy">

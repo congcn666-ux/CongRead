@@ -17,11 +17,11 @@ Windows x64 向けの `0.5.3` は未署名のプレビュー版です。自動�
 - **中国語／英語 UI 切り替えと OS 言語自動判定**　OS の表示言語に応じて中国語／英語を既定選択し、設定から「システムに従う／簡体字中国語／English」を即座に切り替え・永続化できます。
 - **UI と 3 テーマの継続改善**　高コントラストなライト／セピア／ダーク配色、装丁風カバー、本ごとの設定（「仅本书」／「恢复继承全局」）や正確な再開位置を引き継いでいます。
 
-![本棚](docs/images/shelf.png)
+![本棚](docs/images/shelf-en.png)
 
-![読書画面](docs/images/reader.png)
+![読書画面](docs/images/reader-en.png)
 
-![ノート](docs/images/notes.png)
+![ノート](docs/images/notes-en.png)
 
 ## インストール
 

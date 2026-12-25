@@ -15,6 +15,7 @@ import { DatabaseConnection } from '../../src/main/db/connection'
 import { migrateDatabase } from '../../src/main/db/migrations'
 import { DATABASE_MIGRATIONS } from '../../src/main/db/schema'
 import { SqliteReaderSettingsRepository } from '../../src/main/db/repositories'
+import { localizeMessage } from '../../src/renderer/i18n'
 
 describe('语言偏好模型、系统语言解析与 SQLite v8 持久化', () => {
   const dirs: string[] = []
@@ -102,5 +103,32 @@ describe('语言偏好模型、系统语言解析与 SQLite v8 持久化', () =>
     const reopenedRepo = new SqliteReaderSettingsRepository(reopened)
     expect((await reopenedRepo.get()).language).toBe('en')
     reopened.close()
+  })
+
+  it('英文模式下正确映射静态与动态主进程/钩子消息，中文模式下保持原文', () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['请输入搜索词，不能只包含空白。', 'Enter a search term (whitespace only is not allowed).'],
+      ['搜索暂时失败，请重试。', 'Search failed temporarily. Please try again.'],
+      ['任务状态已变化，当前无法取消。', 'Task state changed and cannot be cancelled now.'],
+      ['批注读取失败', 'Failed to load annotations.'],
+      ['单书阅读偏好保存失败，请重试。', 'Failed to save per-book preferences. Please try again.'],
+      ['书名', 'Title'],
+      ['回收站', 'Trash'],
+      ['未设置', 'Not set'],
+      ['正在生成备份', 'Generating backup archive…'],
+      ['第 3 页', 'Page 3'],
+      ['第 2 节', 'Section 2'],
+      ['原记录：第 4 页（约 35%）', 'Saved: Page 4 (~35%)'],
+      ['原记录：第 2 节（约 60%）', 'Saved: Section 2 (~60%)'],
+      ['原记录：约 42%', 'Saved: ~42%'],
+      ['已隐藏“序章”，正文和阅读位置保持不变。', 'Hidden "序章". Text and reading position are unchanged.'],
+      ['请使用 .md 扩展名保存。', 'Please save with the .md file extension.'],
+      ['每本书最多添加 10 个标签。', 'You can add up to 10 tags per book.'],
+      ['正在清空回收站（2/5）', 'Emptying Trash (2/5)'],
+    ]
+    for (const [zh, en] of cases) {
+      expect(localizeMessage(zh, 'en')).toBe(en)
+      expect(localizeMessage(zh, 'zh-CN')).toBe(zh)
+    }
   })
 })

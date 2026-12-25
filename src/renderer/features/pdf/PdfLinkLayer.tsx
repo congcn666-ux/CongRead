@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { resolvePdfDestination } from '../../../shared/pdf/inspection'
+import { useLocale } from '../../i18n'
 import type { PdfDocumentLike, PdfPageRenderController, PdfViewportLike } from './renderer'
 
 interface PageLink {
@@ -27,6 +28,7 @@ export function PdfLinkLayer<V extends PdfViewportLike>({ source, controller, pa
   pageIndex: number
   onNavigate: (index: number) => void
 }) {
+  const locale = useLocale()
   const [links, setLinks] = useState<PageLink[]>([])
   useEffect(() => {
     let stale = false
@@ -64,7 +66,8 @@ export function PdfLinkLayer<V extends PdfViewportLike>({ source, controller, pa
   if (!links.length) return null
   return <div className="pdf-link-layer">
     {links.map((link, index) => (
-      <button key={index} type="button" style={link.box} aria-label={`跳转到第 ${link.pageIndex + 1} 页`}
+      <button key={index} type="button" style={link.box}
+        aria-label={locale === 'en' ? `Jump to page ${link.pageIndex + 1}` : `跳转到第 ${link.pageIndex + 1} 页`}
         onClick={() => onNavigate(link.pageIndex)} />
     ))}
   </div>

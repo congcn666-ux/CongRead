@@ -30,6 +30,7 @@ import { readingActivityHandler } from './reading-activity'
 import { coverHandler } from './cover-handler'
 import { metadataHandler } from './metadata-handler'
 import { batchHandlers } from './batch-handlers'
+import { resolveMainLocale } from './locale'
 
 const PROGRESS_ALLOWED_KEYS = new Set(['bookId', 'anchorOffset', 'locator', 'percentage'])
 
@@ -96,12 +97,13 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
     covers: repositories?.covers,
     prepareEpubCover: extractEpubCover,
   })
+  const getLocale = () => resolveMainLocale(settings)
   const encodingSwitch = createEncodingSwitchHandlers(runEncodingSwitch)
-  const batch = batchHandlers(books, userDataPath, repositories?.importJobs)
+  const batch = batchHandlers(books, userDataPath, repositories?.importJobs, getLocale)
   const stats = readingActivityHandler(repositories)
   const registeredChannels: string[] = []
   let disposed = false
-  const restores = restoreHandlers(userDataPath, repositories?.prepareRestore, () => disposed, coordinator, onSearchSourceCommitted)
+  const restores = restoreHandlers(userDataPath, repositories?.prepareRestore, () => disposed, coordinator, onSearchSourceCommitted, getLocale)
   const trashPurge = trashPurgeHandlers(userDataPath, repositories, () => disposed,
     (bookId, action) => encodingSwitch.runBookDeletion(bookId, action), postImportQueue, onTrashed, coordinator)
   const register = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
@@ -116,7 +118,7 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   })
 
   register(IPC_CHANNELS.chooseAndImportBook, batch.choose)
-  register(V1_IPC_CHANNELS.backup.create, backupCreateHandler(userDataPath, repositories?.saveBackup, () => disposed, coordinator))
+  register(V1_IPC_CHANNELS.backup.create, backupCreateHandler(userDataPath, repositories?.saveBackup, () => disposed, coordinator, getLocale))
   register(V1_IPC_CHANNELS.backup.restore, restores.restore)
   register(IPC_CHANNELS.batchReport, batch.report)
   register(IPC_CHANNELS.cancelBatch, batch.cancel)
@@ -217,13 +219,13 @@ export function registerIpcHandlers(userDataPath: string, repositories?: Reposit
   register(V1_IPC_CHANNELS.annotations.deleteMark, annotations.deleteMark)
   register(V1_IPC_CHANNELS.annotations.exportBook, exportBookHandler(
     repositories?.annotations?.exportBook?.bind(repositories.annotations),
-    (destination, text, check) => writeExport(userDataPath, destination, text, check), () => disposed))
+    (destination, text, check) => writeExport(userDataPath, destination, text, check), () => disposed, getLocale))
   register(V1_IPC_CHANNELS.annotations.list, annotationsListHandler(repositories?.annotations, () => disposed))
   register(V1_IPC_CHANNELS.annotations.deleteBookmark, bookmarkDeleteHandler(repositories?.annotations, () => disposed, onSearchSourceCommitted))
 
   const organization = libraryOrganizationHandlers(repositories?.libraryOrganization, () => disposed, onSearchSourceCommitted,
     bookId => { void postImportQueue?.resumeAnalysis(bookId).catch(() => undefined) })
-  register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted))
+  register(V1_IPC_CHANNELS.library.cover, coverHandler(userDataPath, repositories, () => disposed, onSearchSourceCommitted, getLocale))
   register(V1_IPC_CHANNELS.library.metadata, metadataHandler(repositories?.books, () => disposed, onSearchSourceCommitted))
   register(V1_IPC_CHANNELS.library.shelfPage, organization.shelfPage)
   register(V1_IPC_CHANNELS.library.trashPage, organization.trashPage)

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react'
 import type { ChapterFacts } from '../../../shared/chapters/contracts'
 import type { TaskSnapshot } from '../../../shared/domain'
-import { useLocale, useTr, type ResolvedLocale } from '../../i18n'
+import { localizeMessage, useLocale, useTr, type ResolvedLocale } from '../../i18n'
 
 interface Props {
   facts: ChapterFacts
@@ -61,6 +61,6 @@ export function ChapterAnalysisStatus({ facts, task, cancelling, cancelError, on
         : tr('目录尚未就绪，尚未分析，可继续阅读正文。', 'Table of contents is not ready yet. You can keep reading.')}</p>}
     {task?.canCancel && <button ref={keepFocus} className="toolbar-button" type="button" aria-label={tr('取消章节分析', 'Cancel chapter analysis')}
       disabled={cancelling} onClick={onCancel}>{cancelling ? tr('正在取消…', 'Cancelling…') : tr('取消章节分析', 'Cancel analysis')}</button>}
-    {cancelError && <p className="chapter-error" role="alert">{cancelError}</p>}
+    {cancelError && <p className="chapter-error" role="alert">{localizeMessage(cancelError, locale)}</p>}
   </div>
 }

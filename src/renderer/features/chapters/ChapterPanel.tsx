@@ -232,8 +232,8 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
           <p className="chapter-error" role="alert">{tr('书籍内容已变化，请关闭阅读器后重新打开。', 'Book content changed. Close and reopen the reader.')}</p>
         )}
         {hidden.pending && <p className="chapter-message" role="status">{tr('正在更新章节…', 'Updating chapters…')}</p>}
-        {hidden.error && <p className="chapter-error" role="alert">{hidden.error}</p>}
-        {hidden.notice && <p className="chapter-message" role="status">{hidden.notice}</p>}
+        {hidden.error && <p className="chapter-error" role="alert">{localizeMessage(hidden.error, locale)}</p>}
+        {hidden.notice && <p className="chapter-message" role="status">{localizeMessage(hidden.notice, locale)}</p>}
         {hidden.undo && <button type="button" className="secondary-button" aria-disabled={hidden.pending}
           onClick={() => {
             if (hidden.pending || !hidden.undo) return
@@ -241,10 +241,10 @@ function ChapterPanelSession({ bookId, contentIdentity, positionSource, onClose,
               if (document.activeElement?.getAttribute('data-chapter-undo') === 'true') manageRef.current?.focus()
             })
           }} data-chapter-undo="true">{tr('撤销隐藏', 'Undo hide')}</button>}
-        {error && <p className="chapter-error" role="alert">{error}</p>}
-        {statusError && <p className="chapter-error" role="alert">{statusError}</p>}
-        {subscriptionError && <p className="chapter-error">{subscriptionError}</p>}
-        {currentError && <p className="chapter-error">{currentError}</p>}
+        {error && <p className="chapter-error" role="alert">{localizeMessage(error, locale)}</p>}
+        {statusError && <p className="chapter-error" role="alert">{localizeMessage(statusError, locale)}</p>}
+        {subscriptionError && <p className="chapter-error">{localizeMessage(subscriptionError, locale)}</p>}
+        {currentError && <p className="chapter-error">{localizeMessage(currentError, locale)}</p>}
         {status && <ChapterAnalysisStatus facts={status.facts} task={status.task} cancelling={cancelling}
           cancelError={cancelError} onCancelUnavailable={focusClose} onCancel={() => {
             if (document.activeElement?.getAttribute('aria-label') === cancelLabel) focusClose()

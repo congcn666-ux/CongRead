@@ -260,6 +260,8 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
   readonly registerRef: (spineIndex: number, element: HTMLElement | null) => void
   readonly onImageError: (resourcePath: string) => void
 }) {
+  const locale = useLocale()
+  const missingImageText = locale === 'en' ? 'Image missing' : '图片资源缺失'
   const hostRef = useRef<HTMLElement | null>(null)
 
   const assignRef = useCallback((element: HTMLElement | null) => {
@@ -275,7 +277,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
     host.replaceChildren(fragment)
     for (const placeholder of host.querySelectorAll<HTMLElement>('[data-epub-missing-src]')) {
       if (!placeholder.textContent?.trim()) {
-        placeholder.textContent = '图片资源缺失'
+        placeholder.textContent = missingImageText
       }
       placeholder.setAttribute('role', 'img')
       placeholder.setAttribute('aria-label', placeholder.textContent)
@@ -287,7 +289,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
         const placeholder = doc.createElement('span')
         placeholder.className = 'epub-missing-image'
         placeholder.setAttribute('data-epub-missing-src', resourcePath)
-        const label = img.alt.trim() || '图片资源缺失'
+        const label = img.alt.trim() || missingImageText
         placeholder.textContent = label
         placeholder.setAttribute('role', 'img')
         placeholder.setAttribute('aria-label', label)
@@ -301,7 +303,7 @@ const EpubChapterBlock = memo(function EpubChapterBlock({
       for (const cleanup of cleanups) cleanup()
       host.replaceChildren()
     }
-  }, [bookId, chapter.html, chapter.spineIndex, onImageError])
+  }, [bookId, chapter.html, chapter.spineIndex, missingImageText, onImageError])
 
   return (
     <section

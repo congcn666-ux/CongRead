@@ -6,6 +6,7 @@ import type { RepositoryContext } from '../services/repository-contracts'
 import { selectCover } from '../services/covers/select'
 import { CoverStore, prepareCover, type PreparedCover } from '../services/covers/store'
 import { cleanMetadata } from './metadata-handler'
+import type { MainLocaleResolver } from './locale'
 import { assertTrustedSender } from './trusted-sender'
 
 function preview(bytes: Buffer | null): BookCoverResponse {
@@ -13,7 +14,7 @@ function preview(bytes: Buffer | null): BookCoverResponse {
 }
 
 export function coverHandler(profile: string, repositories: RepositoryContext | undefined,
-  disposed: () => boolean, committed?: (bookId: string) => void) {
+  disposed: () => boolean, committed?: (bookId: string) => void, getLocale?: MainLocaleResolver) {
   const store = repositories?.covers && new CoverStore(profile, repositories.covers)
   const pending = new WeakMap<WebContents, { bookId: string; cover: PreparedCover }>()
   const busy = new WeakSet<WebContents>()
@@ -34,7 +35,8 @@ export function coverHandler(profile: string, repositories: RepositoryContext | 
       if (action === 'thumbnail') return preview(await store.thumbnail(bookId))
       if (action === 'choose') {
         repositories.books.metadata(bookId)
-        const selected = await selectCover()
+        const locale = getLocale ? await getLocale() : 'zh-CN'
+        const selected = await selectCover(locale)
         if (!selected || disposed()) return preview(null)
         try { assertTrustedSender(event) } catch {
           return { ok: false, error: { code: 'PERMISSION_DENIED', message: '不允许访问封面。' } }

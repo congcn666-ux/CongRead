@@ -403,7 +403,7 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
 
         {navigationError && (
           <div className="library-search-banner library-search-banner-error" role="alert">
-            <span>{navigationError}</span>
+            <span>{localizeMessage(navigationError, locale)}</span>
             <button className="secondary-button" type="button" onClick={() => setNavigationError(null)}>
               {tr('知道了', 'OK')}
             </button>
@@ -412,7 +412,7 @@ export function LibrarySearchPage({ books, onBack, onSelectHit }: LibrarySearchP
 
         {error && (
           <div className="library-search-banner library-search-banner-error" role="alert">
-            <span>{error.message}</span>
+            <span>{localizeMessage(error.message, locale)}</span>
             <button className="secondary-button" type="button" onClick={() => void executeSearch(keyword, null)}>
               {error.expired ? tr('重新搜索', 'Search again') : tr('重试', 'Retry')}
             </button>

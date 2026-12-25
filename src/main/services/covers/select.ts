@@ -77,10 +77,10 @@ async function readBounded(file: string) {
   } finally { await handle.close() }
 }
 
-export async function selectCover() {
+export async function selectCover(locale: 'zh-CN' | 'en' = 'zh-CN') {
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    title: '选择本地封面', properties: ['openFile', 'dontAddToRecent'],
-    filters: [{ name: 'PNG 或 JPEG', extensions: ['png', 'jpg', 'jpeg'] }],
+    title: locale === 'en' ? 'Choose Local Cover' : '选择本地封面', properties: ['openFile', 'dontAddToRecent'],
+    filters: [{ name: locale === 'en' ? 'PNG or JPEG' : 'PNG 或 JPEG', extensions: ['png', 'jpg', 'jpeg'] }],
   })
   const file = filePaths[0]
   if (canceled || !file) return null

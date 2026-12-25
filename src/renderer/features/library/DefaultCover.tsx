@@ -1,8 +1,13 @@
-const graphemes = new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
+import { useLocale } from '../../i18n'
+
+const graphemesZh = new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
+const graphemesEn = new Intl.Segmenter('en-US', { granularity: 'grapheme' })
 
 export function DefaultCover({ title, contentHash }: { title: string; contentHash: string }) {
+  const locale = useLocale()
   const seed = Number.parseInt(contentHash.slice(0, 8), 16)
-  const first = graphemes.segment(title.trim()).containing(0)?.segment ?? '书'
+  const graphemes = locale === 'en' ? graphemesEn : graphemesZh
+  const first = graphemes.segment(title.trim()).containing(0)?.segment ?? (locale === 'en' ? 'B' : '书')
   const bandY = 66 + ((seed >>> 3) % 10)
   const accentX = 50 + ((seed >>> 7) % 10)
   return (

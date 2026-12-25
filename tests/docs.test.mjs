@@ -56,7 +56,7 @@ for (const requiredText of ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic
 }
 for (const [file, markers] of [
   ['README.zh-CN.md', ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png', 'README.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev', '(docs/chapter-analysis.md)']],
-  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新', 'README.md', 'README.zh-CN.md']],
+  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新', 'docs/images/shelf-en.png', 'docs/images/reader-en.png', 'docs/images/notes-en.png', 'README.md', 'README.zh-CN.md']],
 ]) {
   const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
   for (const marker of markers) {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { PdfLocator } from '../../../shared/locator'
 import type { PdfOutlineItem } from '../../../shared/pdf/inspection'
-import { useLocale, useTr } from '../../i18n'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 
 interface FlatOutlineEntry {
   readonly key: string
@@ -110,7 +110,7 @@ export function PdfChapterPanel({
                 return (
                   <li key={entry.key}>
                     <span className="chapter-item pdf-outline-group" style={{ paddingLeft: indent }}>
-                      {entry.title}
+                      {localizeMessage(entry.title, locale)}
                     </span>
                   </li>
                 )
@@ -126,7 +126,7 @@ export function PdfChapterPanel({
                     style={{ paddingLeft: indent }}
                     onClick={() => onNavigate(target)}
                   >
-                    <span className="pdf-outline-title">{entry.title}</span>
+                    <span className="pdf-outline-title">{localizeMessage(entry.title, locale)}</span>
                     <span className="pdf-outline-page">
                       {locale === 'en' ? `p. ${target.pageIndex + 1}` : `第 ${target.pageIndex + 1} 页`}
                     </span>

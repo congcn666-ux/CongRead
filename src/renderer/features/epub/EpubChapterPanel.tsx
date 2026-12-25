@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { EpubNavigationItem } from '../../../shared/epub'
-import { useTr } from '../../i18n'
+import { localizeMessage, useLocale, useTr } from '../../i18n'
 
 interface Props {
   readonly items: readonly EpubNavigationItem[]
@@ -10,6 +10,7 @@ interface Props {
 }
 
 export function EpubChapterPanel({ items, activeSpineIndex, onNavigate, onClose }: Props) {
+  const locale = useLocale()
   const tr = useTr()
   const closeRef = useRef<HTMLButtonElement>(null)
 
@@ -66,7 +67,7 @@ export function EpubChapterPanel({ items, activeSpineIndex, onNavigate, onClose 
                   style={{ paddingLeft: `${12 + Math.min(item.level, 5) * 16}px` }}
                   onClick={() => onNavigate(item)}
                 >
-                  {item.title}
+                  {localizeMessage(item.title, locale)}
                 </button>
               </li>
             )
