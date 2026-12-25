@@ -77,6 +77,8 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   await expect(themeDialog).toBeHidden()
   await expect(themeButton).toBeFocused()
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1100)
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 
   const reader = page.getByTestId('reader-scroll')
   await expect(reader).toBeVisible()
@@ -94,10 +96,13 @@ test('导入、阅读、调整字号并在重启后恢复位置', async ({}, tes
   })
   await expect.poll(async () => Number(await readingProgress.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
 
-  await reader.evaluate((element) => {
-    element.scrollTop = element.scrollHeight
-    element.dispatchEvent(new Event('scroll'))
-  })
+  await expect.poll(async () => {
+    await reader.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+      element.dispatchEvent(new Event('scroll'))
+    })
+    return readingProgress.getAttribute('aria-valuenow')
+  }).toBe('100')
   await expect(readingProgress).toHaveAttribute('aria-valuenow', '100')
   await expect(page.getByText('100%')).toBeVisible()
   await page.waitForTimeout(1_700)
