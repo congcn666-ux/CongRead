@@ -7,9 +7,6 @@ const technicalDesignPath = path.join(repositoryRoot, 'docs', 'TECHNICAL_DESIGN.
 const productDesignPath = path.join(repositoryRoot, 'PRODUCT_DESIGN.md')
 const enhancedProductDesignPath = path.join(repositoryRoot, 'docs', 'V1_PRODUCT_REQUIREMENTS.md')
 const enhancedTechnicalDesignPath = path.join(repositoryRoot, 'docs', 'V1_TECHNICAL_DESIGN.md')
-const v1TasksDirectory = path.join(repositoryRoot, 'docs', 'tasks')
-const v1TaskProgressPath = path.join(v1TasksDirectory, 'progress.md')
-const vibeCodingPromptPath = path.join(repositoryRoot, 'docs', 'prompt.md')
 const searchPerformancePath = path.join(repositoryRoot, 'docs', 'search-performance.md')
 const testWindowBehaviorPath = path.join(repositoryRoot, 'docs', 'test-window-behavior.md')
 const testWindowBehavior = readFileSync(testWindowBehaviorPath, 'utf8')
@@ -133,55 +130,10 @@ for (const requiredText of ['F01-01', '自建', '误判', '卷/章', 'UTF-16', '
   if (!chapterAnalysis.includes(requiredText)) throw new Error(`章节分析说明缺少必要内容：${requiredText}`)
 }
 
-const v1TaskModules = [
-  '00-domain-locator-ipc.md',
-  '01-storage-migration.md',
-  '02-background-tasks.md',
-  '03-format-import-pipeline.md',
-  '04-search-index.md',
-  'f01-chapters.md',
-  'f02-book-search.md',
-  'f03-bookmarks.md',
-  'f04-themes.md',
-  'f05-typography.md',
-  'f06-shortcuts.md',
-  'f07-immersive-fullscreen.md',
-  'f08-encoding.md',
-  'f09-annotations.md',
-  'f10-export.md',
-  'f11-library-organization.md',
-  'f12-reading-stats.md',
-  'f13-batch-import.md',
-  'f14-drag-drop.md',
-  'f15-metadata-covers.md',
-  'f16-trash.md',
-  'f17-library-search.md',
-  'f18-backup-restore.md',
-  'f19-epub.md',
-  'f20-pagination.md',
-  'f21-pdf.md',
-  'f22-auto-update.md',
-]
-
 if (!existsSync(technicalDesignPath)) throw new Error('缺少 docs/TECHNICAL_DESIGN.md')
 if (!existsSync(productDesignPath)) throw new Error('缺少 PRODUCT_DESIGN.md')
 if (!existsSync(enhancedProductDesignPath)) throw new Error('缺少 docs/V1_PRODUCT_REQUIREMENTS.md')
 if (!existsSync(enhancedTechnicalDesignPath)) throw new Error('缺少 docs/V1_TECHNICAL_DESIGN.md')
-if (existsSync(vibeCodingPromptPath)) {
-  const vibeCodingPromptContent = readFileSync(vibeCodingPromptPath, 'utf8')
-  for (const requiredText of [
-    '# CongRead V1 无人值守 Vibe Coding 起始 Prompt',
-    'docs/tasks/progress.md',
-    '每个模块生成一个专属子 Agent',
-    'npm run verify',
-    '不要暂停并向用户提问',
-    '## 十一、退出条件',
-  ]) {
-    if (!vibeCodingPromptContent.includes(requiredText)) {
-      throw new Error(`docs/prompt.md 缺少必要内容：${requiredText}`)
-    }
-  }
-}
 
 const content = readFileSync(technicalDesignPath, 'utf8')
 const requiredSections = [
@@ -234,88 +186,7 @@ for (const document of enhancedDocuments) {
   }
 }
 
-if (existsSync(v1TaskProgressPath)) {
-  const progressContent = readFileSync(v1TaskProgressPath, 'utf8')
-  const chapterTaskContent = readFileSync(path.join(v1TasksDirectory, 'f01-chapters.md'), 'utf8')
-  for (const task of ['F01-05D1', 'F01-05D2A', 'F01-05D2B', 'F01-05D2C', 'F01-05D2D', 'F01-05D3', 'F01-05D4']) {
-    if (!chapterTaskContent.includes(`- [ ] \`${task}\``) && !chapterTaskContent.includes(`- [x] \`${task}\``)) {
-      throw new Error(`章节应用集成缺少子任务：${task}`)
-    }
-  }
-  for (const moduleFile of v1TaskModules) {
-    const modulePath = path.join(v1TasksDirectory, moduleFile)
-    if (!existsSync(modulePath)) throw new Error(`缺少 V1 任务模块：${moduleFile}`)
-    if (!progressContent.includes(`(./${moduleFile})`)) {
-      throw new Error(`progress.md 未追踪任务模块：${moduleFile}`)
-    }
-
-    const moduleContent = readFileSync(modulePath, 'utf8')
-    for (const requiredText of ['# ', '需求映射：', '依赖模块：', '## 最小任务清单', '## 模块完成标准']) {
-      if (!moduleContent.includes(requiredText)) {
-        throw new Error(`${moduleFile} 缺少必要内容：${requiredText}`)
-      }
-    }
-    const taskItems = [...moduleContent.matchAll(/^- \[([ x])\] `([^`]+)`([^\r\n]*)/gm)]
-    if (taskItems.length === 0) {
-      throw new Error(`${moduleFile} 缺少带任务编号的 checklist`)
-    }
-    for (const taskItem of taskItems) {
-      if (taskItem[1] === 'x' && !/（实现：`[0-9a-f]{7,40}`）/.test(taskItem[3])) {
-        throw new Error(`${moduleFile} 的已完成任务 ${taskItem[2]} 缺少实现 commit SHA`)
-      }
-      if (taskItem[1] === 'x') {
-        const unfinishedChild = taskItems.find((child) => child[1] !== 'x' && child[2].startsWith(taskItem[2]) &&
-          /^[A-Z]/.test(child[2].slice(taskItem[2].length)))
-        if (unfinishedChild) throw new Error(`${moduleFile} 的已完成任务 ${taskItem[2]} 仍有未完成子项 ${unfinishedChild[2]}`)
-      }
-    }
-
-    const progressLine = progressContent
-      .split(/\r?\n/)
-      .find((line) => line.includes(`](./${moduleFile})`))
-    const moduleMarkedComplete = progressLine?.startsWith('- [x]') ?? false
-    if (moduleMarkedComplete) {
-      if (taskItems.some((taskItem) => taskItem[1] !== 'x')) {
-        throw new Error(`${moduleFile} 仍有未完成任务，progress.md 不得标记完成`)
-      }
-      const completionSection = moduleContent.split('## 模块完成标准')[1] ?? ''
-      const completionItems = [...completionSection.matchAll(/^- \[([ x])\] /gm)]
-      if (completionItems.length === 0 || completionItems.some((item) => item[1] !== 'x')) {
-        throw new Error(`${moduleFile} 的模块完成标准尚未全部满足，progress.md 不得标记完成`)
-      }
-    }
-  }
-
-  for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
-    const featureCode = `F${String(featureNumber).padStart(2, '0')}`
-    if (!progressContent.includes(`[${featureCode} `)) {
-      throw new Error(`progress.md 缺少功能模块：${featureCode}`)
-    }
-  }
-}
-
 const relativeLinkPattern = /\[[^\]]+\]\((?!https?:\/\/|#)([^)]+)\)/g
-const rulesPath = path.join(repositoryRoot, 'AGENTS.md')
-const handoffPath = path.join(repositoryRoot, 'HANDOFF.md')
-if (existsSync(rulesPath) || existsSync(handoffPath) || existsSync(vibeCodingPromptPath)) {
-  for (const [file, markers] of [
-    [rulesPath, ['接着干', '(HANDOFF.md)', 'git status -sb', 'git diff --cached', '未跟踪', 'npm run verify']],
-    [vibeCodingPromptPath, ['(../AGENTS.md)', '(../HANDOFF.md)']],
-  ]) {
-    if (!existsSync(file)) throw new Error(`本地交接文件缺失：${path.basename(file)}`)
-    const content = readFileSync(file, 'utf8')
-    for (const marker of markers) {
-      if (!content.includes(marker)) throw new Error(`${file} 缺少交接规则：${marker}`)
-    }
-  }
-  if (!existsSync(handoffPath)) throw new Error('本地交接文件缺失：HANDOFF.md')
-  const handoff = readFileSync(handoffPath, 'utf8')
-  for (const title of ['当前任务', '工作现场', '验证与阻塞', '下一步', '持续约束']) {
-    const section = handoff.split(/^## /m).find(part => part.startsWith(title + '\n') || part.startsWith(title + '\r\n'))
-    if (!section?.slice(title.length).trim()) throw new Error(`交接内容缺失：${title}`)
-  }
-  if (!/\]\(docs\/tasks\/[^)]+\.md\)/.test(handoff)) throw new Error('交接记录缺少任务清单链接')
-}
 const releaseChecklistPath = path.join(repositoryRoot, 'docs', 'release-checklist.md')
 if (!existsSync(releaseChecklistPath)) throw new Error('缺少 docs/release-checklist.md')
 const releaseChecklist = readFileSync(releaseChecklistPath, 'utf8')
@@ -330,17 +201,14 @@ for (let featureNumber = 1; featureNumber <= 22; featureNumber += 1) {
   }
 }
 const documentsWithLinks = [
-  rulesPath,
+  path.join(repositoryRoot, 'README.md'),
+  path.join(repositoryRoot, 'README.zh-CN.md'),
+  path.join(repositoryRoot, 'README.ja.md'),
   releaseChecklistPath,
-  handoffPath,
   testWindowBehaviorPath,
   technicalDesignPath,
   enhancedProductDesignPath,
   enhancedTechnicalDesignPath,
-  path.join(v1TasksDirectory, 'README.md'),
-  v1TaskProgressPath,
-  vibeCodingPromptPath,
-  ...v1TaskModules.map((moduleFile) => path.join(v1TasksDirectory, moduleFile)),
 ].filter((documentPath) => existsSync(documentPath))
 for (const documentPath of documentsWithLinks) {
   const documentContent = readFileSync(documentPath, 'utf8')
