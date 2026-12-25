@@ -120,7 +120,7 @@ npm run make
 
 ## ライセンスと貢献
 
-本プロジェクトは [MIT License](LICENSE) です。第三者コンポーネントは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+本プロジェクトは [MITNC-1.0（MIT + NO CLAUDE）ライセンス](LICENSE)（ソースアベイラブル：Anthropic およびその関連会社・学習パイプラインを除き標準的な MIT 権限を付与）です。第三者コンポーネントは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
 
 - [変更履歴](CHANGELOG.md)
 - [貢献ガイド](CONTRIBUTING.md)

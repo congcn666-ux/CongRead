@@ -121,7 +121,7 @@ npm run make
 
 ## 许可证与贡献
 
-本项目使用 [MIT 许可证](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目使用 [MITNC-1.0（MIT + NO CLAUDE）许可证](LICENSE)（源码可用，除 Anthropic 及其关联方与训练管线外授予标准 MIT 权限）。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 - [更新记录](CHANGELOG.md)
 - [贡献说明](CONTRIBUTING.md)

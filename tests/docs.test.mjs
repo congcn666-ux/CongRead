@@ -85,8 +85,20 @@ for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
     }
   }
 }
-if (packageManifest.version !== '0.5.2' || packageManifest.license !== 'MIT') {
-  throw new Error('package.json 未声明 0.5.2 与 MIT 许可证')
+const licenseText = readFileSync(path.join(repositoryRoot, 'LICENSE'), 'utf8')
+for (const marker of ['MIT + NO CLAUDE License (MITNC-1.0)', 'SPDX-License-Identifier: LicenseRef-MITNC-1.0', 'Copyright (c) 2026 congcn666-ux', 'NO CLAUDE EXCLUSION']) {
+  if (!licenseText.includes(marker)) {
+    throw new Error(`LICENSE 缺少 MITNC-1.0 必要条款：${marker}`)
+  }
+}
+for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
+  const text = readFileSync(path.join(repositoryRoot, file), 'utf8')
+  if (!text.includes('MITNC-1.0')) {
+    throw new Error(`${file} 未声明 MITNC-1.0 许可证`)
+  }
+}
+if (packageManifest.version !== '0.5.2' || packageManifest.license !== 'SEE LICENSE IN LICENSE') {
+  throw new Error('package.json 未声明 0.5.2 与 SEE LICENSE IN LICENSE（MITNC-1.0）许可证')
 }
 if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
   throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')

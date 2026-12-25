@@ -3,7 +3,7 @@
   "productName": "CongRead",
   "version": "0.5.2",
   "description": "离线优先的本地电子书阅读器，支持 TXT、EPUB 和 PDF",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "congcn666-ux",
   "repository": {
     "type": "git",

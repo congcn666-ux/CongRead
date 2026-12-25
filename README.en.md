@@ -120,7 +120,7 @@ Without a release channel, `make` produces an unsigned installer and in-app upda
 
 ## License and contributing
 
-CongRead is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+CongRead is released under the [MITNC-1.0 (MIT + NO CLAUDE) License](LICENSE) (source-available: standard MIT rights for everyone except Anthropic, its affiliates, and its training pipelines). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
