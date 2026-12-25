@@ -51,19 +51,22 @@ const readme = readFileSync(path.join(repositoryRoot, 'README.md'), 'utf8')
 if (!readme.includes('(docs/chapter-analysis.md)')) {
   throw new Error('阅读器说明未关联章节识别与目录使用说明')
 }
-for (const requiredText of ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'README.en.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev']) {
-  if (!readme.includes(requiredText)) throw new Error(`README 缺少当前公开说明：${requiredText}`)
+if (existsSync(path.join(repositoryRoot, 'README.en.md'))) {
+  throw new Error('README.md 已作为英文主文档，不应保留冗余的 README.en.md')
+}
+for (const requiredText of ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic updates are not enabled', 'docs/images/shelf.png', 'README.zh-CN.md', 'README.ja.md', 'reinstalling CongRead resumes your library automatically', '%APPDATA%\\CongRead Dev']) {
+  if (!readme.includes(requiredText)) throw new Error(`README.md 缺少当前公开说明：${requiredText}`)
 }
 for (const [file, markers] of [
-  ['README.en.md', ['TXT, EPUB, and PDF', 'unsigned preview', 'Automatic updates are not enabled']],
-  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新']],
+  ['README.zh-CN.md', ['TXT、EPUB 和 PDF', '未签名测试版', '自动更新尚未开通', 'docs/images/shelf.png', 'README.md', 'README.ja.md', '重新安装 CongRead 后会自动续用原有书库', '%APPDATA%\\CongRead Dev', '(docs/chapter-analysis.md)']],
+  ['README.ja.md', ['TXT、EPUB、PDF', '未署名', '自動更新', 'README.md', 'README.zh-CN.md']],
 ]) {
   const translated = readFileSync(path.join(repositoryRoot, file), 'utf8')
   for (const marker of markers) {
     if (!translated.includes(marker)) throw new Error(`${file} 缺少当前公开说明：${marker}`)
   }
 }
-for (const requiredFile of ['LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', '.gitattributes', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
+for (const requiredFile of ['LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', '.gitattributes', 'assets/icon.ico', 'assets/icon.png', 'docs/images/shelf.png', 'docs/images/reader.png', 'docs/images/notes.png']) {
   if (!existsSync(path.join(repositoryRoot, requiredFile))) throw new Error(`缺少公开项目文件：${requiredFile}`)
 }
 const gitattributes = readFileSync(path.join(repositoryRoot, '.gitattributes'), 'utf8')
@@ -71,7 +74,7 @@ if (!gitattributes.includes('* text=auto eol=lf') || !gitattributes.includes('*.
   throw new Error('.gitattributes 未固定 LF 文本和二进制资源')
 }
 const packageManifest = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
-for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
+for (const file of ['README.md', 'README.zh-CN.md', 'README.ja.md']) {
   const text = readFileSync(path.join(repositoryRoot, file), 'utf8')
   const version = packageManifest.version
   const release = 'https://github.com/congcn666-ux/CongRead/releases'
@@ -91,7 +94,7 @@ for (const marker of ['MIT + NO CLAUDE License (MITNC-1.0)', 'SPDX-License-Ident
     throw new Error(`LICENSE 缺少 MITNC-1.0 必要条款：${marker}`)
   }
 }
-for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
+for (const file of ['README.md', 'README.zh-CN.md', 'README.ja.md']) {
   const text = readFileSync(path.join(repositoryRoot, file), 'utf8')
   if (!text.includes('MITNC-1.0')) {
     throw new Error(`${file} 未声明 MITNC-1.0 许可证`)
@@ -100,8 +103,12 @@ for (const file of ['README.md', 'README.en.md', 'README.ja.md']) {
 if (packageManifest.version !== '0.5.2' || packageManifest.license !== 'SEE LICENSE IN LICENSE') {
   throw new Error('package.json 未声明 0.5.2 与 SEE LICENSE IN LICENSE（MITNC-1.0）许可证')
 }
-if (readme.includes('## 后续版本设计') || readme.includes('## MVP 决策') || readme.includes('本地 TXT 电子书阅读器')) {
-  throw new Error('README 仍把已完成功能写成后续计划或仅支持 TXT')
+if (!Array.isArray(packageManifest.keywords) || !packageManifest.keywords.includes('ebook-reader') || !packageManifest.keywords.includes('epub-reader')) {
+  throw new Error('package.json 缺少用于可发现性的 keywords 列表')
+}
+const readmeZh = readFileSync(path.join(repositoryRoot, 'README.zh-CN.md'), 'utf8')
+if (readmeZh.includes('## 后续版本设计') || readmeZh.includes('## MVP 决策') || readmeZh.includes('本地 TXT 电子书阅读器')) {
+  throw new Error('README.zh-CN.md 仍把已完成功能写成后续计划或仅支持 TXT')
 }
 const packageDescription = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).description
 if (!packageDescription.includes('EPUB') || !packageDescription.includes('PDF') || packageDescription.includes('TXT 电子书阅读器')) {
