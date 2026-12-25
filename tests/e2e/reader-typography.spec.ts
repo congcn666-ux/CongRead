@@ -304,7 +304,7 @@ test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复',
     await expect(panel).not.toBeVisible()
     await expect(trigger).toBeFocused()
     await expect.poll(() => page.evaluate(() => window.congRead.getSettings()))
-      .toEqual({ ok: true, value: { ...selections, themeMode: 'sepia', readingMode: 'scroll' } })
+      .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, ...selections, themeMode: 'sepia', readingMode: 'scroll' } })
 
     await trigger.press('Enter')
     await expect(font).toHaveValue('Arial')
@@ -320,7 +320,7 @@ test('排版面板支持键盘、即时预览、宽窄窗保存及重启恢复',
     await expect(page.locator('.reader-content')).toHaveCSS('font-size', '24px')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
     expect(await page.evaluate(() => window.congRead.getSettings()))
-      .toEqual({ ok: true, value: { ...selections, themeMode: 'sepia', readingMode: 'scroll' } })
+      .toEqual({ ok: true, value: { ...DEFAULT_READER_SETTINGS, ...selections, themeMode: 'sepia', readingMode: 'scroll' } })
     await page.getByRole('button', { name: '排版', exact: true }).press('Enter')
     const panel = page.getByRole('region', { name: '正文排版' })
     await panel.getByRole('button', { name: '恢复默认' }).press('Enter')
